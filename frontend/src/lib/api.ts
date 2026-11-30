@@ -49,7 +49,30 @@ export function removeAuthToken(): void {
 
 const TL_OVERRIDES_STORAGE_KEY = 'alpha_customer_tl_overrides_v1';
 const PROJECT_STATUS_OVERRIDES_KEY = 'alpha_project_status_overrides_v1';
+const PROJECT_TESTING_DONE_KEY = 'alpha_project_testing_done_v1';
 const PROJECT_AMC_OVERRIDES_KEY = 'alpha_project_amc_overrides_v1';
+
+function getProjectTestingDoneMap(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(PROJECT_TESTING_DONE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function setProjectTestingDone(projectId: string, done: boolean, projectCode?: string): void {
+  if (typeof window === 'undefined' || !projectId) return;
+  try {
+    const map = getProjectTestingDoneMap();
+    map[String(projectId)] = done;
+    if (projectCode) {
+      map[String(projectCode)] = done;
+    }
+    localStorage.setItem(PROJECT_TESTING_DONE_KEY, JSON.stringify(map));
+  } catch {}
+}
 
 interface ProjectAmcOverride {
   amcWarranty?: string;
@@ -126,13 +149,43 @@ function applyProjectStatusOverride(project: any): any {
     }
   }
 
+  let nextProject = project;
   if (resolvedStatus && resolvedStatus !== project.projectStatus) {
-    return {
+    nextProject = {
       ...project,
       projectStatus: resolvedStatus,
     };
   }
-  return project;
+
+  const testingMap = getProjectTestingDoneMap();
+  const hasTestingFlag =
+    (idKey && Object.prototype.hasOwnProperty.call(testingMap, idKey)) ||
+    (codeKey && Object.prototype.hasOwnProperty.call(testingMap, codeKey));
+  if (hasTestingFlag) {
+    const isTestingDone = Object.prototype.hasOwnProperty.call(testingMap, idKey)
+      ? testingMap[idKey]
+      : testingMap[codeKey];
+    const currentDates = { ...(nextProject.stageDates || {}) };
+    if (!isTestingDone) {
+      if (currentDates.TESTING?.executedDate) {
+        currentDates.TESTING = { ...currentDates.TESTING, executedDate: null };
+      }
+      if (currentDates.COMPLETED?.executedDate) {
+        currentDates.COMPLETED = { ...currentDates.COMPLETED, executedDate: null };
+      }
+      nextProject = { ...nextProject, stageDates: currentDates };
+    } else if (nextProject.projectStatus === 'TESTING') {
+      if (!currentDates.TESTING?.executedDate) {
+        currentDates.TESTING = { ...(currentDates.TESTING || {}), executedDate: new Date().toISOString() };
+      }
+      if (currentDates.COMPLETED?.executedDate) {
+        currentDates.COMPLETED = { ...currentDates.COMPLETED, executedDate: null };
+      }
+      nextProject = { ...nextProject, stageDates: currentDates };
+    }
+  }
+
+  return nextProject;
 }
 
 function getCustomerTlOverrides(): Record<string, string | null> {
@@ -1111,9 +1164,34 @@ export const api = {
     if (productionTimelineDays !== undefined) {
       payload.productionTimelineDays = productionTimelineDays;
     }
+    const ALL_ORDERED_STAGES = [
+      'PAYMENT_RECEIVED',
+      'SITE_MEASUREMENT',
+      'DESIGN',
+      'CUSTOMER_APPROVAL',
+      'ENGINEERING',
+      'MANUFACTURING',
+      'QUALITY_CHECK',
+      'DISPATCH',
+      'MATERIAL_IN_TRANSIT',
+      'DELIVERY',
+      'MATERIAL_DELIVERY',
+      'INSTALLATION',
+      'TESTING',
+      'COMPLETED',
+    ];
     const targetEffectiveStatus = NEXT_STAGE_AFTER_CLICK[status] || status;
     setProjectStatusOverride(id, targetEffectiveStatus);
+    setProjectTestingDone(id, status === 'TESTING' || status === 'COMPLETED');
     const nowIso = new Date().toISOString();
+    const clickedIdx = ALL_ORDERED_STAGES.indexOf(status);
+    const futureStageClears =
+      clickedIdx !== -1 && clickedIdx + 1 < ALL_ORDERED_STAGES.length
+        ? ALL_ORDERED_STAGES.slice(clickedIdx + 1).map((k) => ({
+            stageKey: k,
+            executedDate: null,
+          }))
+        : [];
     try {
       const res = await fetchWithAuth(`/api/projects/${id}/status`, {
         method: 'PATCH',
@@ -1123,10 +1201,10 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ stageKey: status, executedDate: nowIso }),
       }).catch(() => {});
-      if (status === 'TESTING') {
-        await fetchWithAuth(`/api/projects/${id}/stage-dates`, {
+      if (futureStageClears.length > 0) {
+        await fetchWithAuth(`/api/projects/${id}/stage-dates-bulk`, {
           method: 'PATCH',
-          body: JSON.stringify({ stageKey: 'COMPLETED', executedDate: null }),
+          body: JSON.stringify({ updates: futureStageClears }),
         }).catch(() => {});
       }
       if (res?.data && res.data.projectStatus !== targetEffectiveStatus) {
@@ -1138,6 +1216,11 @@ export const api = {
       }
       if (res?.data) {
         setProjectStatusOverride(res.data._id || id, targetEffectiveStatus, res.data.projectId);
+        setProjectTestingDone(
+          res.data._id || id,
+          status === 'TESTING' || status === 'COMPLETED',
+          res.data.projectId
+        );
         res.data = applyTlOverrideToProject(res.data);
       }
       return res;

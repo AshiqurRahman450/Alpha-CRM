@@ -49,7 +49,7 @@ import {
 } from '../utils/idGenerators';
 import { parseAndImportExcel, generateImportTemplateBuffer } from '../services/import/excelImportService';
 import { getTlRegexForUser, isProjectAccessibleByTl, isTlUser } from '../utils/tlAuth';
-import { autoFillExecutedDatesForCompletedStages } from '../utils/stageDates';
+import { autoFillExecutedDatesForCompletedStages, ORDERED_STAGE_KEYS, normalizeStageKey } from '../utils/stageDates';
 import { getOrSetApiCache, invalidateApiCache } from '../utils/apiCache';
 import multer from 'multer';
 import path from 'path';
@@ -1929,20 +1929,24 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       project.stageDates = new Map();
     }
     const completedDates = project.stageDates.get(completedStage) || {};
-    if (!completedDates.executedDate) {
-      completedDates.executedDate = new Date();
-    }
+    completedDates.executedDate = new Date();
     if (!completedDates.scheduleDate) {
       completedDates.scheduleDate = new Date();
     }
     project.stageDates.set(completedStage, completedDates);
 
-    // If marking TESTING (Handover - Payment Pending) as Done, keep COMPLETED (Project Completed) as Pending until COMPLETED is explicitly clicked
-    if (completedStage === 'TESTING') {
-      const compDates = project.stageDates.get('COMPLETED');
-      if (compDates && compDates.executedDate) {
-        compDates.executedDate = null;
-        project.stageDates.set('COMPLETED', compDates);
+    // Clear executedDate for all stages after completedStage so tapping an earlier stage (e.g. INSTALLATION)
+    // never leaves TESTING (Handover - Payment Pending) or COMPLETED (Project Completed) marked as Done
+    const normalizedClickedKey = normalizeStageKey(completedStage);
+    const clickedOrderIdx = normalizedClickedKey ? ORDERED_STAGE_KEYS.indexOf(normalizedClickedKey as any) : -1;
+    if (clickedOrderIdx !== -1) {
+      for (let i = clickedOrderIdx + 1; i < ORDERED_STAGE_KEYS.length; i++) {
+        const futureKey = ORDERED_STAGE_KEYS[i];
+        const futureDates = project.stageDates.get(futureKey);
+        if (futureDates && futureDates.executedDate) {
+          futureDates.executedDate = null;
+          project.stageDates.set(futureKey, futureDates);
+        }
       }
     }
 

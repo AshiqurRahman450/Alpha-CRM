@@ -114,7 +114,8 @@ export function autoFillExecutedDatesForCompletedStages(project: any): boolean {
     }
   }
 
-  // 2. If any stage already has executedDate, every stage prior to it is completed
+  // 2. Clear any stale executedDate on stages after currentIdx (or at currentIdx for stages before TESTING)
+  // and only allowTESTING (when currentKey === 'TESTING') or COMPLETED (when currentKey === 'COMPLETED') to retain executedDate at currentIdx
   for (let i = 0; i < ORDERED_STAGE_KEYS.length; i++) {
     const key = ORDERED_STAGE_KEYS[i];
     let stageObj: any = null;
@@ -123,10 +124,22 @@ export function autoFillExecutedDatesForCompletedStages(project: any): boolean {
     } else {
       stageObj = project.stageDates[key];
     }
-    if (stageObj?.executedDate && !isNaN(new Date(stageObj.executedDate).getTime())) {
-      for (let j = 0; j <= i; j++) {
-        completedKeys.add(ORDERED_STAGE_KEYS[j]);
+    const hasExec = stageObj?.executedDate && !isNaN(new Date(stageObj.executedDate).getTime());
+    if (!hasExec) continue;
+
+    if (currentIdx !== -1 && (i > currentIdx || (i === currentIdx && key !== 'TESTING' && key !== 'COMPLETED'))) {
+      const cleaned = { ...(stageObj.toObject ? stageObj.toObject() : stageObj), executedDate: null };
+      if (typeof project.stageDates.set === 'function') {
+        project.stageDates.set(key, cleaned);
+      } else {
+        project.stageDates[key] = cleaned;
       }
+      modified = true;
+      continue;
+    }
+
+    for (let j = 0; j <= i; j++) {
+      completedKeys.add(ORDERED_STAGE_KEYS[j]);
     }
   }
 

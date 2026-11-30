@@ -311,9 +311,17 @@ export default function Timeline({
       <div className="relative overflow-x-auto pb-28 pt-2 scrollbar-thin scrollbar-thumb-slate-200">
         <div className="flex items-center min-w-[900px] justify-between">
           {visibleStages.map((stage, idx) => {
+            const testingExecMs = stageDates?.TESTING?.executedDate
+              ? new Date(stageDates.TESTING.executedDate).getTime()
+              : 0;
+            const installExecMs = stageDates?.INSTALLATION?.executedDate
+              ? new Date(stageDates.INSTALLATION.executedDate).getTime()
+              : 0;
             const isTestingDone =
               currentStatus === 'COMPLETED' ||
-              (currentStatus === 'TESTING' && Boolean(stageDates?.TESTING?.executedDate));
+              (currentStatus === 'TESTING' &&
+                testingExecMs > 0 &&
+                !(installExecMs > 0 && installExecMs > testingExecMs + 1000));
             const isCompleted =
               idx < visibleCurrentIndex ||
               (stage.key === 'TESTING' && isTestingDone) ||
