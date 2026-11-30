@@ -77,8 +77,13 @@ export default function EditPaymentModal({
     try {
       setLoading(true);
       setError(null);
+      const activeShortfall = shortfallAlert;
       setShortfallAlert(null);
-      await api.updatePayment(payment._id, {
+      const cleanNotes = notes.replace(/\s*\[Shortfall:[^\]]*\]/gi, '').trim();
+      const shortfallTag = activeShortfall
+        ? ` [Shortfall: ${activeShortfall.milestoneName} expected ${activeShortfall.expectedPercent}% (₹${activeShortfall.expectedAmount.toLocaleString('en-IN')}), paid ₹${activeShortfall.enteredAmount.toLocaleString('en-IN')}, less by ₹${activeShortfall.shortfallAmount.toLocaleString('en-IN')}]`
+        : '';
+      const res = await api.updatePayment(payment._id, {
         amountPaid: Number(amountPaid),
         paymentMethod,
         transactionReference: transactionReference.trim(),
@@ -86,8 +91,20 @@ export default function EditPaymentModal({
         paymentDate,
         paymentStatus,
         receiptNumber: receiptNumber.trim() || undefined,
-        notes: notes.trim(),
+        notes: `${cleanNotes}${shortfallTag}`.trim(),
       });
+
+      if (typeof window !== 'undefined' && activeShortfall) {
+        window.dispatchEvent(
+          new CustomEvent('alpha-payment-recorded', {
+            detail: {
+              project,
+              payment: res?.data || payment,
+              shortfall: activeShortfall,
+            },
+          })
+        );
+      }
 
       toast.success('Payment updated successfully');
       onSuccess();

@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { Payment, Project, Customer, WhatsAppMessage, WhatsAppMessageLog, User } from '../models';
+import { Payment, Project, Customer, WhatsAppMessage, WhatsAppMessageLog, User, Reminder } from '../models';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { logProjectActivity } from '../services/activity/activityService';
 import { whatsappService, whatsAppWebBot, watiService } from '../services/whatsapp';
@@ -158,6 +158,101 @@ paymentRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT'), asyn
       userName: req.user?.name,
       metadata: { amount: paidNum, balance: newBalance, reference: transactionReference },
     });
+
+    // Check if recorded payment has a milestone shortfall (even ₹1 less than expected Advance 30%, Production 40%, or Readiness 30%)
+    // and create an alert reminder for all active ADMIN and CRM users
+    let shortfallDetails: any = null;
+    try {
+      const orderVal = Number(project.orderValue) || 0;
+      if (orderVal > 0) {
+        const priorPaid = Math.max(0, newTotalPaid - paidNum);
+        const advPct = Number(project.advancePercentage) > 0 ? Number(project.advancePercentage) : 30;
+        const prodPct = Number(project.productionPaymentPercent) > 0 ? Number(project.productionPaymentPercent) : 40;
+        const readinessPct = Math.max(0, 100 - advPct - prodPct) || 30;
+
+        const expectedAdvance =
+          project.advanceAmount && Number(project.advanceAmount) > 0
+            ? Number(project.advanceAmount)
+            : Math.round((orderVal * advPct) / 100);
+        const expectedProduction = Math.round((orderVal * prodPct) / 100);
+        const cumulativeProductionTarget = expectedAdvance + expectedProduction;
+        const cumulativeReadinessTarget = orderVal;
+
+        let milestoneName = 'Advance Payment';
+        let expectedPercent = advPct;
+        let expectedMilestoneAmount = expectedAdvance;
+        let cumulativeExpectedAmount = expectedAdvance;
+        let cumulativeExpectedPercent = advPct;
+
+        if (priorPaid < expectedAdvance) {
+          milestoneName = 'Advance Payment';
+          expectedPercent = advPct;
+          expectedMilestoneAmount = expectedAdvance - priorPaid;
+          cumulativeExpectedAmount = expectedAdvance;
+          cumulativeExpectedPercent = advPct;
+        } else if (priorPaid < cumulativeProductionTarget) {
+          milestoneName = 'Production Payment';
+          expectedPercent = prodPct;
+          expectedMilestoneAmount = cumulativeProductionTarget - priorPaid;
+          cumulativeExpectedAmount = cumulativeProductionTarget;
+          cumulativeExpectedPercent = advPct + prodPct;
+        } else if (priorPaid < cumulativeReadinessTarget) {
+          milestoneName = 'Readiness Payment';
+          expectedPercent = readinessPct;
+          expectedMilestoneAmount = cumulativeReadinessTarget - priorPaid;
+          cumulativeExpectedAmount = cumulativeReadinessTarget;
+          cumulativeExpectedPercent = 100;
+        } else {
+          cumulativeExpectedAmount = 0;
+        }
+
+        if (cumulativeExpectedAmount > 0 && newTotalPaid < cumulativeExpectedAmount) {
+          const shortfallAmount = Math.max(1, Math.round(cumulativeExpectedAmount - newTotalPaid));
+          const newCumulativePercent = Number(((newTotalPaid / orderVal) * 100).toFixed(2));
+          shortfallDetails = {
+            milestoneName,
+            expectedPercent,
+            expectedMilestoneAmount,
+            cumulativeExpectedAmount,
+            cumulativeExpectedPercent,
+            enteredAmount: paidNum,
+            newCumulativeAmount: newTotalPaid,
+            newCumulativePercent,
+            shortfallAmount,
+            recordedByName: req.user?.name || 'Accountant',
+            recordedByRole: req.user?.role || 'ACCOUNTANT',
+          };
+
+          const adminAndCrmUsers = await User.find({
+            role: { $in: ['ADMIN', 'CRM'] },
+            isActive: true,
+          })
+            .select('_id')
+            .lean();
+
+          const cName = customer?.fullName || project.projectName || 'Customer';
+          const title = `⚠️ Payment Shortfall Alert: ${milestoneName} (<${expectedPercent}%) - ${project.projectName} (${project.projectId})`;
+          const notesText = `[PAYMENT_SHORTFALL] ${req.user?.name || 'Accountant'} (${req.user?.role || 'ACCOUNTANT'}) recorded ₹${paidNum.toLocaleString('en-IN')} for ${cName} (${project.projectId}). Expected ${milestoneName} (${expectedPercent}%): ₹${expectedMilestoneAmount.toLocaleString('en-IN')}. Shortfall: ₹${shortfallAmount.toLocaleString('en-IN')} less than expected (${newCumulativePercent}% / ${cumulativeExpectedPercent}%).`;
+
+          for (const u of adminAndCrmUsers) {
+            await Reminder.create({
+              userId: u._id,
+              title,
+              notes: notesText,
+              dueAt: new Date(),
+              status: 'PENDING',
+              type: 'GENERAL',
+              relatedProjectId: project._id,
+              relatedCustomerId: customer?._id,
+              customerName: cName,
+              actionRequired: true,
+            });
+          }
+        }
+      }
+    } catch (sfErr: any) {
+      console.warn('[PaymentShortfall] Warning creating shortfall alert reminders:', sfErr.message);
+    }
 
     if (isAdvancePayment) {
       await logProjectActivity({

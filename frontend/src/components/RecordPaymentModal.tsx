@@ -220,19 +220,38 @@ export default function RecordPaymentModal({
     try {
       setLoading(true);
       setError(null);
+      const activeShortfall = shortfallAlert || computeMilestoneShortfall();
       setShortfallAlert(null);
       let lastRecorded: any = null;
 
-      for (const entry of entries) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const isLastEntry = i === entries.length - 1;
+        const shortfallTag =
+          isLastEntry && activeShortfall
+            ? ` [Shortfall: ${activeShortfall.milestoneName} expected ${activeShortfall.expectedPercent}% (₹${activeShortfall.expectedMilestoneAmount.toLocaleString('en-IN')}), paid ₹${activeShortfall.enteredAmount.toLocaleString('en-IN')}, less by ₹${activeShortfall.shortfallAmount.toLocaleString('en-IN')}]`
+            : '';
         const response = await api.recordPayment({
           projectId: project._id,
           amountPaid: Number(entry.amountPaid),
           paymentMethod: entry.paymentMethod,
           transactionReference: entry.transactionReference.trim(),
           paymentType: entry.paymentLabel,
-          notes: entry.notes.trim(),
+          notes: `${entry.notes.trim()}${shortfallTag}`.trim(),
         });
         lastRecorded = response?.data;
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('alpha-payment-recorded', {
+            detail: {
+              project,
+              payment: lastRecorded,
+              shortfall: activeShortfall,
+            },
+          })
+        );
       }
 
       const recordedLabels = entries.map((e) => e.paymentLabel).join(', ');
