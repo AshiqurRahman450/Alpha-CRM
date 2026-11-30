@@ -33,6 +33,13 @@ export default function EditPaymentModal({
   const [deleting, setDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shortfallAlert, setShortfallAlert] = useState<{
+    milestoneName: string;
+    expectedPercent: number;
+    expectedAmount: number;
+    enteredAmount: number;
+    shortfallAmount: number;
+  } | null>(null);
 
   useEffect(() => {
     if (payment) {
@@ -66,20 +73,11 @@ export default function EditPaymentModal({
   const estimatedNewTotalPaid = Math.max(0, currentTotalPaid + difference);
   const estimatedNewBalance = Math.max(0, orderValue - estimatedNewTotalPaid);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!amountPaid || isNaN(Number(amountPaid)) || Number(amountPaid) <= 0) {
-      setError('Please provide a valid payment amount greater than 0');
-      return;
-    }
-    if (!transactionReference.trim()) {
-      setError('Please provide a transaction reference');
-      return;
-    }
-
+  const executeSavePayment = async () => {
     try {
       setLoading(true);
       setError(null);
+      setShortfallAlert(null);
       await api.updatePayment(payment._id, {
         amountPaid: Number(amountPaid),
         paymentMethod,
@@ -99,6 +97,62 @@ export default function EditPaymentModal({
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!amountPaid || isNaN(Number(amountPaid)) || Number(amountPaid) <= 0) {
+      setError('Please provide a valid payment amount greater than 0');
+      return;
+    }
+    if (!transactionReference.trim()) {
+      setError('Please provide a transaction reference');
+      return;
+    }
+
+    if (orderValue > 0) {
+      const advPct = Number(project?.advancePercentage) > 0 ? Number(project.advancePercentage) : 30;
+      const prodPct = Number(project?.productionPaymentPercent) > 0 ? Number(project.productionPaymentPercent) : 40;
+      const readinessPct = Math.max(0, 100 - advPct - prodPct) || 30;
+
+      const expectedAdvance =
+        project?.advanceAmount && Number(project.advanceAmount) > 0
+          ? Number(project.advanceAmount)
+          : Math.round((orderValue * advPct) / 100);
+      const expectedProduction = Math.round((orderValue * prodPct) / 100);
+      const priorPaidExcludingThis = Math.max(0, currentTotalPaid - originalAmount);
+
+      let milestoneName = 'Advance Payment';
+      let expectedPercent = advPct;
+      let targetCumulative = expectedAdvance;
+
+      if (priorPaidExcludingThis < expectedAdvance) {
+        milestoneName = 'Advance Payment';
+        expectedPercent = advPct;
+        targetCumulative = expectedAdvance;
+      } else if (priorPaidExcludingThis < expectedAdvance + expectedProduction) {
+        milestoneName = 'Production Payment';
+        expectedPercent = prodPct;
+        targetCumulative = expectedAdvance + expectedProduction;
+      } else {
+        milestoneName = 'Readiness Payment';
+        expectedPercent = readinessPct;
+        targetCumulative = orderValue;
+      }
+
+      if (estimatedNewTotalPaid < targetCumulative) {
+        setShortfallAlert({
+          milestoneName,
+          expectedPercent,
+          expectedAmount: Math.max(0, targetCumulative - priorPaidExcludingThis),
+          enteredAmount: Number(amountPaid),
+          shortfallAmount: Math.max(1, Math.round(targetCumulative - estimatedNewTotalPaid)),
+        });
+        return;
+      }
+    }
+
+    await executeSavePayment();
   };
 
   const handleDelete = async () => {
@@ -370,6 +424,62 @@ export default function EditPaymentModal({
           </div>
         </form>
       </div>
+
+      {shortfallAlert && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border-2 border-amber-300 overflow-hidden animate-scale-up">
+            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white p-4.5 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black tracking-tight">
+                    {shortfallAlert.milestoneName} Less Than {shortfallAlert.expectedPercent}%
+                  </h4>
+                  <p className="text-[11px] text-amber-100 font-medium">Payment Shortfall Alert</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortfallAlert(null)}
+                className="p-1 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 leading-relaxed font-medium">
+                The entered payment for <strong>{shortfallAlert.milestoneName}</strong> is{' '}
+                <strong className="text-rose-600 font-black">
+                  ₹{shortfallAlert.shortfallAmount.toLocaleString('en-IN')} less
+                </strong>{' '}
+                than the expected <strong>{shortfallAlert.expectedPercent}%</strong> milestone amount (
+                <strong>₹{shortfallAlert.expectedAmount.toLocaleString('en-IN')}</strong>).
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShortfallAlert(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold cursor-pointer"
+                >
+                  Edit Amount
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={executeSavePayment}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? 'Saving...' : 'Proceed & Save Payment'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

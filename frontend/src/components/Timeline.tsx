@@ -65,6 +65,11 @@ interface TimelineProps {
   vrlLrNumber?: string;
   trackingNumber?: string;
   productionTimelineDays?: number;
+  orderValue?: number;
+  totalPaid?: number;
+  advancePercentage?: number;
+  productionPaymentPercent?: number;
+  advanceAmount?: number;
   onHandoverDateChanged?: (newHandoverDate: string) => void;
   initiallyOpenInstallation?: boolean;
 }
@@ -87,6 +92,11 @@ export default function Timeline({
   vrlLrNumber,
   trackingNumber,
   productionTimelineDays = 60,
+  orderValue = 0,
+  totalPaid = 0,
+  advancePercentage = 30,
+  productionPaymentPercent = 40,
+  advanceAmount = 0,
   onHandoverDateChanged,
   initiallyOpenInstallation,
 }: TimelineProps) {
@@ -129,6 +139,83 @@ export default function Timeline({
   const [siteVisitTimeInput, setSiteVisitTimeInput] = React.useState<string>('11:00 AM');
   const [siteVisitInputError, setSiteVisitInputError] = React.useState<string>('');
   const [isSubmittingSiteVisit, setIsSubmittingSiteVisit] = React.useState<boolean>(false);
+
+  // Payment Milestone Shortfall Alert Pop-up State (when Advance, Production, or Readiness payment is even ₹1 less than expected %)
+  const [paymentShortfallModal, setPaymentShortfallModal] = React.useState<{
+    stageKey: string;
+    stageLabel: string;
+    milestoneName: string;
+    expectedPercent: number;
+    expectedMilestoneAmount: number;
+    cumulativeExpectedPercent: number;
+    cumulativeExpectedAmount: number;
+    collectedAmount: number;
+    collectedPercent: number;
+    shortfallAmount: number;
+  } | null>(null);
+
+  const getStagePaymentShortfall = (stageKey: string, stageLabel: string) => {
+    const orderVal = Number(orderValue) || 0;
+    if (orderVal <= 0) return null;
+    if (!['PAYMENT_RECEIVED', 'ENGINEERING', 'QUALITY_CHECK'].includes(stageKey)) return null;
+
+    const paid = Number(totalPaid) || 0;
+    const advPct = Number(advancePercentage) > 0 ? Number(advancePercentage) : 30;
+    const prodPct = Number(productionPaymentPercent) > 0 ? Number(productionPaymentPercent) : 40;
+    const readinessPct = Math.max(0, 100 - advPct - prodPct) || 30;
+
+    const expectedAdvance =
+      advanceAmount && Number(advanceAmount) > 0
+        ? Number(advanceAmount)
+        : Math.round((orderVal * advPct) / 100);
+    const expectedProduction = Math.round((orderVal * prodPct) / 100);
+    const expectedReadiness = Math.max(0, orderVal - expectedAdvance - expectedProduction);
+
+    let milestoneName = 'Advance Payment';
+    let expectedPercent = advPct;
+    let expectedMilestoneAmount = expectedAdvance;
+    let cumulativeExpectedPercent = advPct;
+    let cumulativeExpectedAmount = expectedAdvance;
+
+    if (stageKey === 'PAYMENT_RECEIVED') {
+      milestoneName = 'Advance Payment';
+      expectedPercent = advPct;
+      expectedMilestoneAmount = expectedAdvance;
+      cumulativeExpectedPercent = advPct;
+      cumulativeExpectedAmount = expectedAdvance;
+    } else if (stageKey === 'ENGINEERING') {
+      milestoneName = 'Production Payment';
+      expectedPercent = prodPct;
+      expectedMilestoneAmount = expectedProduction;
+      cumulativeExpectedPercent = advPct + prodPct;
+      cumulativeExpectedAmount = expectedAdvance + expectedProduction;
+    } else if (stageKey === 'QUALITY_CHECK') {
+      milestoneName = 'Readiness Payment';
+      expectedPercent = readinessPct;
+      expectedMilestoneAmount = expectedReadiness;
+      cumulativeExpectedPercent = 100;
+      cumulativeExpectedAmount = orderVal;
+    }
+
+    if (paid < cumulativeExpectedAmount) {
+      const shortfallAmount = Math.max(1, Math.round(cumulativeExpectedAmount - paid));
+      const collectedPercent = Number(((paid / orderVal) * 100).toFixed(2));
+      return {
+        stageKey,
+        stageLabel,
+        milestoneName,
+        expectedPercent,
+        expectedMilestoneAmount,
+        cumulativeExpectedPercent,
+        cumulativeExpectedAmount,
+        collectedAmount: paid,
+        collectedPercent,
+        shortfallAmount,
+      };
+    }
+
+    return null;
+  };
 
   const lastTapRef = React.useRef<number>(0);
 
@@ -374,6 +461,14 @@ export default function Timeline({
                       return;
                     }
 
+                    if (['PAYMENT_RECEIVED', 'ENGINEERING', 'QUALITY_CHECK'].includes(stage.key)) {
+                      const shortfall = getStagePaymentShortfall(stage.key, stage.label);
+                      if (shortfall) {
+                        setPaymentShortfallModal(shortfall);
+                        return;
+                      }
+                    }
+
                     const fullStageIdx = STAGES_ORDER.findIndex((s) => s.key === stage.key);
                     const nextStageObj =
                       stage.key !== 'TESTING' &&
@@ -586,6 +681,107 @@ export default function Timeline({
       )}
 
       {/* VRL Tracking Number Alert Pop-up Modal for Expected Delivery stage */}
+      {paymentShortfallModal && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-900/65 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPaymentShortfallModal(null);
+          }}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full shadow-2xl border-2 border-amber-300 overflow-hidden animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 p-5 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black tracking-tight">
+                    {paymentShortfallModal.milestoneName} Less Than {paymentShortfallModal.expectedPercent}%
+                  </h3>
+                  <p className="text-[11px] text-amber-100 font-medium">
+                    Payment Shortfall Alert • {paymentShortfallModal.stageLabel}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentShortfallModal(null)}
+                className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 leading-relaxed font-medium">
+                Collected payment for <strong>{paymentShortfallModal.milestoneName}</strong> is{' '}
+                <strong className="text-rose-600 font-black">
+                  ₹{paymentShortfallModal.shortfallAmount.toLocaleString('en-IN')} less
+                </strong>{' '}
+                than the expected <strong>{paymentShortfallModal.cumulativeExpectedPercent}%</strong> milestone target (
+                <strong>₹{paymentShortfallModal.cumulativeExpectedAmount.toLocaleString('en-IN')}</strong>).
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">
+                    Expected {paymentShortfallModal.milestoneName} ({paymentShortfallModal.expectedPercent}%):
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    ₹{paymentShortfallModal.expectedMilestoneAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">
+                    Cumulative Required ({paymentShortfallModal.cumulativeExpectedPercent}%):
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    ₹{paymentShortfallModal.cumulativeExpectedAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">Collected So Far:</span>
+                  <span className="font-bold text-emerald-700">
+                    ₹{paymentShortfallModal.collectedAmount.toLocaleString('en-IN')} ({paymentShortfallModal.collectedPercent}%)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                  <span className="text-rose-700 font-bold">Shortfall / Pending Difference:</span>
+                  <span className="font-black text-rose-600 text-sm">
+                    -₹{paymentShortfallModal.shortfallAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setPaymentShortfallModal(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetKey = paymentShortfallModal.stageKey;
+                    setPaymentShortfallModal(null);
+                    if (onStatusChange) {
+                      onStatusChange(targetKey);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-md transition-all active:scale-95 cursor-pointer"
+                >
+                  Proceed &amp; Mark Stage Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {showVrlAlertModal && (
         <div 
           className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"

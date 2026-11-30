@@ -217,98 +217,11 @@ paymentRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT'), asyn
       console.error('[PaymentReceipt] Error generating PDF receipt:', pdfErr.message);
     }
 
-    // Automatically send Receipt to WhatsApp Group via Web Bot
-    let receiptSentToGroup = false;
-    let groupDispatchError: string | null = null;
-    const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
-
+    // Do NOT send Receipt to WhatsApp Group automatically when recording a payment.
+    // Receipts can still be sent manually via POST /api/payments/:id/send-receipt if needed.
+    const receiptSentToGroup = false;
+    const groupDispatchError: string | null = null;
     const customerName = customer?.fullName || 'Valued Client';
-    const waCaption = `*Official Payment Receipt* 🧾\n\nDear Sir/Madam,\n\nWe have successfully received your payment!\n\n*Customer:* ${customerName}\n*Project:* ${project.projectName} (${project.projectId})\n*Amount Received:* ₹${paidNum.toLocaleString('en-IN')}\n*Payment Milestone:* ${payment.paymentType || 'Milestone Payment'}\n*Payment Method:* ${paymentMethod || 'Bank Transfer'}\n*Receipt No:* ${payment.receiptNumber}\n*Transaction Ref:* ${transactionReference}\n\n*Total Paid So Far:* ₹${newTotalPaid.toLocaleString('en-IN')}\n*Outstanding Balance:* ₹${newBalance.toLocaleString('en-IN')}\n\nPlease find your official payment receipt document attached above for your records.\n\nRegards,\nAlpha Elevators Team`;
-
-    // 1. Dispatch Receipt to WhatsApp Group
-    if (inviteTarget) {
-      try {
-        const botStatus = whatsAppWebBot.getStatus();
-        if (botStatus.isConnected) {
-          let sendRes: any;
-          if (receiptPdfPath && fs.existsSync(receiptPdfPath)) {
-            sendRes = await whatsAppWebBot.sendDocumentToGroup(
-              inviteTarget,
-              receiptPdfPath,
-              receiptFileName || `Receipt-${payment.receiptNumber}.pdf`,
-              waCaption
-            );
-          } else {
-            sendRes = await whatsAppWebBot.sendMessageToGroup(inviteTarget, waCaption);
-          }
-
-          if (sendRes.success) {
-            receiptSentToGroup = true;
-            await WhatsAppMessageLog.create({
-              projectId: project._id,
-              groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-              messageText: `[PAYMENT RECEIPT DISPATCHED TO GROUP]: ${payment.receiptNumber}\n${waCaption}`,
-              messageType: receiptPdfPath ? 'document' : 'text',
-              scheduledAt: new Date(),
-              attemptedAt: new Date(),
-              sentAt: new Date(),
-              providerMessageId: sendRes.messageId,
-              status: 'SENT',
-              attemptCount: 1,
-              isDryRun: false,
-            });
-
-            await logProjectActivity({
-              projectId: project._id,
-              projectCode: project.projectId,
-              type: 'WHATSAPP_SENT',
-              description: `Payment receipt "${payment.receiptNumber}" (₹${paidNum.toLocaleString('en-IN')}) sent directly to WhatsApp group via Web Bot (+${botStatus.botPhoneNumber || 'Bot'})`,
-              userId: req.user?._id,
-              userName: req.user?.name,
-            });
-            console.log(`[PaymentReceipt] Receipt document sent to WhatsApp group for ${project.projectId}`);
-          } else {
-            groupDispatchError = sendRes.error;
-          }
-        }
-
-        // Fallback to WATI group message if Web Bot not connected or failed
-        if (!receiptSentToGroup) {
-          try {
-            console.log(`[PaymentReceipt] Dispatching payment receipt notice to group via WATI...`);
-            const watiRes = await watiService.sendGroupText({
-              target: inviteTarget,
-              targetType: 'GROUP',
-              text: waCaption,
-            });
-            if (watiRes.success) {
-              receiptSentToGroup = true;
-              await WhatsAppMessageLog.create({
-                projectId: project._id,
-                groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-                messageText: `[PAYMENT RECEIPT DISPATCHED TO GROUP VIA WATI]: ${payment.receiptNumber}\n${waCaption}`,
-                messageType: 'text',
-                scheduledAt: new Date(),
-                attemptedAt: new Date(),
-                sentAt: new Date(),
-                providerMessageId: watiRes.messageId,
-                status: 'SENT',
-                attemptCount: 1,
-                isDryRun: false,
-              });
-            } else {
-              groupDispatchError = watiRes.error || groupDispatchError;
-            }
-          } catch (watiErr: any) {
-            console.error('[PaymentReceipt] WATI group dispatch error:', watiErr.message);
-            groupDispatchError = watiErr.message;
-          }
-        }
-      } catch (waErr: any) {
-        console.error('[PaymentReceipt] Failed to dispatch WhatsApp receipt to group:', waErr.message);
-        groupDispatchError = waErr.message;
-      }
-    }
 
     // 2. Dispatch Official Receipt 1-to-1 to CRM WhatsApp Number
     let receiptSentToCrm = false;

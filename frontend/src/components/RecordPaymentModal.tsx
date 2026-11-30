@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { IndianRupee, CheckCircle2, X, Plus, Trash2, Bell } from 'lucide-react';
+import { IndianRupee, CheckCircle2, X, Plus, Trash2, Bell, AlertTriangle } from 'lucide-react';
 import { api } from '../lib/api';
 import { toast } from 'react-hot-toast';
 
@@ -48,6 +48,17 @@ export default function RecordPaymentModal({
   ]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shortfallAlert, setShortfallAlert] = useState<{
+    milestoneName: string;
+    expectedPercent: number;
+    expectedMilestoneAmount: number;
+    cumulativeExpectedAmount: number;
+    cumulativeExpectedPercent: number;
+    enteredAmount: number;
+    newCumulativeAmount: number;
+    newCumulativePercent: number;
+    shortfallAmount: number;
+  } | null>(null);
 
   const isRequestedByCrm = project?.paymentRequest?.status === 'REQUESTED';
 
@@ -88,6 +99,7 @@ export default function RecordPaymentModal({
           .catch(() => {});
       }
       setError(null);
+      setShortfallAlert(null);
     }
   }, [project, isOpen, initialPaymentNumber, existingPayments.length]);
 
@@ -134,19 +146,81 @@ export default function RecordPaymentModal({
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const computeMilestoneShortfall = () => {
+    const orderVal = Number(project.orderValue) || 0;
+    if (orderVal <= 0) return null;
 
-    for (const entry of entries) {
-      if (!entry.amountPaid || Number(entry.amountPaid) <= 0 || !entry.transactionReference.trim()) {
-        setError(`Please enter a valid amount and transaction reference for ${entry.paymentLabel}`);
-        return;
-      }
+    const alreadyPaid = Number(project.totalPaid) || 0;
+    const enteredNow = entries.reduce((sum, item) => sum + (Number(item.amountPaid) || 0), 0);
+    const newCumulativePaid = alreadyPaid + enteredNow;
+
+    const advPct = Number(project.advancePercentage) > 0 ? Number(project.advancePercentage) : 30;
+    const prodPct = Number(project.productionPaymentPercent) > 0 ? Number(project.productionPaymentPercent) : 40;
+    const readinessPct = Math.max(0, 100 - advPct - prodPct) || 30;
+
+    const expectedAdvance =
+      project.advanceAmount && Number(project.advanceAmount) > 0
+        ? Number(project.advanceAmount)
+        : Math.round((orderVal * advPct) / 100);
+    const expectedProduction = Math.round((orderVal * prodPct) / 100);
+    const expectedReadiness = Math.max(0, orderVal - expectedAdvance - expectedProduction);
+
+    const cumulativeProductionTarget = expectedAdvance + expectedProduction;
+    const cumulativeReadinessTarget = orderVal;
+
+    let milestoneName = 'Advance Payment';
+    let expectedPercent = advPct;
+    let expectedMilestoneAmount = expectedAdvance;
+    let cumulativeExpectedAmount = expectedAdvance;
+    let cumulativeExpectedPercent = advPct;
+
+    if (alreadyPaid < expectedAdvance) {
+      milestoneName = 'Advance Payment';
+      expectedPercent = advPct;
+      expectedMilestoneAmount = expectedAdvance - alreadyPaid;
+      cumulativeExpectedAmount = expectedAdvance;
+      cumulativeExpectedPercent = advPct;
+    } else if (alreadyPaid < cumulativeProductionTarget) {
+      milestoneName = 'Production Payment';
+      expectedPercent = prodPct;
+      expectedMilestoneAmount = cumulativeProductionTarget - alreadyPaid;
+      cumulativeExpectedAmount = cumulativeProductionTarget;
+      cumulativeExpectedPercent = advPct + prodPct;
+    } else if (alreadyPaid < cumulativeReadinessTarget) {
+      milestoneName = 'Readiness Payment';
+      expectedPercent = readinessPct;
+      expectedMilestoneAmount = cumulativeReadinessTarget - alreadyPaid;
+      cumulativeExpectedAmount = cumulativeReadinessTarget;
+      cumulativeExpectedPercent = 100;
+    } else {
+      return null;
     }
 
+    // Trigger pop-up even if 1 rupee less than expected amount
+    if (newCumulativePaid < cumulativeExpectedAmount) {
+      const shortfallAmount = Math.max(1, Math.round(cumulativeExpectedAmount - newCumulativePaid));
+      const newCumulativePercent = Number(((newCumulativePaid / orderVal) * 100).toFixed(2));
+      return {
+        milestoneName,
+        expectedPercent,
+        expectedMilestoneAmount,
+        cumulativeExpectedAmount,
+        cumulativeExpectedPercent,
+        enteredAmount: enteredNow,
+        newCumulativeAmount: newCumulativePaid,
+        newCumulativePercent,
+        shortfallAmount,
+      };
+    }
+
+    return null;
+  };
+
+  const executeRecordPayments = async () => {
     try {
       setLoading(true);
       setError(null);
+      setShortfallAlert(null);
       let lastRecorded: any = null;
 
       for (const entry of entries) {
@@ -174,6 +248,25 @@ export default function RecordPaymentModal({
     }
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    for (const entry of entries) {
+      if (!entry.amountPaid || Number(entry.amountPaid) <= 0 || !entry.transactionReference.trim()) {
+        setError(`Please enter a valid amount and transaction reference for ${entry.paymentLabel}`);
+        return;
+      }
+    }
+
+    const shortfall = computeMilestoneShortfall();
+    if (shortfall) {
+      setShortfallAlert(shortfall);
+      return;
+    }
+
+    await executeRecordPayments();
+  };
+
   const sortedExisting = [...(activeExistingPayments || [])].sort(
     (a, b) => new Date(a.paymentDate || a.createdAt || 0).getTime() - new Date(b.paymentDate || b.createdAt || 0).getTime()
   );
@@ -190,9 +283,7 @@ export default function RecordPaymentModal({
               <IndianRupee className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold">
-                Record Customer Payment ({entries.map((e) => e.paymentLabel).join(', ')})
-              </h3>
+              <h3 className="text-sm font-bold">Record Payment</h3>
               <p className="text-[11px] text-slate-300">
                 {project.projectName} • <span className="font-mono text-sky-300">{project.projectId}</span>
               </p>
@@ -401,15 +492,103 @@ export default function RecordPaymentModal({
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 disabled:opacity-50"
+              className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 disabled:opacity-50 cursor-pointer"
             >
-              {loading
-                ? 'Recording...'
-                : `Record ${entries.map((e) => e.paymentLabel).join(' & ')}`}
+              {loading ? 'Recording...' : 'Record Payment'}
             </button>
           </div>
         </form>
       </div>
+
+      {/* Pop-up Alert when Advance, Production, or Readiness payment is even ₹1 less than expected % */}
+      {shortfallAlert && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border-2 border-amber-300 overflow-hidden animate-scale-up">
+            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white p-4.5 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black tracking-tight">
+                    {shortfallAlert.milestoneName} Less Than {shortfallAlert.expectedPercent}%
+                  </h4>
+                  <p className="text-[11px] text-amber-100 font-medium">
+                    Payment Shortfall Alert
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortfallAlert(null)}
+                className="p-1 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 leading-relaxed font-medium">
+                The entered payment for <strong>{shortfallAlert.milestoneName}</strong> is{' '}
+                <strong className="text-rose-600 font-black">
+                  ₹{shortfallAlert.shortfallAmount.toLocaleString('en-IN')} less
+                </strong>{' '}
+                than the expected <strong>{shortfallAlert.expectedPercent}%</strong> milestone amount (
+                <strong>₹{shortfallAlert.expectedMilestoneAmount.toLocaleString('en-IN')}</strong>).
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">
+                    Expected {shortfallAlert.milestoneName} ({shortfallAlert.expectedPercent}%):
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    ₹{shortfallAlert.expectedMilestoneAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">Entered Payment Amount:</span>
+                  <span className="font-bold text-emerald-700">
+                    ₹{shortfallAlert.enteredAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">
+                    Cumulative Paid vs Expected ({shortfallAlert.cumulativeExpectedPercent}%):
+                  </span>
+                  <span className="font-bold text-slate-800">
+                    {shortfallAlert.newCumulativePercent}% / {shortfallAlert.cumulativeExpectedPercent}%
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                  <span className="text-rose-700 font-bold">Shortfall / Difference:</span>
+                  <span className="font-black text-rose-600 text-sm">
+                    -₹{shortfallAlert.shortfallAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShortfallAlert(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold cursor-pointer"
+                >
+                  Edit Amount
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={executeRecordPayments}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? 'Recording...' : 'Proceed & Record Payment'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
