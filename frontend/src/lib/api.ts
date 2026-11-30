@@ -1097,7 +1097,7 @@ export const api = {
       DELIVERY: 'MATERIAL_DELIVERY',
       MATERIAL_DELIVERY: 'INSTALLATION',
       INSTALLATION: 'TESTING',
-      TESTING: 'COMPLETED',
+      TESTING: 'TESTING',
       COMPLETED: 'COMPLETED',
     };
     const payload: any = { status, notes };
@@ -1123,6 +1123,12 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ stageKey: status, executedDate: nowIso }),
       }).catch(() => {});
+      if (status === 'TESTING') {
+        await fetchWithAuth(`/api/projects/${id}/stage-dates`, {
+          method: 'PATCH',
+          body: JSON.stringify({ stageKey: 'COMPLETED', executedDate: null }),
+        }).catch(() => {});
+      }
       if (res?.data && res.data.projectStatus !== targetEffectiveStatus) {
         await api.updateProject(id, {
           projectStatus: targetEffectiveStatus,

@@ -311,9 +311,18 @@ export default function Timeline({
       <div className="relative overflow-x-auto pb-28 pt-2 scrollbar-thin scrollbar-thumb-slate-200">
         <div className="flex items-center min-w-[900px] justify-between">
           {visibleStages.map((stage, idx) => {
-            const isCompleted = idx < visibleCurrentIndex || (currentStatus === 'COMPLETED' && idx === visibleCurrentIndex);
-            const isCurrent = idx === visibleCurrentIndex && currentStatus !== 'COMPLETED';
-            const isUpcoming = currentStatus !== 'COMPLETED' && idx > visibleCurrentIndex;
+            const isTestingDone =
+              currentStatus === 'COMPLETED' ||
+              (currentStatus === 'TESTING' && Boolean(stageDates?.TESTING?.executedDate));
+            const isCompleted =
+              idx < visibleCurrentIndex ||
+              (stage.key === 'TESTING' && isTestingDone) ||
+              (stage.key === 'COMPLETED' && currentStatus === 'COMPLETED');
+            const isCurrent =
+              idx === visibleCurrentIndex &&
+              currentStatus !== 'COMPLETED' &&
+              !(stage.key === 'TESTING' && isTestingDone);
+            const isUpcoming = !isCompleted && !isCurrent;
             const dates = stageDates?.[stage.key];
             
             let canEditThisStage = isEditable;
@@ -359,7 +368,9 @@ export default function Timeline({
 
                     const fullStageIdx = STAGES_ORDER.findIndex((s) => s.key === stage.key);
                     const nextStageObj =
-                      fullStageIdx !== -1 && fullStageIdx + 1 < STAGES_ORDER.length
+                      stage.key !== 'TESTING' &&
+                      fullStageIdx !== -1 &&
+                      fullStageIdx + 1 < STAGES_ORDER.length
                         ? STAGES_ORDER[fullStageIdx + 1]
                         : null;
                     const confirmText = nextStageObj

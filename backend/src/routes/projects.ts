@@ -1903,7 +1903,7 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       DELIVERY: 'MATERIAL_DELIVERY',
       MATERIAL_DELIVERY: 'INSTALLATION',
       INSTALLATION: 'TESTING',
-      TESTING: 'COMPLETED',
+      TESTING: 'TESTING',
       COMPLETED: 'COMPLETED',
     };
 
@@ -1936,6 +1936,15 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       completedDates.scheduleDate = new Date();
     }
     project.stageDates.set(completedStage, completedDates);
+
+    // If marking TESTING (Handover - Payment Pending) as Done, keep COMPLETED (Project Completed) as Pending until COMPLETED is explicitly clicked
+    if (completedStage === 'TESTING') {
+      const compDates = project.stageDates.get('COMPLETED');
+      if (compDates && compDates.executedDate) {
+        compDates.executedDate = null;
+        project.stageDates.set('COMPLETED', compDates);
+      }
+    }
 
     if (isDrawingApprovalCompletion) {
       const days = Number(productionTimelineDays) > 0 ? Number(productionTimelineDays) : (project.productionTimelineDays || 60);

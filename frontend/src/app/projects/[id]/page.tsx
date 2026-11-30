@@ -162,7 +162,7 @@ export default function ProjectDetailPage() {
       const res = await api.updateProjectStatus(projectId, newStatus, undefined, trackingNumber, productionTimelineDays);
       const completedIdx = STAGES_ORDER.findIndex((s) => s.key === newStatus);
       const nextStageLabel =
-        completedIdx !== -1 && completedIdx + 1 < STAGES_ORDER.length
+        newStatus !== 'TESTING' && completedIdx !== -1 && completedIdx + 1 < STAGES_ORDER.length
           ? STAGES_ORDER[completedIdx + 1].label
           : formatProjectStatus(newStatus);
       const completedLabel = formatProjectStatus(newStatus);
