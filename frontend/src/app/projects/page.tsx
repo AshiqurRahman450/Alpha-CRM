@@ -141,7 +141,6 @@ export default function ProjectsPage() {
         search: search || undefined,
         status: statusFilter || undefined,
         paymentStatus: paymentFilter || undefined,
-        excludeHandover: !statusFilter,
       });
 
       const url = window.URL.createObjectURL(blob);
@@ -338,7 +337,7 @@ export default function ProjectsPage() {
             onClick={handleExportExcel}
             disabled={exporting || loading}
             className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-950/20 active:scale-95 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-            title="Export raw data in Excel for customer name, Project code, current stage, stage, schedule date and executed date"
+            title="Export raw data in Excel including Active and Handover stage customers (customer name, project code, current stage, stage, schedule date, executed date, and AMC)"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>{exporting ? 'Exporting Excel...' : 'Export Excel'}</span>
