@@ -132,7 +132,32 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
     let dateRange: { start: Date; end: Date } | null = null;
     const now = new Date();
 
-    if (month && month !== 'ALL') {
+    const parseYmdBoundary = (raw: string, isEndOfDay: boolean): Date | null => {
+      const s = String(raw || '').trim();
+      const ymdMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (ymdMatch) {
+        const y = parseInt(ymdMatch[1], 10);
+        const m = parseInt(ymdMatch[2], 10) - 1;
+        const d = parseInt(ymdMatch[3], 10);
+        return isEndOfDay
+          ? new Date(y, m, d, 23, 59, 59, 999)
+          : new Date(y, m, d, 0, 0, 0, 0);
+      }
+      const parsed = new Date(s);
+      if (isNaN(parsed.getTime())) return null;
+      if (isEndOfDay) {
+        parsed.setHours(23, 59, 59, 999);
+      } else {
+        parsed.setHours(0, 0, 0, 0);
+      }
+      return parsed;
+    };
+
+    if (fromDate || toDate) {
+      const start = (fromDate && parseYmdBoundary(String(fromDate), false)) || new Date(0);
+      const end = (toDate && parseYmdBoundary(String(toDate), true)) || new Date(2100, 0, 1, 23, 59, 59, 999);
+      dateRange = { start, end };
+    } else if (month && month !== 'ALL') {
       const mStr = String(month).trim();
       if (mStr === 'THIS_MONTH' || mStr === 'current') {
         const y = now.getFullYear();
@@ -170,11 +195,6 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
         start: new Date(y, 0, 1, 0, 0, 0, 0),
         end: new Date(y, 11, 31, 23, 59, 59, 999),
       };
-    } else if (fromDate || toDate) {
-      const start = fromDate ? new Date(fromDate) : new Date(0);
-      const end = toDate ? new Date(toDate) : new Date(2100, 0, 1);
-      end.setHours(23, 59, 59, 999);
-      dateRange = { start, end };
     }
 
     if (dateRange) {
@@ -349,25 +369,38 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
     // Fetch active BDM users
     const bdmUsers = await User.find({ role: 'BDM', isActive: true }).select('_id name email phone');
 
-    // Extract available year-months for easy frontend month filter dropdown
-    const recentDateQuotes = await Quotation.find({})
-      .select('createdAt updatedAt')
+    // Extract available year-months and per-date counts for calendar filter (scoped to active non-date filters)
+    const calendarCountQuery: any = { ...query };
+    delete calendarCountQuery.baseOfferNo;
+    const recentDateQuotes = await Quotation.find(calendarCountQuery)
+      .select('baseOfferNo createdAt updatedAt')
       .sort({ createdAt: -1 })
-      .limit(1000)
+      .limit(2000)
       .lean();
     const monthsSet = new Set<string>();
+    const dateBaseOfferMap = new Map<string, Set<string>>();
+    const registerDateKey = (dt: any, baseNo: string) => {
+      if (!dt) return;
+      const d = new Date(dt);
+      if (isNaN(d.getTime())) return;
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      monthsSet.add(`${y}-${m}`);
+      const ymd = `${y}-${m}-${day}`;
+      if (!dateBaseOfferMap.has(ymd)) {
+        dateBaseOfferMap.set(ymd, new Set());
+      }
+      dateBaseOfferMap.get(ymd)!.add(baseNo || ymd);
+    };
     recentDateQuotes.forEach((q) => {
-      if (q.createdAt) {
-        const d = new Date(q.createdAt);
-        const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-        monthsSet.add(ym);
-      }
-      if (q.updatedAt) {
-        const d = new Date(q.updatedAt);
-        const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-        monthsSet.add(ym);
-      }
+      registerDateKey(q.createdAt, q.baseOfferNo);
+      registerDateKey(q.updatedAt, q.baseOfferNo);
     });
+    const quotationDateCounts: Record<string, number> = {};
+    for (const [ymd, set] of dateBaseOfferMap.entries()) {
+      quotationDateCounts[ymd] = set.size;
+    }
     const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     monthsSet.add(currentYm);
     const availableMonths = Array.from(monthsSet).sort().reverse();
@@ -386,6 +419,7 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
       },
       availableBdms: bdmUsers,
       availableMonths,
+      quotationDateCounts,
       activeDateRange: dateRange ? { start: dateRange.start, end: dateRange.end } : null,
       data: customerQuotations,
     });

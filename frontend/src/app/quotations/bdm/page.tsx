@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -19,6 +19,8 @@ import {
   RefreshCw,
   ExternalLink,
   ChevronRight,
+  ChevronLeft,
+  ChevronDown,
   TrendingUp,
   AlertCircle,
   Building2,
@@ -35,6 +37,7 @@ import {
   ArrowUpRight,
   Eye,
   Calendar,
+  X,
 } from 'lucide-react';
 import { api, getStoredUser } from '../../../lib/api';
 import toast from 'react-hot-toast';
@@ -61,8 +64,18 @@ export default function BdmQuotationsPage() {
   const [selectedStage, setSelectedStage] = useState<string>('ALL'); // 'ALL' | '1' | '2' | '3' | '4' | 'APPROVED'
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [selectedDate, setSelectedDate] = useState<string>(''); // Single calendar date YYYY-MM-DD
+  const [dateRangeFrom, setDateRangeFrom] = useState<string>(''); // Range start YYYY-MM-DD
+  const [dateRangeTo, setDateRangeTo] = useState<string>(''); // Range end YYYY-MM-DD
+  const [calendarMode, setCalendarMode] = useState<'date' | 'month' | 'range'>('date');
+  const [isCalendarOpen, setIsCalendarOpen] = useState<boolean>(false);
+  const [calendarViewYear, setCalendarViewYear] = useState<number>(() => new Date().getFullYear());
+  const [calendarViewMonth, setCalendarViewMonth] = useState<number>(() => new Date().getMonth()); // 0..11
+  const [quotationDateCounts, setQuotationDateCounts] = useState<Record<string, number>>({});
   const [availableMonths, setAvailableMonths] = useState<string[]>([]);
   const [viewMyOnly, setViewMyOnly] = useState<boolean>(false);
+  const calendarContainerRef = useRef<HTMLDivElement>(null);
+  const calendarQuickToggleRef = useRef<HTMLButtonElement>(null);
 
   // WhatsApp Send Modal State
   const [showWhatsAppModal, setShowWhatsAppModal] = useState<boolean>(false);
@@ -75,13 +88,48 @@ export default function BdmQuotationsPage() {
   // CRM Approve State
   const [approvingOfferNo, setApprovingOfferNo] = useState<string | null>(null);
 
-  // Date helper variables for month filters
+  // Date helper variables for calendar & month filters
+  const MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const now = new Date();
+  const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const lastYm = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
   const currentMonthLabel = now.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
   const lastMonthLabel = lastMonthDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+
+  const toYmd = (y: number, mZeroIdx: number, d: number) =>
+    `${y}-${String(mZeroIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  const formatFullDayDate = (ymd: string) => {
+    if (!ymd) return '';
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString('en-IN', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
+
+  const formatLongDayDate = (ymd: string) => {
+    if (!ymd) return '';
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString('en-IN', {
+      weekday: 'long',
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    });
+  };
 
   const formatMonthName = (ym: string) => {
     if (!ym || ym === 'ALL') return 'All Months';
@@ -95,6 +143,175 @@ export default function BdmQuotationsPage() {
       return ym;
     }
   };
+
+  const hasDateFilterActive =
+    Boolean(selectedDate) || Boolean(dateRangeFrom) || Boolean(dateRangeTo) || selectedMonth !== 'ALL';
+
+  const activeCalendarSummaryLabel = useMemo(() => {
+    if (selectedDate) return formatFullDayDate(selectedDate);
+    if (dateRangeFrom && dateRangeTo) {
+      return dateRangeFrom === dateRangeTo
+        ? formatFullDayDate(dateRangeFrom)
+        : `${formatFullDayDate(dateRangeFrom)} – ${formatFullDayDate(dateRangeTo)}`;
+    }
+    if (dateRangeFrom) return `From ${formatFullDayDate(dateRangeFrom)}`;
+    if (selectedMonth !== 'ALL') return formatMonthName(selectedMonth);
+    return 'All Months & Dates';
+  }, [selectedDate, dateRangeFrom, dateRangeTo, selectedMonth]);
+
+  const clearAllDateFilters = () => {
+    setSelectedDate('');
+    setDateRangeFrom('');
+    setDateRangeTo('');
+    setSelectedMonth('ALL');
+  };
+
+  const selectWholeMonth = (ymValue: string) => {
+    setSelectedDate('');
+    setDateRangeFrom('');
+    setDateRangeTo('');
+    setSelectedMonth(ymValue);
+    if (ymValue === 'THIS_MONTH') {
+      setCalendarViewYear(now.getFullYear());
+      setCalendarViewMonth(now.getMonth());
+    } else if (ymValue === 'LAST_MONTH') {
+      setCalendarViewYear(lastMonthDate.getFullYear());
+      setCalendarViewMonth(lastMonthDate.getMonth());
+    } else if (/^\d{4}-\d{2}$/.test(ymValue)) {
+      const [y, m] = ymValue.split('-').map(Number);
+      setCalendarViewYear(y);
+      setCalendarViewMonth(m - 1);
+    }
+  };
+
+  const handleCalendarDayClick = (ymd: string) => {
+    const parts = ymd.split('-').map(Number);
+    if (parts.length === 3 && !parts.some(isNaN)) {
+      setCalendarViewYear(parts[0]);
+      setCalendarViewMonth(parts[1] - 1);
+    }
+
+    if (calendarMode === 'range') {
+      setSelectedDate('');
+      setSelectedMonth('ALL');
+      if (!dateRangeFrom || (dateRangeFrom && dateRangeTo)) {
+        setDateRangeFrom(ymd);
+        setDateRangeTo('');
+      } else if (ymd < dateRangeFrom) {
+        setDateRangeTo(dateRangeFrom);
+        setDateRangeFrom(ymd);
+      } else {
+        setDateRangeTo(ymd);
+      }
+      return;
+    }
+
+    // Single Date mode (also works if clicked while in Month mode to drill down to exact Day & Date!)
+    setDateRangeFrom('');
+    setDateRangeTo('');
+    setSelectedMonth('ALL');
+    setCalendarMode('date');
+    setSelectedDate((prev) => (prev === ymd ? '' : ymd));
+  };
+
+  const handlePrevCalendarMonth = () => {
+    const nextYear = calendarViewMonth === 0 ? calendarViewYear - 1 : calendarViewYear;
+    const nextMonth = calendarViewMonth === 0 ? 11 : calendarViewMonth - 1;
+    setCalendarViewYear(nextYear);
+    setCalendarViewMonth(nextMonth);
+    if (calendarMode === 'month') {
+      selectWholeMonth(`${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`);
+    }
+  };
+
+  const handleNextCalendarMonth = () => {
+    const nextYear = calendarViewMonth === 11 ? calendarViewYear + 1 : calendarViewYear;
+    const nextMonth = calendarViewMonth === 11 ? 0 : calendarViewMonth + 1;
+    setCalendarViewYear(nextYear);
+    setCalendarViewMonth(nextMonth);
+    if (calendarMode === 'month') {
+      selectWholeMonth(`${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`);
+    }
+  };
+
+  const calendarGridCells = useMemo(() => {
+    const firstDayOfWeek = new Date(calendarViewYear, calendarViewMonth, 1).getDay();
+    const daysInMonth = new Date(calendarViewYear, calendarViewMonth + 1, 0).getDate();
+    const daysInPrevMonth = new Date(calendarViewYear, calendarViewMonth, 0).getDate();
+    const cells: Array<{
+      ymd: string;
+      dayNum: number;
+      inCurrentMonth: boolean;
+      weekdayIdx: number;
+    }> = [];
+
+    for (let i = firstDayOfWeek - 1; i >= 0; i--) {
+      const prevDay = daysInPrevMonth - i;
+      const d = new Date(calendarViewYear, calendarViewMonth - 1, prevDay);
+      cells.push({
+        ymd: toYmd(d.getFullYear(), d.getMonth(), d.getDate()),
+        dayNum: prevDay,
+        inCurrentMonth: false,
+        weekdayIdx: d.getDay(),
+      });
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(calendarViewYear, calendarViewMonth, day);
+      cells.push({
+        ymd: toYmd(calendarViewYear, calendarViewMonth, day),
+        dayNum: day,
+        inCurrentMonth: true,
+        weekdayIdx: d.getDay(),
+      });
+    }
+
+    const remaining = cells.length % 7 === 0 ? 0 : 7 - (cells.length % 7);
+    for (let nextDay = 1; nextDay <= remaining; nextDay++) {
+      const d = new Date(calendarViewYear, calendarViewMonth + 1, nextDay);
+      cells.push({
+        ymd: toYmd(d.getFullYear(), d.getMonth(), d.getDate()),
+        dayNum: nextDay,
+        inCurrentMonth: false,
+        weekdayIdx: d.getDay(),
+      });
+    }
+
+    return cells;
+  }, [calendarViewYear, calendarViewMonth]);
+
+  const activeMonthYmForHighlight = useMemo(() => {
+    if (selectedDate || dateRangeFrom || dateRangeTo) return '';
+    if (selectedMonth === 'THIS_MONTH') return currentYm;
+    if (selectedMonth === 'LAST_MONTH') return lastYm;
+    if (/^\d{4}-\d{2}$/.test(selectedMonth)) return selectedMonth;
+    return '';
+  }, [selectedMonth, selectedDate, dateRangeFrom, dateRangeTo, currentYm, lastYm]);
+
+  const calendarYearOptions = useMemo(() => {
+    const baseYear = now.getFullYear();
+    const set = new Set<number>([baseYear - 2, baseYear - 1, baseYear, baseYear + 1, baseYear + 2, calendarViewYear]);
+    availableMonths.forEach((ym) => {
+      const y = parseInt(ym.split('-')[0], 10);
+      if (!isNaN(y)) set.add(y);
+    });
+    return Array.from(set).sort((a, b) => b - a);
+  }, [availableMonths, calendarViewYear]);
+
+  // Close calendar popover on outside click
+  useEffect(() => {
+    if (!isCalendarOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inContainer = calendarContainerRef.current?.contains(target);
+      const inQuickToggle = calendarQuickToggleRef.current?.contains(target);
+      if (!inContainer && !inQuickToggle) {
+        setIsCalendarOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isCalendarOpen]);
 
   // Load user on mount
   useEffect(() => {
@@ -113,7 +330,16 @@ export default function BdmQuotationsPage() {
       const params: any = {};
       if (searchTerm.trim()) params.search = searchTerm.trim();
       if (selectedBdm !== 'ALL') params.bdmName = selectedBdm;
-      if (selectedMonth !== 'ALL') params.month = selectedMonth;
+      if (selectedDate) {
+        params.fromDate = selectedDate;
+        params.toDate = selectedDate;
+      } else if (dateRangeFrom || dateRangeTo) {
+        if (dateRangeFrom) params.fromDate = dateRangeFrom;
+        if (dateRangeTo) params.toDate = dateRangeTo;
+        else if (dateRangeFrom) params.toDate = dateRangeFrom;
+      } else if (selectedMonth !== 'ALL') {
+        params.month = selectedMonth;
+      }
       if (selectedStage !== 'ALL' && selectedStage !== 'APPROVED') {
         params.stage = Number(selectedStage);
       }
@@ -128,6 +354,20 @@ export default function BdmQuotationsPage() {
         if (res.metrics) setMetrics(res.metrics);
         if (res.availableBdms) setAvailableBdms(res.availableBdms);
         if (res.availableMonths) setAvailableMonths(res.availableMonths);
+        if (res.quotationDateCounts) {
+          setQuotationDateCounts(res.quotationDateCounts);
+        } else if (Array.isArray(res.data) && !hasDateFilterActive) {
+          const fallbackCounts: Record<string, number> = {};
+          res.data.forEach((q: any) => {
+            const dt = q.createdAt || q.updatedAt;
+            if (!dt) return;
+            const d = new Date(dt);
+            if (isNaN(d.getTime())) return;
+            const k = toYmd(d.getFullYear(), d.getMonth(), d.getDate());
+            fallbackCounts[k] = (fallbackCounts[k] || 0) + 1;
+          });
+          setQuotationDateCounts(fallbackCounts);
+        }
       } else {
         toast.error(res?.message || 'Failed to load BDM quotations');
       }
@@ -141,7 +381,7 @@ export default function BdmQuotationsPage() {
 
   useEffect(() => {
     fetchQuotations();
-  }, [searchTerm, selectedBdm, selectedStage, selectedStatus, selectedMonth, viewMyOnly]);
+  }, [searchTerm, selectedBdm, selectedStage, selectedStatus, selectedMonth, selectedDate, dateRangeFrom, dateRangeTo, viewMyOnly]);
 
   // Client-side stage filter for 'APPROVED'
   const filteredQuotations = useMemo(() => {
@@ -441,26 +681,269 @@ export default function BdmQuotationsPage() {
               </select>
             </div>
 
-            {/* Month Filter Dropdown */}
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-bold text-slate-400 whitespace-nowrap flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Month:</span>
-              </label>
-              <select
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 font-medium cursor-pointer"
+            {/* Interactive Calendar Filter Trigger (Month, Day & Date) */}
+            <div className="relative" ref={calendarContainerRef}>
+              <button
+                type="button"
+                onClick={() => setIsCalendarOpen((prev) => !prev)}
+                className={`w-full lg:w-auto flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  hasDateFilterActive
+                    ? 'bg-indigo-600/25 border-indigo-400/60 text-indigo-100 shadow-sm shadow-indigo-950/50'
+                    : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-indigo-500/60 hover:text-white'
+                }`}
+                title="Open Calendar Filter (Month, Day & Date)"
               >
-                <option value="ALL">All Months</option>
-                <option value="THIS_MONTH">This Month ({currentMonthLabel})</option>
-                <option value="LAST_MONTH">Last Month ({lastMonthLabel})</option>
-                {availableMonths.map((ym) => (
-                  <option key={ym} value={ym}>
-                    {formatMonthName(ym)}
-                  </option>
-                ))}
-              </select>
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  <span className="whitespace-nowrap">{activeCalendarSummaryLabel}</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                    isCalendarOpen ? 'rotate-180 text-indigo-300' : ''
+                  }`}
+                />
+              </button>
+
+              {/* Calendar Popover showing Month, Day (Sun-Sat), and Date (1-31) */}
+              {isCalendarOpen && (
+                <div className="absolute left-0 lg:left-auto lg:right-0 top-full mt-2 z-50 w-[330px] sm:w-[360px] max-w-[calc(100vw-2rem)] bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl shadow-black/70 p-4 space-y-3.5 animate-fade-in">
+                  {/* Calendar Top Header & Mode Switcher */}
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-indigo-400" />
+                      <span className="text-xs font-black text-white tracking-tight">
+                        Calendar Filter
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px] font-bold">
+                      {[
+                        { id: 'date', label: 'Day / Date' },
+                        { id: 'month', label: 'Month' },
+                        { id: 'range', label: 'Range' },
+                      ].map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => {
+                            const nextMode = mode.id as 'date' | 'month' | 'range';
+                            setCalendarMode(nextMode);
+                            if (nextMode === 'month') {
+                              selectWholeMonth(
+                                `${calendarViewYear}-${String(calendarViewMonth + 1).padStart(2, '0')}`
+                              );
+                            }
+                          }}
+                          className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                            calendarMode === mode.id
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Month & Year Navigation Controls */}
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePrevCalendarMonth}
+                      className="p-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                      title="Previous Month"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    <div className="flex items-center gap-1.5 flex-1 justify-center">
+                      <select
+                        value={calendarViewMonth}
+                        onChange={(e) => {
+                          const mIdx = Number(e.target.value);
+                          setCalendarViewMonth(mIdx);
+                          if (calendarMode === 'month') {
+                            selectWholeMonth(`${calendarViewYear}-${String(mIdx + 1).padStart(2, '0')}`);
+                          }
+                        }}
+                        className="bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs font-bold text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                      >
+                        {MONTH_NAMES.map((mName, idx) => (
+                          <option key={mName} value={idx}>
+                            {mName}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={calendarViewYear}
+                        onChange={(e) => {
+                          const yr = Number(e.target.value);
+                          setCalendarViewYear(yr);
+                          if (calendarMode === 'month') {
+                            selectWholeMonth(`${yr}-${String(calendarViewMonth + 1).padStart(2, '0')}`);
+                          }
+                        }}
+                        className="bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs font-bold text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                      >
+                        {calendarYearOptions.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleNextCalendarMonth}
+                      className="p-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                      title="Next Month"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Weekday (Day) Column Headers */}
+                  <div className="grid grid-cols-7 gap-1 text-center">
+                    {WEEKDAY_NAMES.map((wd, idx) => (
+                      <div
+                        key={wd}
+                        className={`text-[10px] font-extrabold uppercase tracking-wider py-1 ${
+                          idx === 0 || idx === 6 ? 'text-amber-400/90' : 'text-slate-400'
+                        }`}
+                      >
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Calendar Dates Grid (1..31) */}
+                  <div className="grid grid-cols-7 gap-1">
+                    {calendarGridCells.map((cell) => {
+                      const count = quotationDateCounts[cell.ymd] || 0;
+                      const isToday = cell.ymd === todayYmd;
+                      const isSelectedSingle = selectedDate === cell.ymd;
+                      const isRangeStart = Boolean(dateRangeFrom) && cell.ymd === dateRangeFrom;
+                      const isRangeEnd = Boolean(dateRangeTo) && cell.ymd === dateRangeTo;
+                      const isInRange =
+                        Boolean(dateRangeFrom && dateRangeTo) &&
+                        cell.ymd > dateRangeFrom &&
+                        cell.ymd < dateRangeTo;
+                      const cellYm = cell.ymd.slice(0, 7);
+                      const isInSelectedMonth =
+                        Boolean(activeMonthYmForHighlight) && cell.inCurrentMonth && cellYm === activeMonthYmForHighlight;
+
+                      return (
+                        <button
+                          key={cell.ymd}
+                          type="button"
+                          onClick={() => handleCalendarDayClick(cell.ymd)}
+                          title={`${formatLongDayDate(cell.ymd)}${count > 0 ? ` — ${count} quotation(s)` : ''}`}
+                          className={`relative h-9 rounded-xl flex flex-col items-center justify-center text-xs font-bold transition-all cursor-pointer ${
+                            isSelectedSingle || isRangeStart || isRangeEnd
+                              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/60 ring-2 ring-indigo-400/70'
+                              : isInRange
+                              ? 'bg-indigo-500/25 text-indigo-100 border border-indigo-500/40'
+                              : isInSelectedMonth
+                              ? 'bg-indigo-950/60 text-indigo-100 border border-indigo-700/40 hover:bg-indigo-600 hover:text-white'
+                              : cell.inCurrentMonth
+                              ? 'bg-slate-950/80 text-slate-200 hover:bg-slate-800 hover:text-white border border-slate-800/70'
+                              : 'text-slate-600 hover:text-slate-400 hover:bg-slate-800/40'
+                          } ${isToday && !isSelectedSingle && !isRangeStart && !isRangeEnd ? 'ring-1 ring-emerald-400/80' : ''}`}
+                        >
+                          <span className="leading-none">{cell.dayNum}</span>
+                          {count > 0 && (
+                            <span
+                              className={`mt-0.5 text-[8px] leading-none font-black px-1 rounded-full ${
+                                isSelectedSingle || isRangeStart || isRangeEnd
+                                  ? 'bg-white/25 text-white'
+                                  : 'bg-emerald-500/25 text-emerald-300'
+                              }`}
+                            >
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Selection Info (Shows Month, Day & Date) */}
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[11px] flex items-center justify-between gap-2">
+                    <div className="truncate">
+                      <span className="text-slate-400 mr-1">Selected:</span>
+                      <strong className="text-indigo-200 font-bold">
+                        {selectedDate
+                          ? formatLongDayDate(selectedDate)
+                          : dateRangeFrom && dateRangeTo
+                          ? `${formatFullDayDate(dateRangeFrom)} → ${formatFullDayDate(dateRangeTo)}`
+                          : dateRangeFrom
+                          ? `${formatFullDayDate(dateRangeFrom)} → Pick end date`
+                          : selectedMonth !== 'ALL'
+                          ? `${formatMonthName(selectedMonth)} (Full Month)`
+                          : 'All Months & Dates'}
+                      </strong>
+                    </div>
+                    {hasDateFilterActive && (
+                      <button
+                        type="button"
+                        onClick={clearAllDateFilters}
+                        className="text-rose-400 hover:text-rose-300 font-bold shrink-0 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quick Shortcuts Footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarMode('date');
+                          setCalendarViewYear(now.getFullYear());
+                          setCalendarViewMonth(now.getMonth());
+                          setDateRangeFrom('');
+                          setDateRangeTo('');
+                          setSelectedMonth('ALL');
+                          setSelectedDate(todayYmd);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-bold cursor-pointer"
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarMode('month');
+                          selectWholeMonth(
+                            `${calendarViewYear}-${String(calendarViewMonth + 1).padStart(2, '0')}`
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 font-bold cursor-pointer"
+                      >
+                        Full {MONTH_NAMES[calendarViewMonth].slice(0, 3)} {calendarViewYear}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearAllDateFilters}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer"
+                      >
+                        All Dates
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsCalendarOpen(false)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -492,40 +975,65 @@ export default function BdmQuotationsPage() {
             ))}
           </div>
 
-          {/* Month Filter Quick Pills & Custom Picker */}
+          {/* Month & Calendar Quick Pills */}
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/60 text-xs">
             <span className="text-[11px] font-bold text-indigo-300 uppercase tracking-wider mr-1 flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5 text-indigo-400" />
-              Filter Month:
+              Calendar / Month:
             </span>
             <button
               type="button"
-              onClick={() => setSelectedMonth('ALL')}
+              onClick={clearAllDateFilters}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                selectedMonth === 'ALL'
+                !hasDateFilterActive
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/50'
                   : 'bg-slate-950 text-slate-400 hover:text-white hover:bg-slate-800/80 border border-slate-800/80'
               }`}
             >
-              All Months
+              All Dates
             </button>
             <button
               type="button"
-              onClick={() => setSelectedMonth('THIS_MONTH')}
+              onClick={() => {
+                setCalendarMode('date');
+                setCalendarViewYear(now.getFullYear());
+                setCalendarViewMonth(now.getMonth());
+                setDateRangeFrom('');
+                setDateRangeTo('');
+                setSelectedMonth('ALL');
+                setSelectedDate(todayYmd);
+              }}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                selectedMonth === 'THIS_MONTH' || selectedMonth === currentYm
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/50'
+                selectedDate === todayYmd
+                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950/50'
                   : 'bg-slate-950 text-slate-400 hover:text-white hover:bg-slate-800/80 border border-slate-800/80'
               }`}
             >
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              Today ({formatFullDayDate(todayYmd)})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCalendarMode('month');
+                selectWholeMonth('THIS_MONTH');
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                !selectedDate && !dateRangeFrom && (selectedMonth === 'THIS_MONTH' || selectedMonth === currentYm)
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/50'
+                  : 'bg-slate-950 text-slate-400 hover:text-white hover:bg-slate-800/80 border border-slate-800/80'
+              }`}
+            >
               This Month ({currentMonthLabel})
             </button>
             <button
               type="button"
-              onClick={() => setSelectedMonth('LAST_MONTH')}
+              onClick={() => {
+                setCalendarMode('month');
+                selectWholeMonth('LAST_MONTH');
+              }}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                selectedMonth === 'LAST_MONTH' || selectedMonth === lastYm
+                !selectedDate && !dateRangeFrom && (selectedMonth === 'LAST_MONTH' || selectedMonth === lastYm)
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/50'
                   : 'bg-slate-950 text-slate-400 hover:text-white hover:bg-slate-800/80 border border-slate-800/80'
               }`}
@@ -533,41 +1041,23 @@ export default function BdmQuotationsPage() {
               Last Month ({lastMonthLabel})
             </button>
 
-            {/* Dynamic available months as pills (first 5) */}
-            {availableMonths.slice(0, 5).map((ym) => {
-              if (ym === currentYm || ym === lastYm) return null;
-              return (
-                <button
-                  key={ym}
-                  type="button"
-                  onClick={() => setSelectedMonth(ym)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    selectedMonth === ym
-                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/50'
-                      : 'bg-slate-950 text-slate-400 hover:text-white hover:bg-slate-800/80 border border-slate-800/80'
-                  }`}
-                >
-                  {formatMonthName(ym)}
-                </button>
-              );
-            })}
-
-            {/* Custom Month Date Input */}
+            {/* Open Interactive Calendar Button */}
             <div className="flex items-center gap-1.5 sm:ml-auto">
-              <span className="text-[10px] text-slate-400 font-semibold hidden sm:inline">Pick Month:</span>
-              <input
-                type="month"
-                value={selectedMonth.includes('-') ? selectedMonth : ''}
-                onChange={(e) => setSelectedMonth(e.target.value || 'ALL')}
-                className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1 text-xs text-slate-300 focus:outline-none focus:border-indigo-500 cursor-pointer"
-                title="Choose custom month & year"
-              />
-              {selectedMonth !== 'ALL' && (
+              <button
+                ref={calendarQuickToggleRef}
+                type="button"
+                onClick={() => setIsCalendarOpen((prev) => !prev)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Calendar className="w-3.5 h-3.5 text-indigo-300" />
+                <span>{isCalendarOpen ? 'Hide Calendar' : 'Open Calendar (Month / Day / Date)'}</span>
+              </button>
+              {hasDateFilterActive && (
                 <button
                   type="button"
-                  onClick={() => setSelectedMonth('ALL')}
-                  className="px-2 py-1 text-[11px] font-bold text-rose-400 hover:text-rose-300 bg-rose-950/40 border border-rose-800/50 rounded-lg transition-colors cursor-pointer"
-                  title="Clear month filter"
+                  onClick={clearAllDateFilters}
+                  className="px-2 py-1.5 text-[11px] font-bold text-rose-400 hover:text-rose-300 bg-rose-950/40 border border-rose-800/50 rounded-xl transition-colors cursor-pointer"
+                  title="Clear calendar filter"
                 >
                   ✕ Clear
                 </button>
@@ -576,8 +1066,8 @@ export default function BdmQuotationsPage() {
           </div>
         </div>
 
-        {/* Active Month Filter Badge Banner */}
-        {selectedMonth !== 'ALL' && (
+        {/* Active Calendar / Month Filter Badge Banner */}
+        {hasDateFilterActive && (
           <div className="flex items-center justify-between p-3.5 bg-gradient-to-r from-indigo-950/60 to-slate-900 border border-indigo-500/30 rounded-2xl text-xs shadow-sm">
             <div className="flex items-center gap-2.5 text-indigo-200">
               <div className="w-7 h-7 rounded-lg bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
@@ -585,7 +1075,16 @@ export default function BdmQuotationsPage() {
               </div>
               <div>
                 <span>
-                  Month Filter: <strong className="text-white font-black">{formatMonthName(selectedMonth)}</strong>
+                  Calendar Filter:{' '}
+                  <strong className="text-white font-black">
+                    {selectedDate
+                      ? formatLongDayDate(selectedDate)
+                      : dateRangeFrom && dateRangeTo
+                      ? `${formatFullDayDate(dateRangeFrom)} – ${formatFullDayDate(dateRangeTo)}`
+                      : dateRangeFrom
+                      ? `From ${formatFullDayDate(dateRangeFrom)}`
+                      : formatMonthName(selectedMonth)}
+                  </strong>
                 </span>
                 <span className="text-slate-400 text-[11px] ml-2">
                   ({filteredQuotations.length} {filteredQuotations.length === 1 ? 'Quotation' : 'Quotations'} • Pipeline: ₹{(metrics.totalPipelineValue || 0).toLocaleString('en-IN')})
@@ -594,10 +1093,10 @@ export default function BdmQuotationsPage() {
             </div>
             <button
               type="button"
-              onClick={() => setSelectedMonth('ALL')}
+              onClick={clearAllDateFilters}
               className="px-3 py-1.5 bg-indigo-900/60 hover:bg-indigo-800 text-indigo-200 rounded-xl text-xs font-bold border border-indigo-700/60 transition-colors cursor-pointer"
             >
-              ✕ Reset to All Months
+              ✕ Reset Filter
             </button>
           </div>
         )}
@@ -719,11 +1218,18 @@ export default function BdmQuotationsPage() {
                           <span>BDM: {item.bdmName}</span>
                         </span>
 
-                        {/* Date Created / Updated */}
+                        {/* Date Created / Updated (Day, Date, Month, Year) */}
                         <span className="text-slate-600">•</span>
                         <span className="inline-flex items-center gap-1 text-indigo-300 font-medium bg-indigo-950/40 px-2 py-0.5 rounded-md border border-indigo-800/40">
                           <Calendar className="w-3 h-3 text-indigo-400" />
-                          <span>{new Date(item.createdAt || item.updatedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                          <span>
+                            {new Date(item.createdAt || item.updatedAt).toLocaleDateString('en-IN', {
+                              weekday: 'short',
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                          </span>
                         </span>
                       </div>
                     </div>
