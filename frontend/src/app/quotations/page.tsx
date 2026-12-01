@@ -160,18 +160,26 @@ export default function QuotationCreatorPage() {
         const res = await api.quotations.getByOfferNo(data.offerNo, prevStage);
         if (res?.success && res.data?.data) {
           const loaded = res.data.data;
-          setData((prev) => ({
-            ...loaded,
-            elevatorDiscountPrice: loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice,
-            shaftDiscountPrice: loaded.shaftDiscountPrice ?? prev.shaftDiscountPrice,
-            elevatorDiscountLocked:
-              Boolean(loaded.elevatorDiscountLocked || prev.elevatorDiscountLocked) ||
-              Number(loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice) > 0,
-            shaftDiscountLocked:
-              Boolean(loaded.shaftDiscountLocked || prev.shaftDiscountLocked) ||
-              Number(loaded.shaftDiscountPrice ?? prev.shaftDiscountPrice) > 0,
-            offerNo: newOfferNo,
-          }));
+          setData((prev) => {
+            const effSpecialElv = Number(loaded.specialElevatorPrice ?? prev.specialElevatorPrice ?? 0);
+            const effSpecialShaft = Number(loaded.specialShaftPrice ?? prev.specialShaftPrice ?? 0);
+            const effElvDisc = Number(loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice ?? 0);
+            const effShaftDisc = Number(loaded.shaftDiscountPrice ?? prev.shaftDiscountPrice ?? 0);
+            return {
+              ...loaded,
+              specialElevatorPrice: loaded.specialElevatorPrice ?? prev.specialElevatorPrice,
+              specialShaftPrice: loaded.specialShaftPrice ?? prev.specialShaftPrice,
+              elevatorDiscountPrice: loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice,
+              shaftDiscountPrice: loaded.shaftDiscountPrice ?? prev.shaftDiscountPrice,
+              elevatorDiscountLocked:
+                effSpecialElv > 0 &&
+                (Boolean(loaded.elevatorDiscountLocked || prev.elevatorDiscountLocked) || effElvDisc > 0),
+              shaftDiscountLocked:
+                effSpecialShaft > 0 &&
+                (Boolean(loaded.shaftDiscountLocked || prev.shaftDiscountLocked) || effShaftDisc > 0),
+              offerNo: newOfferNo,
+            };
+          });
           if (res.data.customerPhone) setWhatsAppPhone(res.data.customerPhone);
           toast.success(`Switched to Stage ${newStage}! Auto-filled details from Stage ${prevStage}.`);
           return;
@@ -184,9 +192,11 @@ export default function QuotationCreatorPage() {
     setData((prev) => ({
       ...prev,
       elevatorDiscountLocked:
-        Boolean(prev.elevatorDiscountLocked) || Number(prev.elevatorDiscountPrice) > 0,
+        Number(prev.specialElevatorPrice) > 0 &&
+        (Boolean(prev.elevatorDiscountLocked) || Number(prev.elevatorDiscountPrice) > 0),
       shaftDiscountLocked:
-        Boolean(prev.shaftDiscountLocked) || Number(prev.shaftDiscountPrice) > 0,
+        Number(prev.specialShaftPrice) > 0 &&
+        (Boolean(prev.shaftDiscountLocked) || Number(prev.shaftDiscountPrice) > 0),
       offerNo: newOfferNo,
     }));
     toast.success(`Stage ${newStage} active (${newOfferNo})`);
@@ -258,8 +268,8 @@ export default function QuotationCreatorPage() {
       const updatedData: QuotationData = {
         ...data,
         offerNo: finalOfferNo,
-        ...(currentStage === 3 && Number(data.elevatorDiscountPrice) > 0 ? { elevatorDiscountLocked: true } : {}),
-        ...(currentStage === 3 && Number(data.shaftDiscountPrice) > 0 ? { shaftDiscountLocked: true } : {}),
+        ...(currentStage === 3 && Number(data.specialElevatorPrice) > 0 && Number(data.elevatorDiscountPrice) > 0 ? { elevatorDiscountLocked: true } : {}),
+        ...(currentStage === 3 && Number(data.specialShaftPrice) > 0 && Number(data.shaftDiscountPrice) > 0 ? { shaftDiscountLocked: true } : {}),
       };
       setData(updatedData);
 
@@ -304,8 +314,8 @@ export default function QuotationCreatorPage() {
       const updatedData: QuotationData = {
         ...data,
         offerNo: finalOfferNo,
-        ...(currentStage === 3 && Number(data.elevatorDiscountPrice) > 0 ? { elevatorDiscountLocked: true } : {}),
-        ...(currentStage === 3 && Number(data.shaftDiscountPrice) > 0 ? { shaftDiscountLocked: true } : {}),
+        ...(currentStage === 3 && Number(data.specialElevatorPrice) > 0 && Number(data.elevatorDiscountPrice) > 0 ? { elevatorDiscountLocked: true } : {}),
+        ...(currentStage === 3 && Number(data.specialShaftPrice) > 0 && Number(data.shaftDiscountPrice) > 0 ? { shaftDiscountLocked: true } : {}),
       };
       setData(updatedData);
 

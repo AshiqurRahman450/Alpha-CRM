@@ -569,42 +569,47 @@ export default function QuotationForm({
   };
 
   // Calculations
-  // Formula: (elevator price - discount price) * 1.18 (plus optional Special Price)
+  // Discount logic works ONLY on Special Price, never on Base Price:
+  // If Special Price > 0: (specialPrice - discountPrice) * (1 + gstRate/100); else Base Price * (1 + gstRate/100)
   const isCustomerScope = isCustomerScopeShaft(data);
   const elevatorPrice = Number(data.elevatorPrice || 0);
+  const specialElevatorPrice = getEffectiveSpecialElevatorPrice(data);
   const elevatorDiscountPrice =
+    specialElevatorPrice > 0 &&
     data.elevatorDiscountPrice !== undefined &&
     data.elevatorDiscountPrice !== null &&
     Number(data.elevatorDiscountPrice) > 0
       ? Number(data.elevatorDiscountPrice)
       : 0;
-  const discountedElevatorPrice = Math.max(0, elevatorPrice - elevatorDiscountPrice);
-  const specialElevatorPrice = getEffectiveSpecialElevatorPrice(data);
+  const discountedSpecialElevatorPrice =
+    specialElevatorPrice > 0 ? Math.max(0, specialElevatorPrice - elevatorDiscountPrice) : 0;
   const netElevatorPrice = getEffectiveElevatorPrice(data);
   const effectiveElevatorPrice = netElevatorPrice;
 
-  // Shaft formula: (shaft price - discount price) * 1.18 (plus optional Special Shaft Price)
+  // Shaft formula: discount applies ONLY on Special Shaft Price, never on Base Shaft Price
   const shaftPrice = isCustomerScope ? 0 : Number(data.shaftPrice || 0);
+  const specialShaftPrice = isCustomerScope ? 0 : getEffectiveSpecialShaftPrice(data);
   const shaftDiscountPrice =
     !isCustomerScope &&
+    specialShaftPrice > 0 &&
     data.shaftDiscountPrice !== undefined &&
     data.shaftDiscountPrice !== null &&
     Number(data.shaftDiscountPrice) > 0
       ? Number(data.shaftDiscountPrice)
       : 0;
-  const discountedShaftPrice = Math.max(0, shaftPrice - shaftDiscountPrice);
-  const specialShaftPrice = isCustomerScope ? 0 : getEffectiveSpecialShaftPrice(data);
+  const discountedSpecialShaftPrice =
+    specialShaftPrice > 0 ? Math.max(0, specialShaftPrice - shaftDiscountPrice) : 0;
   const netShaftPrice = isCustomerScope ? 0 : getEffectiveShaftPrice(data);
   const effectiveShaftPrice = netShaftPrice;
 
   const gstRate = data.gstRate !== undefined ? Number(data.gstRate) : 18;
   const gstMultiplier = 1 + gstRate / 100;
   const elevatorTotalWithGst = Math.round(netElevatorPrice * gstMultiplier);
-  const elevatorDiscountedTotalWithGst = Math.round(discountedElevatorPrice * gstMultiplier);
+  const elevatorDiscountedTotalWithGst = Math.round(discountedSpecialElevatorPrice * gstMultiplier);
   const elevatorMRPTotalWithGst = Math.round(elevatorPrice * gstMultiplier);
 
   const shaftTotalWithGst = Math.round(netShaftPrice * gstMultiplier);
-  const shaftDiscountedTotalWithGst = Math.round(discountedShaftPrice * gstMultiplier);
+  const shaftDiscountedTotalWithGst = Math.round(discountedSpecialShaftPrice * gstMultiplier);
   const shaftMRPTotalWithGst = Math.round(shaftPrice * gstMultiplier);
 
   const subtotal = netElevatorPrice + netShaftPrice;
@@ -614,8 +619,8 @@ export default function QuotationForm({
   const baseSubtotal = elevatorPrice + shaftPrice;
   const totalSavings = Math.max(0, baseSubtotal - subtotal);
   const hasDiscounts =
-    elevatorDiscountPrice > 0 ||
-    shaftDiscountPrice > 0 ||
+    (specialElevatorPrice > 0 && elevatorDiscountPrice > 0) ||
+    (specialShaftPrice > 0 && shaftDiscountPrice > 0) ||
     specialElevatorPrice > 0 ||
     specialShaftPrice > 0;
 
@@ -2423,37 +2428,69 @@ export default function QuotationForm({
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
-                      <span>Final Agreed Price (₹):</span>
-                      {isStage4 && elevatorDiscountPrice > 0 && (
-                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                          Stage 3 Total Applied
-                        </span>
-                      )}
+                      <span>Base / MRP Price (₹):</span>
                     </label>
                     <input
                       type="number"
-                      readOnly={isStage4 && elevatorDiscountPrice > 0}
-                      value={isStage4 && elevatorDiscountPrice > 0 ? discountedElevatorPrice : (data.elevatorPrice || 1100000)}
-                      onChange={(e) => {
-                        if (isStage4 && elevatorDiscountPrice > 0) return;
-                        updateField('elevatorPrice', Number(e.target.value));
-                      }}
+                      value={data.elevatorPrice || 1100000}
+                      onChange={(e) => updateField('elevatorPrice', Number(e.target.value))}
                       placeholder="e.g. 1100000"
-                      className={`w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-bold ${
-                        isStage4 && elevatorDiscountPrice > 0 ? 'bg-emerald-50 text-emerald-900 cursor-not-allowed' : 'text-teal-800'
+                      className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-bold text-teal-800"
+                    />
+                    <span className="text-[10px] text-slate-500 mt-0.5 block">
+                      Base / MRP Price (Not affected by discount)
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                      <span>Special Price (₹):</span>
+                      {isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0 ? (
+                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                          Stage 3 Total Applied
+                        </span>
+                      ) : specialElevatorPrice > 0 ? (
+                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1 py-0.2 rounded">
+                          ₹{specialElevatorPrice.toLocaleString('en-IN')}
+                        </span>
+                      ) : null}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      readOnly={isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0}
+                      value={
+                        isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                          ? discountedSpecialElevatorPrice
+                          : (data.specialElevatorPrice ?? '')
+                      }
+                      onChange={(e) => {
+                        if (isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0) return;
+                        const val = e.target.value === '' ? undefined : Number(e.target.value);
+                        onChange({
+                          ...data,
+                          specialElevatorPrice: val,
+                          ...(!val || val <= 0 ? { elevatorDiscountPrice: undefined, elevatorDiscountLocked: false } : {}),
+                        });
+                      }}
+                      placeholder="Optional special price (0 for None)"
+                      className={`w-full text-xs px-2.5 py-1.5 border border-emerald-300 rounded-lg focus:ring-2 focus:ring-emerald-500 font-bold placeholder:text-slate-400 placeholder:font-normal ${
+                        isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                          ? 'bg-emerald-50 text-emerald-950 cursor-not-allowed'
+                          : 'text-emerald-900 bg-emerald-50/30'
                       }`}
                     />
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
-                      {isStage4 && elevatorDiscountPrice > 0
-                        ? `Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`
-                        : 'Base / MRP Price'}
+                      {isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                        ? `Stage 4 Special Total: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`
+                        : `Total with GST: ₹${elevatorTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
                   </div>
 
                   {isStage3 && (
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
-                        <span>Discount Price (₹):</span>
+                        <span>Discount Price (on Special ₹):</span>
                         {data.elevatorDiscountLocked && elevatorDiscountPrice > 0 ? (
                           <span className="text-[9px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded flex items-center gap-0.5">
                             <Lock className="w-2.5 h-2.5" /> Locked
@@ -2467,65 +2504,44 @@ export default function QuotationForm({
                       <input
                         type="number"
                         min={0}
-                        disabled={Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
-                        readOnly={Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
-                        value={data.elevatorDiscountPrice ?? ''}
+                        disabled={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
+                        readOnly={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
+                        value={specialElevatorPrice > 0 ? (data.elevatorDiscountPrice ?? '') : ''}
                         onChange={(e) => {
-                          if (data.elevatorDiscountLocked && elevatorDiscountPrice > 0) return;
+                          if (specialElevatorPrice <= 0 || (data.elevatorDiscountLocked && elevatorDiscountPrice > 0)) return;
                           updateField('elevatorDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
                         }}
                         onBlur={() => {
-                          if (Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
+                          if (specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
                             onChange({ ...data, elevatorDiscountLocked: true });
-                            toast.success('Stage 3 Elevator Discount Price locked (one-time entry).');
+                            toast.success('Stage 3 Special Price Discount locked (one-time entry).');
                           }
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
+                          if (e.key === 'Enter' && specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
                             e.preventDefault();
                             onChange({ ...data, elevatorDiscountLocked: true });
-                            toast.success('Stage 3 Elevator Discount Price locked (one-time entry).');
+                            toast.success('Stage 3 Special Price Discount locked (one-time entry).');
                           }
                         }}
-                        placeholder="One-time Stage 3 discount (e.g. 100000)"
+                        placeholder={specialElevatorPrice <= 0 ? 'Enter Special Price first' : 'One-time discount on Special Price'}
                         className={`w-full text-xs px-2.5 py-1.5 border rounded-lg font-bold ${
-                          data.elevatorDiscountLocked && elevatorDiscountPrice > 0
+                          specialElevatorPrice <= 0
+                            ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                            : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
                             ? 'border-amber-300 bg-amber-50/60 text-amber-950 cursor-not-allowed'
                             : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-emerald-50/30 placeholder:text-slate-400 placeholder:font-normal'
                         }`}
                       />
                       <span className="text-[10px] text-slate-500 mt-0.5 block">
-                        {data.elevatorDiscountLocked && elevatorDiscountPrice > 0
-                          ? `Entered once & locked • Total: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`
-                          : `One-time entry • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')}`}
+                        {specialElevatorPrice <= 0
+                          ? 'Applies only to Special Price — enter Special Price first'
+                          : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
+                          ? `Entered once & locked • Special Total: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`
+                          : `One-time entry on Special Price • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')}`}
                       </span>
                     </div>
                   )}
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
-                      <span>Special Price (₹):</span>
-                      {specialElevatorPrice > 0 && (
-                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1 py-0.2 rounded">
-                          ₹{specialElevatorPrice.toLocaleString('en-IN')}
-                        </span>
-                      )}
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={data.specialElevatorPrice ?? ''}
-                      onChange={(e) => {
-                        const val = e.target.value === '' ? undefined : Number(e.target.value);
-                        updateField('specialElevatorPrice', val);
-                      }}
-                      placeholder="Optional special price (0 for None)"
-                      className="w-full text-xs px-2.5 py-1.5 border border-emerald-300 rounded-lg focus:ring-2 focus:ring-emerald-500 font-bold text-emerald-900 bg-emerald-50/30 placeholder:text-slate-400 placeholder:font-normal"
-                    />
-                    <span className="text-[10px] text-slate-500 mt-0.5 block">
-                      Total with GST: ₹{elevatorTotalWithGst.toLocaleString('en-IN')} (Inc. {gstRate}% GST)
-                    </span>
-                  </div>
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">GST Percentage (%):</label>
@@ -2692,101 +2708,30 @@ export default function QuotationForm({
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Elevator Price (₹): <span className="text-rose-500">*</span></span>
-                      {isStage4 && elevatorDiscountPrice > 0 && (
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
-                          Stage 3 Discounted Total Applied
-                        </span>
-                      )}
                     </label>
                     <div className="relative">
                       <span className="absolute left-3 top-2 text-slate-400 text-xs">₹</span>
                       <input
                         type="number"
-                        readOnly={isStage4 && elevatorDiscountPrice > 0}
-                        value={isStage4 && elevatorDiscountPrice > 0 ? discountedElevatorPrice : data.elevatorPrice}
-                        onChange={(e) => {
-                          if (isStage4 && elevatorDiscountPrice > 0) return;
-                          updateField('elevatorPrice', Number(e.target.value));
-                        }}
+                        value={data.elevatorPrice}
+                        onChange={(e) => updateField('elevatorPrice', Number(e.target.value))}
                         placeholder="e.g. 1600000"
-                        className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl focus:ring-2 focus:ring-teal-500 font-bold ${
-                          isStage4 && elevatorDiscountPrice > 0
-                            ? 'border-emerald-300 bg-emerald-50/70 text-emerald-950 cursor-not-allowed'
-                            : 'border-slate-300 text-slate-800 bg-white'
-                        }`}
+                        className="w-full text-xs pl-7 pr-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-bold text-slate-800 bg-white"
                       />
                     </div>
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
-                      {isStage4 && elevatorDiscountPrice > 0
-                        ? `Stage 4 Final Price: ₹${discountedElevatorPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')}) [Base ₹${elevatorPrice.toLocaleString('en-IN')} - Discount ₹${elevatorDiscountPrice.toLocaleString('en-IN')}]`
-                        : 'Standard MRP / Base Elevator Price (Page 5: Price)'}
+                      Standard MRP / Base Elevator Price (Page 5: Price — never discounted)
                     </span>
                   </div>
-
-                  {isStage3 && (
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
-                        <span>Discount Price (₹):</span>
-                        {data.elevatorDiscountLocked && elevatorDiscountPrice > 0 ? (
-                          <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <Lock className="w-3 h-3 text-amber-700" />
-                            <span>Locked (One-Time Entry)</span>
-                          </span>
-                        ) : elevatorDiscountPrice > 0 ? (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                            -₹{elevatorDiscountPrice.toLocaleString('en-IN')}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
-                            Stage 3 One-Time Entry
-                          </span>
-                        )}
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-2 text-slate-400 text-xs">₹</span>
-                        <input
-                          type="number"
-                          min={0}
-                          disabled={Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
-                          readOnly={Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
-                          value={data.elevatorDiscountPrice ?? ''}
-                          onChange={(e) => {
-                            if (data.elevatorDiscountLocked && elevatorDiscountPrice > 0) return;
-                            updateField('elevatorDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
-                          }}
-                          onBlur={() => {
-                            if (Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
-                              onChange({ ...data, elevatorDiscountLocked: true });
-                              toast.success('Stage 3 Elevator Discount Price locked (one-time entry).');
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
-                              e.preventDefault();
-                              onChange({ ...data, elevatorDiscountLocked: true });
-                              toast.success('Stage 3 Elevator Discount Price locked (one-time entry).');
-                            }
-                          }}
-                          placeholder="Enter one-time discount amount (e.g. 100000)"
-                          className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl font-bold ${
-                            data.elevatorDiscountLocked && elevatorDiscountPrice > 0
-                              ? 'border-amber-300 bg-amber-50/70 text-amber-950 cursor-not-allowed'
-                              : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal'
-                          }`}
-                        />
-                      </div>
-                      <span className="text-[10px] text-slate-500 mt-0.5 block">
-                        {data.elevatorDiscountLocked && elevatorDiscountPrice > 0
-                          ? `Locked after one entry • Net: ₹${discountedElevatorPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')})`
-                          : `Enter once (locks after entry) • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
-                      </span>
-                    </div>
-                  )}
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Special Price (₹):</span>
-                      {specialElevatorPrice > 0 ? (
+                      {isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0 ? (
+                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
+                          Stage 3 Discounted Total Applied
+                        </span>
+                      ) : specialElevatorPrice > 0 ? (
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
                           ₹{specialElevatorPrice.toLocaleString('en-IN')}
                         </span>
@@ -2801,21 +2746,105 @@ export default function QuotationForm({
                       <input
                         type="number"
                         min={0}
-                        value={data.specialElevatorPrice ?? ''}
+                        readOnly={isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0}
+                        value={
+                          isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                            ? discountedSpecialElevatorPrice
+                            : (data.specialElevatorPrice ?? '')
+                        }
                         onChange={(e) => {
+                          if (isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0) return;
                           const nextVal = e.target.value === '' ? undefined : Number(e.target.value);
-                          updateField('specialElevatorPrice', nextVal);
+                          onChange({
+                            ...data,
+                            specialElevatorPrice: nextVal,
+                            ...(!nextVal || nextVal <= 0 ? { elevatorDiscountPrice: undefined, elevatorDiscountLocked: false } : {}),
+                          });
                         }}
                         placeholder="e.g. 1500000 (Leave empty to hide on PDF)"
-                        className="w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal"
+                        className={`w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold placeholder:text-slate-400 placeholder:font-normal ${
+                          isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                            ? 'bg-emerald-50/70 text-emerald-950 cursor-not-allowed'
+                            : 'text-emerald-900 bg-white'
+                        }`}
                       />
                     </div>
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
                       {specialElevatorPrice <= 0
                         ? 'Not entered — hidden on Page 5 PDF'
+                        : isStage4 && elevatorDiscountPrice > 0
+                        ? `Stage 4 Final Special Price: ₹${discountedSpecialElevatorPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')}) [Special ₹${specialElevatorPrice.toLocaleString('en-IN')} - Discount ₹${elevatorDiscountPrice.toLocaleString('en-IN')}]`
                         : `Special Price with GST: ₹${Math.round(specialElevatorPrice * gstMultiplier).toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
                   </div>
+
+                  {isStage3 && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
+                        <span>Discount Price on Special Price (₹):</span>
+                        {data.elevatorDiscountLocked && elevatorDiscountPrice > 0 ? (
+                          <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <Lock className="w-3 h-3 text-amber-700" />
+                            <span>Locked (One-Time Entry)</span>
+                          </span>
+                        ) : elevatorDiscountPrice > 0 ? (
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                            -₹{elevatorDiscountPrice.toLocaleString('en-IN')}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
+                            Special Price Only • One-Time
+                          </span>
+                        )}
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-2 text-slate-400 text-xs">₹</span>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
+                          readOnly={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
+                          value={specialElevatorPrice > 0 ? (data.elevatorDiscountPrice ?? '') : ''}
+                          onChange={(e) => {
+                            if (specialElevatorPrice <= 0 || (data.elevatorDiscountLocked && elevatorDiscountPrice > 0)) return;
+                            updateField('elevatorDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
+                          }}
+                          onBlur={() => {
+                            if (specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
+                              onChange({ ...data, elevatorDiscountLocked: true });
+                              toast.success('Stage 3 Special Price Discount locked (one-time entry).');
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
+                              e.preventDefault();
+                              onChange({ ...data, elevatorDiscountLocked: true });
+                              toast.success('Stage 3 Special Price Discount locked (one-time entry).');
+                            }
+                          }}
+                          placeholder={
+                            specialElevatorPrice <= 0
+                              ? 'Enter Special Price above first'
+                              : 'Enter one-time discount on Special Price (e.g. 100000)'
+                          }
+                          className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl font-bold ${
+                            specialElevatorPrice <= 0
+                              ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                              : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
+                              ? 'border-amber-300 bg-amber-50/70 text-amber-950 cursor-not-allowed'
+                              : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal'
+                          }`}
+                        />
+                      </div>
+                      <span className="text-[10px] text-slate-500 mt-0.5 block">
+                        {specialElevatorPrice <= 0
+                          ? 'Discount works only on Special Price — enter Special Price above first'
+                          : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
+                          ? `Locked after one entry • Net Special: ₹${discountedSpecialElevatorPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')})`
+                          : `Deducts from Special Price only • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Shaft Pricing Card (Hidden on PDF when Customer scope is selected) */}
@@ -2871,21 +2900,14 @@ export default function QuotationForm({
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Shaft Price (₹):</span>
-                      {isStage4 && shaftDiscountPrice > 0 && (
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
-                          Stage 3 Discounted Total Applied
-                        </span>
-                      )}
                     </label>
                     <div className="relative">
                       <span className="absolute left-3 top-2 text-slate-400 text-xs">₹</span>
                       <input
                         type="number"
                         min={0}
-                        readOnly={isStage4 && shaftDiscountPrice > 0}
-                        value={isStage4 && shaftDiscountPrice > 0 ? discountedShaftPrice : data.shaftPrice}
+                        value={data.shaftPrice}
                         onChange={(e) => {
-                          if (isStage4 && shaftDiscountPrice > 0) return;
                           const nextVal = e.target.value === '' ? 0 : Number(e.target.value);
                           onChange({
                             ...data,
@@ -2894,88 +2916,24 @@ export default function QuotationForm({
                           });
                         }}
                         placeholder="e.g. 400000 (0 for None)"
-                        className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl focus:ring-2 focus:ring-teal-500 font-bold ${
-                          isStage4 && shaftDiscountPrice > 0
-                            ? 'border-emerald-300 bg-emerald-50/70 text-emerald-950 cursor-not-allowed'
-                            : 'border-slate-300 text-slate-800 bg-white'
-                        }`}
+                        className="w-full text-xs pl-7 pr-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-bold text-slate-800 bg-white"
                       />
                     </div>
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
                       {shaftPrice <= 0
                         ? 'Shaft Price is ₹0 — shown as None on PDF'
-                        : isStage4 && shaftDiscountPrice > 0
-                        ? `Stage 4 Final Shaft Price: ₹${discountedShaftPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')}) [Base ₹${shaftPrice.toLocaleString('en-IN')} - Discount ₹${shaftDiscountPrice.toLocaleString('en-IN')}]`
-                        : 'Standard MRP / Base Shaft Price (Page 5: Shaft Price)'}
+                        : 'Standard MRP / Base Shaft Price (Page 5: Shaft Price — never discounted)'}
                     </span>
                   </div>
-
-                  {isStage3 && (
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
-                        <span>Discount Price (₹):</span>
-                        {data.shaftDiscountLocked && shaftDiscountPrice > 0 ? (
-                          <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <Lock className="w-3 h-3 text-amber-700" />
-                            <span>Locked (One-Time Entry)</span>
-                          </span>
-                        ) : shaftDiscountPrice > 0 ? (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                            -₹{shaftDiscountPrice.toLocaleString('en-IN')}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
-                            Stage 3 One-Time Entry
-                          </span>
-                        )}
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-2 text-slate-400 text-xs">₹</span>
-                        <input
-                          type="number"
-                          min={0}
-                          disabled={Boolean(data.shaftDiscountLocked && shaftDiscountPrice > 0)}
-                          readOnly={Boolean(data.shaftDiscountLocked && shaftDiscountPrice > 0)}
-                          value={data.shaftDiscountPrice ?? ''}
-                          onChange={(e) => {
-                            if (data.shaftDiscountLocked && shaftDiscountPrice > 0) return;
-                            updateField('shaftDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
-                          }}
-                          onBlur={() => {
-                            if (Number(data.shaftDiscountPrice) > 0 && !data.shaftDiscountLocked) {
-                              onChange({ ...data, shaftDiscountLocked: true });
-                              toast.success('Stage 3 Shaft Discount Price locked (one-time entry).');
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && Number(data.shaftDiscountPrice) > 0 && !data.shaftDiscountLocked) {
-                              e.preventDefault();
-                              onChange({ ...data, shaftDiscountLocked: true });
-                              toast.success('Stage 3 Shaft Discount Price locked (one-time entry).');
-                            }
-                          }}
-                          placeholder="Enter one-time shaft discount (e.g. 50000)"
-                          className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl font-bold ${
-                            data.shaftDiscountLocked && shaftDiscountPrice > 0
-                              ? 'border-amber-300 bg-amber-50/70 text-amber-950 cursor-not-allowed'
-                              : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal'
-                          }`}
-                        />
-                      </div>
-                      <span className="text-[10px] text-slate-500 mt-0.5 block">
-                        {shaftPrice <= 0
-                          ? 'Reflected on PDF as: None'
-                          : data.shaftDiscountLocked && shaftDiscountPrice > 0
-                          ? `Locked after one entry • Net: ₹${discountedShaftPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')})`
-                          : `Enter once (locks after entry) • Total with GST: ₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
-                      </span>
-                    </div>
-                  )}
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Special Shaft Price (₹):</span>
-                      {specialShaftPrice > 0 ? (
+                      {isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0 ? (
+                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
+                          Stage 3 Discounted Total Applied
+                        </span>
+                      ) : specialShaftPrice > 0 ? (
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
                           ₹{specialShaftPrice.toLocaleString('en-IN')}
                         </span>
@@ -2990,21 +2948,105 @@ export default function QuotationForm({
                       <input
                         type="number"
                         min={0}
-                        value={data.specialShaftPrice ?? ''}
+                        readOnly={isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0}
+                        value={
+                          isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0
+                            ? discountedSpecialShaftPrice
+                            : (data.specialShaftPrice ?? '')
+                        }
                         onChange={(e) => {
+                          if (isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0) return;
                           const nextVal = e.target.value === '' ? undefined : Number(e.target.value);
-                          updateField('specialShaftPrice', nextVal);
+                          onChange({
+                            ...data,
+                            specialShaftPrice: nextVal,
+                            ...(!nextVal || nextVal <= 0 ? { shaftDiscountPrice: undefined, shaftDiscountLocked: false } : {}),
+                          });
                         }}
                         placeholder="e.g. 350000 (Leave empty to hide on PDF)"
-                        className="w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal"
+                        className={`w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold placeholder:text-slate-400 placeholder:font-normal ${
+                          isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0
+                            ? 'bg-emerald-50/70 text-emerald-950 cursor-not-allowed'
+                            : 'text-emerald-900 bg-white'
+                        }`}
                       />
                     </div>
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
                       {specialShaftPrice <= 0
                         ? 'Not entered — hidden on Page 5 PDF'
+                        : isStage4 && shaftDiscountPrice > 0
+                        ? `Stage 4 Final Special Shaft Price: ₹${discountedSpecialShaftPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')}) [Special Shaft ₹${specialShaftPrice.toLocaleString('en-IN')} - Discount ₹${shaftDiscountPrice.toLocaleString('en-IN')}]`
                         : `Special Shaft with GST: ₹${Math.round(specialShaftPrice * gstMultiplier).toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
                   </div>
+
+                  {isStage3 && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
+                        <span>Discount Price on Special Shaft (₹):</span>
+                        {data.shaftDiscountLocked && shaftDiscountPrice > 0 ? (
+                          <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <Lock className="w-3 h-3 text-amber-700" />
+                            <span>Locked (One-Time Entry)</span>
+                          </span>
+                        ) : shaftDiscountPrice > 0 ? (
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                            -₹{shaftDiscountPrice.toLocaleString('en-IN')}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
+                            Special Shaft Only • One-Time
+                          </span>
+                        )}
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-2 text-slate-400 text-xs">₹</span>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={specialShaftPrice <= 0 || Boolean(data.shaftDiscountLocked && shaftDiscountPrice > 0)}
+                          readOnly={specialShaftPrice <= 0 || Boolean(data.shaftDiscountLocked && shaftDiscountPrice > 0)}
+                          value={specialShaftPrice > 0 ? (data.shaftDiscountPrice ?? '') : ''}
+                          onChange={(e) => {
+                            if (specialShaftPrice <= 0 || (data.shaftDiscountLocked && shaftDiscountPrice > 0)) return;
+                            updateField('shaftDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
+                          }}
+                          onBlur={() => {
+                            if (specialShaftPrice > 0 && Number(data.shaftDiscountPrice) > 0 && !data.shaftDiscountLocked) {
+                              onChange({ ...data, shaftDiscountLocked: true });
+                              toast.success('Stage 3 Special Shaft Discount locked (one-time entry).');
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && specialShaftPrice > 0 && Number(data.shaftDiscountPrice) > 0 && !data.shaftDiscountLocked) {
+                              e.preventDefault();
+                              onChange({ ...data, shaftDiscountLocked: true });
+                              toast.success('Stage 3 Special Shaft Discount locked (one-time entry).');
+                            }
+                          }}
+                          placeholder={
+                            specialShaftPrice <= 0
+                              ? 'Enter Special Shaft Price above first'
+                              : 'Enter one-time discount on Special Shaft (e.g. 50000)'
+                          }
+                          className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl font-bold ${
+                            specialShaftPrice <= 0
+                              ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                              : data.shaftDiscountLocked && shaftDiscountPrice > 0
+                              ? 'border-amber-300 bg-amber-50/70 text-amber-950 cursor-not-allowed'
+                              : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal'
+                          }`}
+                        />
+                      </div>
+                      <span className="text-[10px] text-slate-500 mt-0.5 block">
+                        {specialShaftPrice <= 0
+                          ? 'Discount works only on Special Shaft Price — enter Special Shaft Price above first'
+                          : data.shaftDiscountLocked && shaftDiscountPrice > 0
+                          ? `Locked after one entry • Net Special Shaft: ₹${discountedSpecialShaftPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')})`
+                          : `Deducts from Special Shaft Price only • Total with GST: ₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
+                      </span>
+                    </div>
+                  )}
                 </div>
                 )}
               </div>

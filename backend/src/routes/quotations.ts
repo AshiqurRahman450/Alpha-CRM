@@ -122,6 +122,37 @@ async function resolveBdmData(
  * Returns all customer quotations grouped per customer / baseOfferNo with stage-wise breakdown (Stage 1, 2, 3),
  * KPIs, and filters for BDM view.
  */
+/**
+ * Effective Elevator Price: Discount applies ONLY to Special Price, never to Base Price.
+ */
+function resolveEffectiveQuotationElevatorPrice(qData: any): number {
+  const base = Math.max(0, Number(qData?.elevatorPrice || 0));
+  const special = Math.max(0, Number(qData?.specialElevatorPrice || 0));
+  const discount = Math.max(0, Number(qData?.elevatorDiscountPrice || 0));
+  if (special > 0) {
+    return Math.max(0, special - discount);
+  }
+  return base;
+}
+
+/**
+ * Effective Shaft Price: Discount applies ONLY to Special Shaft Price, never to Base Shaft Price.
+ */
+function resolveEffectiveQuotationShaftPrice(qData: any): number {
+  const scope = String(qData?.shaftScope || '').trim();
+  const type = String(qData?.shaftType || '').trim();
+  if (/^customer\s*scope/i.test(scope) || /^customer\s*scope/i.test(type)) {
+    return 0;
+  }
+  const base = Math.max(0, Number(qData?.shaftPrice || 0));
+  const special = Math.max(0, Number(qData?.specialShaftPrice || 0));
+  const discount = Math.max(0, Number(qData?.shaftDiscountPrice || 0));
+  if (special > 0) {
+    return Math.max(0, special - discount);
+  }
+  return base;
+}
+
 quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
   try {
     const { search, bdmId, bdmName, stage, status, all, month, year, fromDate, toDate } = req.query;
@@ -298,21 +329,19 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
 
       const elevatorPrice = Number(q.data?.elevatorPrice || 0);
       const specialElevatorPrice = q.data?.specialElevatorPrice && Number(q.data.specialElevatorPrice) > 0 ? Number(q.data.specialElevatorPrice) : undefined;
-      const elevatorDiscountPrice = q.data?.elevatorDiscountPrice && Number(q.data.elevatorDiscountPrice) > 0 ? Number(q.data.elevatorDiscountPrice) : undefined;
-      const effectiveElevatorPrice = elevatorDiscountPrice !== undefined
-        ? Math.max(0, elevatorPrice - elevatorDiscountPrice)
-        : specialElevatorPrice !== undefined
-        ? specialElevatorPrice
-        : elevatorPrice;
+      const elevatorDiscountPrice =
+        specialElevatorPrice !== undefined && q.data?.elevatorDiscountPrice && Number(q.data.elevatorDiscountPrice) > 0
+          ? Number(q.data.elevatorDiscountPrice)
+          : undefined;
+      const effectiveElevatorPrice = resolveEffectiveQuotationElevatorPrice(q.data);
 
       const shaftPrice = Number(q.data?.shaftPrice || 0);
       const specialShaftPrice = q.data?.specialShaftPrice && Number(q.data.specialShaftPrice) > 0 ? Number(q.data.specialShaftPrice) : undefined;
-      const shaftDiscountPrice = q.data?.shaftDiscountPrice && Number(q.data.shaftDiscountPrice) > 0 ? Number(q.data.shaftDiscountPrice) : undefined;
-      const effectiveShaftPrice = shaftDiscountPrice !== undefined
-        ? Math.max(0, shaftPrice - shaftDiscountPrice)
-        : specialShaftPrice !== undefined
-        ? specialShaftPrice
-        : shaftPrice;
+      const shaftDiscountPrice =
+        specialShaftPrice !== undefined && q.data?.shaftDiscountPrice && Number(q.data.shaftDiscountPrice) > 0
+          ? Number(q.data.shaftDiscountPrice)
+          : undefined;
+      const effectiveShaftPrice = resolveEffectiveQuotationShaftPrice(q.data);
 
       const basicTotal = effectiveElevatorPrice + effectiveShaftPrice;
       const grandTotal = Math.round(basicTotal * 1.18);
@@ -702,20 +731,8 @@ quotationRouter.post('/whatsapp-send', async (req: Request, res: Response) => {
 
     const stageLabel = stageNum === 1 ? 'Initial Proposal' : stageNum === 2 ? 'Negotiation Revision' : 'Final Commercial Proposal';
     const clientName = customerName || activeData?.clientName || 'Valued Customer';
-    const effectiveElevator = Number(
-      activeData?.elevatorDiscountPrice && Number(activeData.elevatorDiscountPrice) > 0
-        ? Math.max(0, (activeData.elevatorPrice || 0) - Number(activeData.elevatorDiscountPrice))
-        : activeData?.specialElevatorPrice && Number(activeData.specialElevatorPrice) > 0
-        ? Number(activeData.specialElevatorPrice)
-        : (activeData?.elevatorPrice || 0)
-    );
-    const effectiveShaft = Number(
-      activeData?.shaftDiscountPrice && Number(activeData.shaftDiscountPrice) > 0
-        ? Math.max(0, (activeData.shaftPrice || 0) - Number(activeData.shaftDiscountPrice))
-        : activeData?.specialShaftPrice && Number(activeData.specialShaftPrice) > 0
-        ? Number(activeData.specialShaftPrice)
-        : (activeData?.shaftPrice || 0)
-    );
+    const effectiveElevator = resolveEffectiveQuotationElevatorPrice(activeData);
+    const effectiveShaft = resolveEffectiveQuotationShaftPrice(activeData);
     const totalContractVal = Math.round((effectiveElevator + effectiveShaft) * 1.18);
 
     const caption = `📄 *Alpha Elevators - Official Quotation Proposal (${stageLabel})*
@@ -874,22 +891,8 @@ quotationRouter.post('/request-approval', async (req: any, res: Response) => {
     }
 
     const qData = quotation.data || {};
-    const elevatorPrice = Number(qData.elevatorPrice || 0);
-    const effectiveElevatorPrice = Number(
-      qData.elevatorDiscountPrice && Number(qData.elevatorDiscountPrice) > 0
-        ? Math.max(0, elevatorPrice - Number(qData.elevatorDiscountPrice))
-        : qData.specialElevatorPrice && Number(qData.specialElevatorPrice) > 0
-        ? Number(qData.specialElevatorPrice)
-        : elevatorPrice
-    );
-    const shaftPrice = Number(qData.shaftPrice || 0);
-    const effectiveShaftPrice = Number(
-      qData.shaftDiscountPrice && Number(qData.shaftDiscountPrice) > 0
-        ? Math.max(0, shaftPrice - Number(qData.shaftDiscountPrice))
-        : qData.specialShaftPrice && Number(qData.specialShaftPrice) > 0
-        ? Number(qData.specialShaftPrice)
-        : shaftPrice
-    );
+    const effectiveElevatorPrice = resolveEffectiveQuotationElevatorPrice(qData);
+    const effectiveShaftPrice = resolveEffectiveQuotationShaftPrice(qData);
     const gstRate = Number(qData.gstRate || 18);
     const subtotal = effectiveElevatorPrice + effectiveShaftPrice;
     const orderValue = subtotal + Math.round((subtotal * gstRate) / 100);
@@ -1013,22 +1016,8 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
     }
 
     const qData = quotation.data || {};
-    const elevatorPrice = Number(qData.elevatorPrice || 0);
-    const effectiveElevatorPrice = Number(
-      qData.elevatorDiscountPrice && Number(qData.elevatorDiscountPrice) > 0
-        ? Math.max(0, elevatorPrice - Number(qData.elevatorDiscountPrice))
-        : qData.specialElevatorPrice && Number(qData.specialElevatorPrice) > 0
-        ? Number(qData.specialElevatorPrice)
-        : elevatorPrice
-    );
-    const shaftPrice = Number(qData.shaftPrice || 0);
-    const effectiveShaftPrice = Number(
-      qData.shaftDiscountPrice && Number(qData.shaftDiscountPrice) > 0
-        ? Math.max(0, shaftPrice - Number(qData.shaftDiscountPrice))
-        : qData.specialShaftPrice && Number(qData.specialShaftPrice) > 0
-        ? Number(qData.specialShaftPrice)
-        : shaftPrice
-    );
+    const effectiveElevatorPrice = resolveEffectiveQuotationElevatorPrice(qData);
+    const effectiveShaftPrice = resolveEffectiveQuotationShaftPrice(qData);
     const gstRate = Number(qData.gstRate || 18);
     const subtotal = effectiveElevatorPrice + effectiveShaftPrice;
     const gstAmount = Math.round((subtotal * gstRate) / 100);
@@ -1443,20 +1432,8 @@ quotationRouter.get('/export-excel/:offerNo', async (req: Request, res: Response
     const s3 = stages.find((s) => s.stage === 3);
     const s4 = stages.find((s) => s.stage === 4);
 
-    const getStageEffectiveElv = (stg?: any) => {
-      if (!stg?.data) return 0;
-      if (stg.data.specialElevatorPrice && Number(stg.data.specialElevatorPrice) > 0) {
-        return Number(stg.data.specialElevatorPrice);
-      }
-      return Number((stg.data.elevatorDiscountPrice && Number(stg.data.elevatorDiscountPrice) > 0) ? Math.max(0, (stg.data.elevatorPrice || 0) - Number(stg.data.elevatorDiscountPrice)) : (stg.data.elevatorPrice || 0));
-    };
-    const getStageEffectiveShaft = (stg?: any) => {
-      if (!stg?.data) return 0;
-      if (stg.data.specialShaftPrice && Number(stg.data.specialShaftPrice) > 0) {
-        return Number(stg.data.specialShaftPrice);
-      }
-      return Number((stg.data.shaftDiscountPrice && Number(stg.data.shaftDiscountPrice) > 0) ? Math.max(0, (stg.data.shaftPrice || 0) - Number(stg.data.shaftDiscountPrice)) : (stg.data.shaftPrice || 0));
-    };
+    const getStageEffectiveElv = (stg?: any) => (stg?.data ? resolveEffectiveQuotationElevatorPrice(stg.data) : 0);
+    const getStageEffectiveShaft = (stg?: any) => (stg?.data ? resolveEffectiveQuotationShaftPrice(stg.data) : 0);
 
     const s1Total = s1?.data ? Math.round((getStageEffectiveElv(s1) + getStageEffectiveShaft(s1)) * 1.18) : 0;
     const s2Total = s2?.data ? Math.round((getStageEffectiveElv(s2) + getStageEffectiveShaft(s2)) * 1.18) : 0;

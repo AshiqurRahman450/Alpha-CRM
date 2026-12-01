@@ -80,12 +80,12 @@ export function renderCirclePdfPage(pageIdx: number, data: QuotationData): strin
     if (data.manufacturingWarranty) html = replaceExactText(html, '60-month limited warranty from installation', data.manufacturingWarranty + ' warranty from installation');
 
     const elevatorPriceNum = Number(data.elevatorPrice) || 1100000;
-    const discountNum = Number(data.elevatorDiscountPrice || 0);
-    const hasDiscount = Boolean(discountNum > 0);
-    const isStage4 = String(data.offerNo || '').trim().endsWith('-4');
-    const netAfterDiscount = Math.max(0, elevatorPriceNum - discountNum);
-    const mrpPriceNum = isStage4 && hasDiscount ? netAfterDiscount : elevatorPriceNum;
-    const finalPriceNum = hasDiscount ? netAfterDiscount : (Number(data.specialElevatorPrice) > 0 ? Number(data.specialElevatorPrice) : elevatorPriceNum);
+    const specialPriceNum = Math.max(0, Number(data.specialElevatorPrice || 0));
+    const discountNum = specialPriceNum > 0 ? Math.max(0, Number(data.elevatorDiscountPrice || 0)) : 0;
+    const netSpecialAfterDiscount = Math.max(0, specialPriceNum - discountNum);
+    // MRP / Base Price stays untouched; Discount applies ONLY to Special Price
+    const mrpPriceNum = elevatorPriceNum;
+    const finalPriceNum = specialPriceNum > 0 ? netSpecialAfterDiscount : elevatorPriceNum;
     const gstPct = data.gstRate !== undefined ? data.gstRate : 18;
 
     html = replaceExactText(html, 'Rs. 13,00,000 + 18% GST', `Rs. ${formatINR(mrpPriceNum)} + ${gstPct}% GST`);
