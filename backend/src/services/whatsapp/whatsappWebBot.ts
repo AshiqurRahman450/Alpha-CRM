@@ -401,7 +401,7 @@ class WhatsAppWebBotService {
   public extractInviteCode(input: string): string {
     if (!input) return '';
     const cleaned = input.trim();
-    const match = cleaned.match(/chat\.whatsapp\.com\/([A-Za-z0-9_-]+)/);
+    const match = cleaned.match(/chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9_-]+)/i);
     if (match) return match[1];
     return cleaned;
   }
@@ -487,7 +487,15 @@ class WhatsAppWebBotService {
       }
 
       console.log(`[WhatsAppWebBot] Dispatching message inside group JID: ${targetJid}`);
-      const res = await this.sock.sendMessage(targetJid, { text: messageText });
+      let res: any;
+      try {
+        res = await this.sock.sendMessage(targetJid, { text: messageText });
+      } catch (firstErr: any) {
+        // Retry once after a brief pause in case the bot just joined the group via invite link
+        console.warn(`[WhatsAppWebBot] First group send attempt failed (${firstErr.message}); retrying in 1.2s...`);
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        res = await this.sock.sendMessage(targetJid, { text: messageText });
+      }
       const messageId = res?.key?.id || `WB_${Date.now()}`;
       if (res?.key?.id) this.outgoingBotMessageIds.add(res.key.id);
       if (res?.key?.id && res?.message) {

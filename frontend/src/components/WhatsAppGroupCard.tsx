@@ -243,7 +243,20 @@ export default function WhatsAppGroupCard({
           forceRelink: true,
         });
 
-        toast.success(res.message || 'WhatsApp Group linked successfully!');
+        if (res.welcomeSent) {
+          toast.success(res.message || 'WhatsApp Group linked & Welcome message sent to group!', { duration: 5000 });
+        } else if (res.requiresScan) {
+          toast.success('WhatsApp Group linked!');
+          toast('Welcome message queued — connect WhatsApp Bot (QR) to auto-send inside the group.', {
+            icon: '⚠️',
+            duration: 6000,
+          });
+        } else if (res.welcomeError) {
+          toast.success('WhatsApp Group linked!');
+          toast(`Welcome message notice: ${res.welcomeError}`, { icon: '⚠️', duration: 6000 });
+        } else {
+          toast.success(res.message || 'WhatsApp Group linked successfully!');
+        }
         setIsCreateModalOpen(false);
         onRefresh();
         fetchMessages();
@@ -1095,7 +1108,7 @@ export default function WhatsAppGroupCard({
                       <ol className="list-decimal ml-4 mt-1 space-y-0.5 text-emerald-800">
                         <li>Create a WhatsApp group on your phone or WhatsApp Web with the customer.</li>
                         <li>In WhatsApp, tap <strong>Group Info → Invite via Link → Copy Link</strong>.</li>
-                        <li>Paste the link below and click <strong>Link WhatsApp Group</strong>!</li>
+                        <li>Paste the link below and click <strong>Link WhatsApp Group</strong> — the <strong>Welcome to Alpha Elevator</strong> message mentioning <strong>{customer?.fullName || 'the customer'}</strong> will be sent automatically to the group!</li>
                       </ol>
                     </div>
                   </div>

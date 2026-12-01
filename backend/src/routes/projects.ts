@@ -30,6 +30,7 @@ import {
   handleSixStageProductionCompletedWorkflow,
 } from '../services/scheduler/schedulerService';
 import { whatsAppWebBot, watiService } from '../services/whatsapp';
+import { dispatchWhatsAppGroupWelcomeMessage } from './whatsapp';
 import {
   generateInitialSchedule,
   cascadeScheduleUpdates,
@@ -922,10 +923,36 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
     });
 
     // Link WhatsApp Channel if provided
-    if (whatsappGroupId) {
+    if (whatsappGroupId && String(whatsappGroupId).trim()) {
+      const cleanWaTarget = String(whatsappGroupId).trim();
+      const isInviteUrl = /chat\.whatsapp\.com/i.test(cleanWaTarget);
+      if (isInviteUrl) {
+        if (!newProject.whatsapp) {
+          newProject.whatsapp = {
+            provider: 'WATI',
+            groupId: cleanWaTarget,
+            groupName: `${projectName.trim()} — Alpha Updates`,
+            inviteLink: cleanWaTarget,
+            botPhoneNumber: '+91 93848 20316',
+            invitationStatus: 'ACCEPTED',
+            groupStatus: 'ACTIVE',
+            updatesEnabled: true,
+            paused: false,
+            intervalDays: Number(updateFrequencyDays) || 15,
+            nextUpdateAt: nextUpdate,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+        } else {
+          newProject.whatsapp.inviteLink = cleanWaTarget;
+        }
+        await newProject.save();
+      }
+
       await WhatsAppChannel.create({
-        whatsappGroupId: whatsappGroupId.trim(),
+        whatsappGroupId: cleanWaTarget,
         groupName: `${projectName.trim()} — Alpha Updates`,
+        ...(isInviteUrl ? { groupInviteLink: cleanWaTarget } : {}),
         projectId: newProject._id,
         projectCode: projectId,
         customerId: customer._id,
@@ -938,6 +965,12 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
           { phoneNumber: customer.phoneNumber, name: customer.fullName, role: 'MEMBER' },
         ],
       });
+
+      if (isInviteUrl || cleanWaTarget.endsWith('@g.us')) {
+        await dispatchWhatsAppGroupWelcomeMessage(newProject, customer, cleanWaTarget, req.user).catch((err) =>
+          console.warn('[ProjectCreate] Welcome message notice:', err.message)
+        );
+      }
     }
 
     // Log Activity
@@ -1757,6 +1790,7 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       return res.json({ success: true, data: project });
     }
 
+    const prevWaInviteTarget = (project.whatsapp?.inviteLink || project.whatsappGroupId || '').trim();
     const { customerId: incomingCustomerId, ...restBody } = req.body;
     const rawIncomingCustId =
       typeof incomingCustomerId === 'object' && incomingCustomerId !== null
@@ -1772,6 +1806,29 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     }
 
     Object.assign(project, restBody);
+
+    if (typeof req.body.whatsappGroupId === 'string' && /chat\.whatsapp\.com/i.test(req.body.whatsappGroupId.trim())) {
+      const cleanInvite = req.body.whatsappGroupId.trim();
+      if (!project.whatsapp) {
+        project.whatsapp = {
+          provider: 'WATI',
+          groupId: cleanInvite,
+          groupName: project.whatsappGroupName || `${project.projectName} — Alpha Updates`,
+          inviteLink: cleanInvite,
+          botPhoneNumber: '+91 93848 20316',
+          invitationStatus: 'ACCEPTED',
+          groupStatus: 'ACTIVE',
+          updatesEnabled: project.automationEnabled ?? true,
+          paused: !(project.automationEnabled ?? true),
+          intervalDays: project.updateFrequencyDays || 15,
+          nextUpdateAt: project.nextUpdateAt,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+      } else {
+        project.whatsapp.inviteLink = cleanInvite;
+      }
+    }
 
     if (req.body.googleMapsLink) {
       project.googleMapsLink = req.body.googleMapsLink.trim();
@@ -1809,6 +1866,21 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     await project.save();
     invalidateApiCache('projects:');
     await ensureProjectCustomerPopulated(project);
+
+    const nextWaInviteTarget = (project.whatsapp?.inviteLink || project.whatsappGroupId || '').trim();
+    if (
+      nextWaInviteTarget &&
+      nextWaInviteTarget !== prevWaInviteTarget &&
+      (/chat\.whatsapp\.com/i.test(nextWaInviteTarget) || nextWaInviteTarget.endsWith('@g.us'))
+    ) {
+      await dispatchWhatsAppGroupWelcomeMessage(
+        project,
+        project.customerId,
+        nextWaInviteTarget,
+        req.user
+      ).catch((err) => console.warn('[ProjectUpdate] Welcome message notice:', err.message));
+    }
+
     return res.json({ success: true, data: project });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });

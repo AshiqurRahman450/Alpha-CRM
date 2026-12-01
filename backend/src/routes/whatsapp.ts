@@ -21,6 +21,212 @@ import {
   handleSixStageProductionCompletedWorkflow,
 } from '../services/scheduler/schedulerService';
 import { config } from '../config';
+import { resolveProjectCustomerName, ensureProjectCustomerPopulated } from '../utils/idGenerators';
+
+/**
+ * Build the official Alpha Elevator Welcome Message mentioning the customer's name
+ */
+export function buildWhatsAppWelcomeMessage(customerName?: string): string {
+  const cleanName =
+    String(customerName || '')
+      .replace(/^Dear\s+/i, '')
+      .trim() || 'Valued Customer';
+
+  return `Dear ${cleanName},
+
+Welcome to Alpha Elevator!
+
+Thank you for choosing Alpha Elevator. We're thrilled to provide you with safe, reliable, and innovative vertical transportation solutions. Your journey starts here, and we're committed to elevating your experience with top-notch service and cutting-edge technology.
+
+Enjoy the ride!
+
+The Alpha Elevator Team`;
+}
+
+/**
+ * Immediately dispatches the Welcome Message to the connected WhatsApp group
+ * whenever a WhatsApp group invite link is connected to a project.
+ */
+export async function dispatchWhatsAppGroupWelcomeMessage(
+  project: any,
+  customer: any,
+  inviteTarget: string,
+  user?: { _id?: any; name?: string },
+  options?: { dryRun?: boolean }
+): Promise<{
+  success: boolean;
+  sentViaBot: boolean;
+  isDryRun?: boolean;
+  requiresScan?: boolean;
+  messageId?: string;
+  groupJid?: string;
+  welcomeText: string;
+  error?: string;
+}> {
+  await ensureProjectCustomerPopulated(project);
+  const resolvedCustomer = customer || (project.customerId as any);
+  const fallbackName = String(project.projectName || '').replace(/\s*residence$/i, '').trim() || 'Valued Customer';
+  const customerName = resolveProjectCustomerName(project, resolvedCustomer, fallbackName);
+  const welcomeText = buildWhatsAppWelcomeMessage(customerName);
+  const groupIdForLog = project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget;
+  const isDryRun = options?.dryRun === true || config.wati.dryRun;
+
+  try {
+    if (isDryRun) {
+      const dryId = `DRY_WELCOME_${Date.now()}`;
+      await WhatsAppMessageLog.create({
+        projectId: project._id,
+        groupId: groupIdForLog,
+        messageText: welcomeText,
+        messageType: 'text',
+        scheduledAt: new Date(),
+        attemptedAt: new Date(),
+        sentAt: new Date(),
+        providerMessageId: dryId,
+        status: 'SENT',
+        attemptCount: 1,
+        isDryRun: true,
+      });
+
+      await WhatsAppMessage.create({
+        projectId: project._id,
+        projectCode: project.projectId,
+        customerId: resolvedCustomer?._id || project.customerId,
+        customerName,
+        groupId: groupIdForLog,
+        templateName: 'WELCOME_MESSAGE',
+        messageType: 'text',
+        recipientType: 'group',
+        direction: 'OUTGOING',
+        senderName: user?.name || 'Alpha CRM Bot',
+        messageContent: welcomeText,
+        status: 'SENT',
+        sentAt: new Date(),
+        isAutomated: true,
+        idempotencyKey: `WELCOME_${project.projectId}_${Date.now()}`,
+      });
+
+      await logProjectActivity({
+        projectId: project._id,
+        projectCode: project.projectId,
+        type: 'WHATSAPP_SENT',
+        description: `[Dry Run] Welcome message for ${customerName} simulated for WhatsApp group.`,
+        userId: user?._id,
+        userName: user?.name,
+      });
+
+      return { success: true, sentViaBot: true, isDryRun: true, messageId: dryId, welcomeText };
+    }
+
+    const botStatus = whatsAppWebBot.getStatus();
+    if (!botStatus.isConnected) {
+      const errMsg = 'WhatsApp Web Bot is not connected. Please scan the QR code to automatically send the welcome message.';
+      await WhatsAppMessageLog.create({
+        projectId: project._id,
+        groupId: groupIdForLog,
+        messageText: welcomeText,
+        messageType: 'text',
+        scheduledAt: new Date(),
+        attemptedAt: new Date(),
+        status: 'AWAITING_PROVIDER_CAPABILITY',
+        lastError: errMsg,
+        attemptCount: 1,
+        isDryRun: false,
+      });
+
+      return {
+        success: false,
+        sentViaBot: false,
+        requiresScan: true,
+        welcomeText,
+        error: errMsg,
+      };
+    }
+
+    const botResult = await whatsAppWebBot.sendMessageToGroup(inviteTarget, welcomeText);
+
+    if (botResult.success) {
+      await WhatsAppMessageLog.create({
+        projectId: project._id,
+        groupId: botResult.groupJid || groupIdForLog,
+        messageText: welcomeText,
+        messageType: 'text',
+        scheduledAt: new Date(),
+        attemptedAt: new Date(),
+        sentAt: new Date(),
+        providerMessageId: botResult.messageId || `WELCOME_${Date.now()}`,
+        status: 'SENT',
+        attemptCount: 1,
+        isDryRun: false,
+      });
+
+      await WhatsAppMessage.create({
+        projectId: project._id,
+        projectCode: project.projectId,
+        customerId: resolvedCustomer?._id || project.customerId,
+        customerName,
+        groupId: botResult.groupJid || groupIdForLog,
+        templateName: 'WELCOME_MESSAGE',
+        messageType: 'text',
+        recipientType: 'group',
+        direction: 'OUTGOING',
+        senderName: user?.name || 'Alpha CRM Bot',
+        messageContent: welcomeText,
+        status: 'SENT',
+        sentAt: new Date(),
+        isAutomated: true,
+        idempotencyKey: `WELCOME_${project.projectId}_${Date.now()}`,
+      });
+
+      await logProjectActivity({
+        projectId: project._id,
+        projectCode: project.projectId,
+        type: 'WHATSAPP_SENT',
+        description: `Welcome message mentioning ${customerName} sent automatically to WhatsApp group "${project.whatsappGroupName || project.projectName}" upon connecting invite link.`,
+        userId: user?._id,
+        userName: user?.name,
+        metadata: { messageId: botResult.messageId, groupJid: botResult.groupJid },
+      });
+
+      return {
+        success: true,
+        sentViaBot: true,
+        messageId: botResult.messageId,
+        groupJid: botResult.groupJid,
+        welcomeText,
+      };
+    } else {
+      const errMsg = botResult.error || 'Failed to send welcome message to WhatsApp group';
+      await WhatsAppMessageLog.create({
+        projectId: project._id,
+        groupId: groupIdForLog,
+        messageText: welcomeText,
+        messageType: 'text',
+        scheduledAt: new Date(),
+        attemptedAt: new Date(),
+        status: 'FAILED',
+        lastError: errMsg,
+        attemptCount: 1,
+        isDryRun: false,
+      });
+
+      return {
+        success: false,
+        sentViaBot: false,
+        welcomeText,
+        error: errMsg,
+      };
+    }
+  } catch (err: any) {
+    console.error('[WhatsAppWelcome] Error dispatching welcome message:', err.message);
+    return {
+      success: false,
+      sentViaBot: false,
+      welcomeText,
+      error: err.message || 'Failed to dispatch welcome message',
+    };
+  }
+}
 
 /**
  * Format phone number to international E.164 standard (e.g. +919820011101)
@@ -89,6 +295,7 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
 
     const customer = project.customerId as any;
     const finalGroupName = groupName?.trim() || `${project.projectName} — Alpha Updates`;
+    const isInviteUrl = /chat\.whatsapp\.com/i.test(cleanGroupId);
 
     // Upsert WhatsAppChannel
     const channel = await WhatsAppChannel.findOneAndUpdate(
@@ -96,6 +303,7 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
       {
         whatsappGroupId: cleanGroupId,
         groupName: finalGroupName,
+        ...(isInviteUrl ? { groupInviteLink: cleanGroupId } : {}),
         projectCode: project.projectId,
         customerId: customer._id,
         customerName: customer.fullName,
@@ -116,6 +324,29 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
 
     project.whatsappGroupId = cleanGroupId;
     project.whatsappGroupName = finalGroupName;
+    if (isInviteUrl) {
+      if (!project.whatsapp) {
+        project.whatsapp = {
+          provider: 'WATI',
+          groupId: cleanGroupId,
+          groupName: finalGroupName,
+          inviteLink: cleanGroupId,
+          botPhoneNumber: '+91 93848 20316',
+          invitationStatus: 'ACCEPTED',
+          groupStatus: 'ACTIVE',
+          updatesEnabled: project.automationEnabled ?? true,
+          paused: !(project.automationEnabled ?? true),
+          intervalDays: project.updateFrequencyDays || 15,
+          nextUpdateAt: project.nextUpdateAt,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+      } else {
+        project.whatsapp.inviteLink = cleanGroupId;
+        project.whatsapp.groupId = cleanGroupId;
+        project.whatsapp.groupName = finalGroupName;
+      }
+    }
     await project.save();
 
     await logProjectActivity({
@@ -127,7 +358,25 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
       userName: req.user?.name,
     });
 
-    return res.json({ success: true, data: channel, project });
+    // Immediately send Welcome Message mentioning the customer name to the connected WhatsApp group
+    const welcomeResult = await dispatchWhatsAppGroupWelcomeMessage(
+      project,
+      customer,
+      cleanGroupId,
+      req.user
+    );
+
+    return res.json({
+      success: true,
+      data: channel,
+      project,
+      welcomeSent: welcomeResult.success,
+      welcomeError: welcomeResult.error,
+      requiresScan: welcomeResult.requiresScan,
+      message: welcomeResult.success
+        ? 'WhatsApp group linked and Welcome message sent to the group!'
+        : 'WhatsApp group linked successfully.',
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -674,12 +923,13 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
 
     // If user provided an existing group link or existing group ID, link directly
     if (inputGroupId || inviteLink) {
+      const cleanInviteLink = inviteLink?.trim() || undefined;
       const assignedId = inputGroupId?.trim() || `wati_grp_${Date.now()}`;
       project.whatsapp = {
         provider: 'WATI',
         groupId: assignedId,
         groupName,
-        inviteLink: inviteLink?.trim() || undefined,
+        inviteLink: cleanInviteLink,
         botPhoneNumber: '+91 93848 20316',
         invitationStatus: 'ACCEPTED',
         groupStatus: 'ACTIVE',
@@ -702,6 +952,7 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
         {
           whatsappGroupId: assignedId,
           groupName,
+          groupInviteLink: cleanInviteLink,
           projectCode: project.projectId,
           customerId: customer._id,
           customerName: customer.fullName,
@@ -714,10 +965,35 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
         { upsert: true, new: true }
       );
 
+      await logProjectActivity({
+        projectId: project._id,
+        projectCode: project.projectId,
+        type: 'STATUS_CHANGE',
+        description: `WhatsApp group linked via invite link: "${groupName}" (${cleanInviteLink || assignedId})`,
+        userId: req.user?._id,
+        userName: req.user?.name,
+      });
+
+      // Immediately dispatch the Alpha Elevator Welcome Message mentioning the customer name to the connected group
+      const targetForWelcome = cleanInviteLink || assignedId;
+      const welcomeResult = await dispatchWhatsAppGroupWelcomeMessage(
+        project,
+        customer,
+        targetForWelcome,
+        req.user,
+        { dryRun: dryRun === true }
+      );
+
       return res.status(201).json({
         success: true,
-        message: 'Existing WhatsApp Group linked successfully',
-        data: { project, group: { groupId: assignedId, groupName, inviteLink } },
+        message: welcomeResult.success
+          ? 'WhatsApp Group linked & Welcome message sent to the group!'
+          : 'Existing WhatsApp Group linked successfully',
+        welcomeSent: welcomeResult.success,
+        welcomeError: welcomeResult.error,
+        requiresScan: welcomeResult.requiresScan,
+        welcomeMessageId: welcomeResult.messageId,
+        data: { project, group: { groupId: assignedId, groupName, inviteLink: cleanInviteLink } },
       });
     }
 
