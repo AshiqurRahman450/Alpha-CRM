@@ -1088,7 +1088,7 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
   const elvPriceDisplay = showElvDiscountBreakdown
     ? `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Elevator Price: Rs. ${formatINR(elvBasePrice)}</div>` +
       `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Discount Price: - Rs. ${formatINR(elvDiscountAmount)}</div>` +
-      `<div style="font-size:11px;line-height:13.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netElvAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(elvAfterDiscountWithGst)})</div>`
+      `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netElvAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(elvAfterDiscountWithGst)})</div>`
     : isStage4 && hasElvDiscount
     ? `Rs. ${formatINR(netElvAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(elvAfterDiscountWithGst)})`
     : elvBasePrice > 0
@@ -1118,7 +1118,7 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
   const shaftPriceDisplay = showShaftDiscountBreakdown
     ? `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Shaft Price: Rs. ${formatINR(shaftBasePrice)}</div>` +
       `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Discount Price: - Rs. ${formatINR(shaftDiscountAmount)}</div>` +
-      `<div style="font-size:11px;line-height:13.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netShaftAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(shaftAfterDiscountWithGst)})</div>`
+      `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netShaftAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(shaftAfterDiscountWithGst)})</div>`
     : isStage4 && hasShaftDiscount
     ? `Rs. ${formatINR(netShaftAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(shaftAfterDiscountWithGst)})`
     : shaftBasePrice > 0
