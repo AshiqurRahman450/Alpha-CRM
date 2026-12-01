@@ -15,6 +15,7 @@ export interface QuotationData {
   representativeEmail: string;
   customerPhone?: string;
   siteAddress?: string;
+  googleMapsLink?: string;
   clientEmail?: string;
   billingAddress?: string;
   shippingAddress?: string;
@@ -281,6 +282,7 @@ export const DEFAULT_QUOTATION_DATA: QuotationData = {
   representativeEmail: 'info@alphaelevators.in',
   customerPhone: '9820011101',
   siteAddress: '124 Anna Nagar Main Rd, Chennai',
+  googleMapsLink: '',
   clientEmail: 'info@rathishelevators.com',
   billingAddress: 'No. 42, 2nd Avenue, Anna Nagar East, Chennai - 600102, Tamil Nadu',
   shippingAddress: 'No. 42, 2nd Avenue, Anna Nagar East, Chennai - 600102, Tamil Nadu',

@@ -1804,7 +1804,14 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     }
 
     const prevWaInviteTarget = (project.whatsapp?.inviteLink || project.whatsappGroupId || '').trim();
-    const { customerId: incomingCustomerId, sendWelcomeMessage, autoWelcomeEnabled, ...restBody } = req.body;
+    const {
+      customerId: incomingCustomerId,
+      sendWelcomeMessage,
+      autoWelcomeEnabled,
+      liftDiscountAmount: _ignoredLiftDiscount,
+      shaftDiscountAmount: _ignoredShaftDiscount,
+      ...restBody
+    } = req.body;
     const rawIncomingCustId =
       typeof incomingCustomerId === 'object' && incomingCustomerId !== null
         ? incomingCustomerId._id || incomingCustomerId.id

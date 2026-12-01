@@ -768,6 +768,13 @@ export default function QuotationCreatorPage() {
         projectCity: customer.city || prev.projectCity,
         customerPhone: phone || prev.customerPhone,
         siteAddress: customer.address || prev.siteAddress,
+        googleMapsLink:
+          customer.googleMapsLink ||
+          (customer.address && (customer.address.startsWith('http') || customer.address.includes('maps'))
+            ? customer.address
+            : isDifferentCustomer
+            ? ''
+            : prev.googleMapsLink || ''),
         salutation: `Dear ${cleanSalutation}`,
         clientSignatoryName: custName,
         existingCustomerId: customer.customerId || customer._id,

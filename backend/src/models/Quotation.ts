@@ -10,6 +10,7 @@ export interface IQuotation extends Document {
   customerName: string;
   customerPhone?: string;
   customerCity?: string;
+  customerGoogleMapsLink?: string;
   data: Record<string, any>; // Complete QuotationData snapshot
   status: QuotationStatus;
   sentToWhatsAppAt?: Date;
@@ -68,6 +69,10 @@ const QuotationSchema = new Schema<IQuotation>(
       trim: true,
     },
     customerCity: {
+      type: String,
+      trim: true,
+    },
+    customerGoogleMapsLink: {
       type: String,
       trim: true,
     },

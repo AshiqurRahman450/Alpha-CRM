@@ -71,7 +71,7 @@ export default function EditCustomerModal({
         email: customer.email || '',
         customerType: customer.customerType || 'Residential',
         leadSource: customer.leadSource || 'Architect Referral',
-        address: customer.address || customer.googleMapsLink || '',
+        address: customer.googleMapsLink || customer.address || '',
         googleMapsLink: customer.googleMapsLink || customer.address || '',
         doorNo: customer.doorNo || '',
         streetName: customer.streetName || '',

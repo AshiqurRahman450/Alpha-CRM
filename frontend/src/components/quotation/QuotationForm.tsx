@@ -34,6 +34,7 @@ import {
   CheckCircle,
   Mail,
   MapPin,
+  ExternalLink,
   Truck,
   Receipt,
   ChevronLeft,
@@ -1021,6 +1022,45 @@ export default function QuotationForm({
                   className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-medium"
                 />
               </div>
+            </div>
+
+            {/* Google Maps Link (CRM Customer Details Only - Does NOT reflect on Quotation PDF) */}
+            <div className="bg-sky-50/60 border border-sky-200/90 rounded-xl p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-rose-500" />
+                  <span>Google Maps Link:</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold text-sky-700 bg-white px-2 py-0.5 rounded-full border border-sky-200">
+                    CRM Only • Not on Quotation PDF
+                  </span>
+                  {data.googleMapsLink?.trim() && (
+                    <a
+                      href={data.googleMapsLink.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[10px] font-bold text-sky-700 hover:text-sky-900 underline flex items-center gap-0.5"
+                    >
+                      <span>Open Map</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+              </div>
+              <div className="relative">
+                <input
+                  type="url"
+                  value={data.googleMapsLink || ''}
+                  onChange={(e) => updateField('googleMapsLink', e.target.value)}
+                  placeholder="https://maps.google.com/?q=... or https://maps.app.goo.gl/..."
+                  className="w-full text-xs px-3 py-2 pl-8 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500 font-medium"
+                />
+                <MapPin className="w-3.5 h-3.5 text-rose-400 absolute left-2.5 top-2.5" />
+              </div>
+              <p className="text-[10px] text-slate-500">
+                Hidden from the Quotation PDF. Automatically fills the <strong>Google Maps Link</strong> in Customer Details when this quotation is Auto Approved.
+              </p>
             </div>
 
             {/* GST Registration Section (Yes / No) */}

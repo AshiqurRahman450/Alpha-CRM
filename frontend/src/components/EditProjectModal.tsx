@@ -12,6 +12,7 @@ import {
   Truck,
   MessageSquare,
   Sparkles,
+  Lock,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { api } from '../lib/api';
@@ -219,11 +220,9 @@ export default function EditProjectModal({
         shaftModel: formData.shaftModel,
         liftAmount: computedLiftAmount,
         liftBaseAmount: Number(formData.liftBaseAmount || 0),
-        liftDiscountAmount: formData.liftDiscountAmount ? Number(formData.liftDiscountAmount) : undefined,
         liftNonCashAmount: computedLiftAmount,
         shaftAmount: computedShaftAmount,
         shaftBaseAmount: Number(formData.shaftBaseAmount || 0),
-        shaftDiscountAmount: formData.shaftDiscountAmount ? Number(formData.shaftDiscountAmount) : undefined,
         shaftNonCashAmount: computedShaftAmount,
         orderValue: computedOrderValue,
         advanceAmount: Number(formData.advanceAmount || 0),
@@ -538,43 +537,31 @@ export default function EditProjectModal({
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-700 mb-1 flex items-center justify-between">
-                  <span>Discount Elevator Price (₹):</span>
-                  {formData.liftDiscountAmount && Number(formData.liftDiscountAmount) > 0 && (
-                    <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                      -₹{Number(formData.liftDiscountAmount).toLocaleString('en-IN')}
-                    </span>
-                  )}
+                <label className="block text-[10px] font-bold text-slate-700 mb-1 flex items-center justify-between gap-1">
+                  <span className="flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-slate-400" />
+                    <span>Discount Elevator Price (₹):</span>
+                  </span>
+                  <span className="text-[9px] font-bold text-slate-600 bg-slate-200 px-1.5 py-0.5 rounded">
+                    {formData.liftDiscountAmount && Number(formData.liftDiscountAmount) > 0
+                      ? `-₹${Number(formData.liftDiscountAmount).toLocaleString('en-IN')} • Locked`
+                      : 'Locked'}
+                  </span>
                 </label>
                 <input
                   type="number"
-                  placeholder="Optional discount"
+                  placeholder="0"
                   value={formData.liftDiscountAmount || ''}
-                  onChange={(e) => {
-                    const disc = e.target.value;
-                    const elevatorPrice = Number(formData.liftBaseAmount || 0);
-                    const discount = Number(disc || 0);
-                    const netLift = Math.max(0, elevatorPrice - discount);
-                    const withGst = formData.liftBaseAmount !== '' ? String(Math.round(netLift * 1.18)) : '';
-                    const totalVal = calcTotalAmount(withGst, formData.shaftNonCashAmount, formData.shaftModel);
-                    let advAmt = formData.advanceAmount;
-                    if (formData.advancePercentage !== '' && totalVal > 0) {
-                      advAmt = String(Math.round((totalVal * Number(formData.advancePercentage)) / 100));
-                    }
-                    setFormData((prev) => ({
-                      ...prev,
-                      liftDiscountAmount: disc,
-                      liftNonCashAmount: withGst,
-                      advanceAmount: advAmt,
-                    }));
-                  }}
-                  className="w-full p-2 text-xs border border-emerald-300 rounded-lg font-bold text-emerald-900 bg-emerald-50/20"
+                  readOnly
+                  disabled
+                  title="Discount amount cannot be edited in Edit Project"
+                  className="w-full p-2 text-xs border border-slate-200 rounded-lg font-bold text-slate-500 bg-slate-100 cursor-not-allowed select-none"
                 />
-                {formData.liftDiscountAmount && Number(formData.liftDiscountAmount) > 0 && formData.liftBaseAmount && (
-                  <span className="text-[10px] text-slate-500 mt-0.5 block">
-                    Net: ₹{Math.max(0, Number(formData.liftBaseAmount) - Number(formData.liftDiscountAmount)).toLocaleString('en-IN')} • Total + 18% GST: ₹{formData.liftNonCashAmount ? Number(formData.liftNonCashAmount).toLocaleString('en-IN') : 0}
-                  </span>
-                )}
+                <span className="text-[10px] text-slate-400 mt-0.5 block">
+                  {formData.liftDiscountAmount && Number(formData.liftDiscountAmount) > 0 && formData.liftBaseAmount
+                    ? `Locked • Net: ₹${Math.max(0, Number(formData.liftBaseAmount) - Number(formData.liftDiscountAmount)).toLocaleString('en-IN')} • Total + 18% GST: ₹${formData.liftNonCashAmount ? Number(formData.liftNonCashAmount).toLocaleString('en-IN') : 0}`
+                    : 'Discount amount cannot be edited.'}
+                </span>
               </div>
 
               <div>
@@ -673,43 +660,31 @@ export default function EditProjectModal({
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-700 mb-1 flex items-center justify-between">
-                      <span>Discount Shaft Price (₹):</span>
-                      {formData.shaftDiscountAmount && Number(formData.shaftDiscountAmount) > 0 && (
-                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                          -₹{Number(formData.shaftDiscountAmount).toLocaleString('en-IN')}
-                        </span>
-                      )}
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1 flex items-center justify-between gap-1">
+                      <span className="flex items-center gap-1">
+                        <Lock className="w-3 h-3 text-slate-400" />
+                        <span>Discount Shaft Price (₹):</span>
+                      </span>
+                      <span className="text-[9px] font-bold text-slate-600 bg-slate-200 px-1.5 py-0.5 rounded">
+                        {formData.shaftDiscountAmount && Number(formData.shaftDiscountAmount) > 0
+                          ? `-₹${Number(formData.shaftDiscountAmount).toLocaleString('en-IN')} • Locked`
+                          : 'Locked'}
+                      </span>
                     </label>
                     <input
                       type="number"
-                      placeholder="Optional discount"
+                      placeholder="0"
                       value={formData.shaftDiscountAmount || ''}
-                      onChange={(e) => {
-                        const disc = e.target.value;
-                        const shaftPrice = Number(formData.shaftBaseAmount || 0);
-                        const discount = Number(disc || 0);
-                        const netShaft = Math.max(0, shaftPrice - discount);
-                        const withGst = formData.shaftBaseAmount !== '' ? String(Math.round(netShaft * 1.18)) : '';
-                        const totalVal = calcTotalAmount(formData.liftNonCashAmount, withGst, formData.shaftModel);
-                        let advAmt = formData.advanceAmount;
-                        if (formData.advancePercentage !== '' && totalVal > 0) {
-                          advAmt = String(Math.round((totalVal * Number(formData.advancePercentage)) / 100));
-                        }
-                        setFormData((prev) => ({
-                          ...prev,
-                          shaftDiscountAmount: disc,
-                          shaftNonCashAmount: withGst,
-                          advanceAmount: advAmt,
-                        }));
-                      }}
-                      className="w-full p-2 text-xs border border-emerald-300 rounded-lg font-bold text-emerald-900 bg-emerald-50/20"
+                      readOnly
+                      disabled
+                      title="Discount amount cannot be edited in Edit Project"
+                      className="w-full p-2 text-xs border border-slate-200 rounded-lg font-bold text-slate-500 bg-slate-100 cursor-not-allowed select-none"
                     />
-                    {formData.shaftDiscountAmount && Number(formData.shaftDiscountAmount) > 0 && formData.shaftBaseAmount && (
-                      <span className="text-[10px] text-slate-500 mt-0.5 block">
-                        Net: ₹{Math.max(0, Number(formData.shaftBaseAmount) - Number(formData.shaftDiscountAmount)).toLocaleString('en-IN')} • Total + 18% GST: ₹{formData.shaftNonCashAmount ? Number(formData.shaftNonCashAmount).toLocaleString('en-IN') : 0}
-                      </span>
-                    )}
+                    <span className="text-[10px] text-slate-400 mt-0.5 block">
+                      {formData.shaftDiscountAmount && Number(formData.shaftDiscountAmount) > 0 && formData.shaftBaseAmount
+                        ? `Locked • Net: ₹${Math.max(0, Number(formData.shaftBaseAmount) - Number(formData.shaftDiscountAmount)).toLocaleString('en-IN')} • Total + 18% GST: ₹${formData.shaftNonCashAmount ? Number(formData.shaftNonCashAmount).toLocaleString('en-IN') : 0}`
+                        : 'Discount amount cannot be edited.'}
+                    </span>
                   </div>
 
                   <div>

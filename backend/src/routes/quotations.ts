@@ -443,6 +443,7 @@ quotationRouter.post('/save-stage', async (req: any, res: Response) => {
       customerPhone,
       customerName,
       customerCity,
+      customerGoogleMapsLink,
       status,
       bdmId: inputBdmId,
       bdmName: inputBdmName,
@@ -482,6 +483,11 @@ quotationRouter.post('/save-stage', async (req: any, res: Response) => {
     const clientName = customerName || data.clientName || 'Valued Customer';
     const clientCity = customerCity || data.projectCity || '';
     const phone = customerPhone || data.customerPhone || data.representativePhone || '';
+    const googleMapsLinkVal = String(customerGoogleMapsLink || data.googleMapsLink || '').trim();
+
+    if (googleMapsLinkVal && !updatedData.googleMapsLink) {
+      updatedData.googleMapsLink = googleMapsLinkVal;
+    }
 
     const updateDoc: any = {
       baseOfferNo,
@@ -490,6 +496,7 @@ quotationRouter.post('/save-stage', async (req: any, res: Response) => {
       customerName: clientName,
       customerPhone: phone,
       customerCity: clientCity,
+      customerGoogleMapsLink: googleMapsLinkVal || undefined,
       data: updatedData,
       status: status || 'DRAFT',
     };
@@ -1030,7 +1037,23 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
     const fullName = qData.clientName || quotation.customerName || 'New Client';
     const phone = quotation.customerPhone || qData.customerPhone || qData.representativePhone || '9800000000';
     const city = qData.projectCity || quotation.customerCity || 'Mumbai';
-    const siteAddress = (qData.siteAddress || `${city}, Site Location`).trim();
+    const siteAddress = (qData.siteAddress || qData.shippingAddress || qData.billingAddress || `${city}, Site Location`).trim();
+
+    // Resolve Google Maps link from current quotation or any earlier stage of the same baseOfferNo
+    let googleMapsLink = String(qData.googleMapsLink || quotation.customerGoogleMapsLink || '').trim();
+    if (!googleMapsLink && quotation.baseOfferNo) {
+      const siblingQuotes = await Quotation.find({ baseOfferNo: quotation.baseOfferNo })
+        .select('customerGoogleMapsLink data.googleMapsLink stage')
+        .sort({ stage: -1 })
+        .lean();
+      for (const sq of siblingQuotes) {
+        const candidate = String((sq as any).data?.googleMapsLink || (sq as any).customerGoogleMapsLink || '').trim();
+        if (candidate) {
+          googleMapsLink = candidate;
+          break;
+        }
+      }
+    }
 
     // If requester is BDM: Do NOT create Customer + Project immediately. Send request to CRM & Admin reminders!
     if (req.user?.role === 'BDM') {
@@ -1191,7 +1214,9 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         fullName: fullName.trim(),
         phoneNumber: phone.trim(),
         whatsappNumber: phone.trim(),
-        address: siteAddress,
+        email: qData.clientEmail ? String(qData.clientEmail).trim() : undefined,
+        address: googleMapsLink || siteAddress,
+        googleMapsLink: googleMapsLink || undefined,
         city: city.trim(),
         state: 'Maharashtra',
         pincode: '400001',
@@ -1214,6 +1239,17 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       }
       if (targetBdmPhone && !customer.bdmPhone) {
         customer.bdmPhone = targetBdmPhone;
+        changed = true;
+      }
+      if (googleMapsLink && customer.googleMapsLink !== googleMapsLink) {
+        customer.googleMapsLink = googleMapsLink;
+        if (!customer.address || /Site Location$/i.test(customer.address)) {
+          customer.address = googleMapsLink;
+        }
+        changed = true;
+      }
+      if (qData.clientEmail && !customer.email) {
+        customer.email = String(qData.clientEmail).trim();
         changed = true;
       }
       if (changed) {
@@ -1248,7 +1284,8 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         customerId: customer._id,
         customerCode: customer.customerId,
         projectName: `${fullName.replace(/^Dear\s*/i, '').trim()} Residence`,
-        siteAddress,
+        siteAddress: siteAddress || googleMapsLink || `${city}, Site Location`,
+        googleMapsLink: googleMapsLink || undefined,
         liftModel: qData.model || 'AE 03 Gearless Belt Home series EV',
         liftType: 'Home Lift',
         numberOfFloors: qData.noOfStops || 'G+2',
@@ -1275,14 +1312,24 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         quotationOfferNo: quotation.offerNo,
         notes: `Generated automatically from approved Stage 3 Quotation ${quotation.offerNo}${targetBdmName ? ` (Assigned BDM: ${targetBdmName})` : ''}. Travel: ${qData.totalTravelHeight || '7000mm'}, Door: ${qData.doorSpecifications || 'SS 304 Grade'}, Power: ${qData.powerSupply || 'Single Phase'}.`,
       });
-    } else if (!newProject.amcWarranty) {
-      newProject.amcWarranty = quotationWarrantyText;
-      newProject.motorWarranty = quotationMotorWarranty;
-      newProject.manufacturingWarranty = quotationMfgWarranty;
-      newProject.freeMaintenance = quotationFreeMaint;
-      newProject.amcSource = 'QUOTATION';
-      newProject.quotationOfferNo = quotation.offerNo;
-      await newProject.save();
+    } else {
+      let projectUpdated = false;
+      if (!newProject.amcWarranty) {
+        newProject.amcWarranty = quotationWarrantyText;
+        newProject.motorWarranty = quotationMotorWarranty;
+        newProject.manufacturingWarranty = quotationMfgWarranty;
+        newProject.freeMaintenance = quotationFreeMaint;
+        newProject.amcSource = 'QUOTATION';
+        newProject.quotationOfferNo = quotation.offerNo;
+        projectUpdated = true;
+      }
+      if (googleMapsLink && !newProject.googleMapsLink) {
+        newProject.googleMapsLink = googleMapsLink;
+        projectUpdated = true;
+      }
+      if (projectUpdated) {
+        await newProject.save();
+      }
     }
 
     invalidateApiCache('projects:');
