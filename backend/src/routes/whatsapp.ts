@@ -1891,11 +1891,20 @@ whatsappRouter.get('/bot/status', async (req: AuthRequest, res: Response) => {
 
 /**
  * POST /api/whatsapp/bot/initialize
- * Start or regenerate QR code
+ * Start or force-regenerate QR code and wait briefly until QR is ready
  */
 whatsappRouter.post('/bot/initialize', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    await whatsAppWebBot.initialize();
+    await whatsAppWebBot.initialize(true);
+    // Wait up to 4 seconds for WhatsApp socket to emit fresh QR code or open connection
+    const startMs = Date.now();
+    while (Date.now() - startMs < 4000) {
+      const st = whatsAppWebBot.getStatus();
+      if (st.qrCode || st.isConnected) {
+        return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...st });
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
     const status = whatsAppWebBot.getStatus();
     return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...status });
   } catch (err: any) {

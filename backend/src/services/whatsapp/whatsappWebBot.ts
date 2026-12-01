@@ -19,6 +19,7 @@ class WhatsAppWebBotService {
   private outgoingBotMessageIds: Set<string> = new Set();
   private cacheFilePath: string;
   private saveTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
   private lastDisconnectInfo: any = null;
   private recentEvents: Array<{ time: string; type: string; details: any }> = [];
 
@@ -30,12 +31,15 @@ class WhatsAppWebBotService {
       path.resolve(process.cwd(), 'backend/data/baileys_auth'),
     ].filter(Boolean) as string[];
 
-    let chosenDir = candidates[1] || candidates[0];
-    for (const cand of candidates) {
-      if (fs.existsSync(path.join(cand, 'creds.json'))) {
-        chosenDir = cand;
-        console.log(`[WhatsAppWebBot] Found existing creds.json in: ${chosenDir}`);
-        break;
+    let chosenDir = process.env.WHATSAPP_AUTH_DIR || candidates[0];
+    if (!process.env.WHATSAPP_AUTH_DIR) {
+      chosenDir = candidates[0];
+      for (const cand of candidates) {
+        if (fs.existsSync(path.join(cand, 'creds.json'))) {
+          chosenDir = cand;
+          console.log(`[WhatsAppWebBot] Found existing creds.json in: ${chosenDir}`);
+          break;
+        }
       }
     }
     this.authDir = chosenDir;
@@ -140,13 +144,89 @@ class WhatsAppWebBotService {
       isConnected: this.status === 'CONNECTED',
       qrCode: this.qrCodeDataUrl,
       botPhoneNumber: this.botPhoneNumber,
+      lastDisconnect: this.lastDisconnectInfo,
     };
   }
 
-  public async initialize(): Promise<void> {
-    if (this.isInitializing || this.status === 'CONNECTED') {
+  private async resolveLatestWaVersion(baileys: any): Promise<[number, number, number]> {
+    const fallbackVersion: [number, number, number] = [2, 3000, 1056653580];
+    const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+      Promise.race([
+        p,
+        new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`Version fetch timed out after ${ms}ms`)), ms)),
+      ]);
+
+    // 1. Primary: Live WhatsApp Web version directly from web.whatsapp.com (avoids 405 Client Outdated)
+    if (typeof baileys.fetchLatestWaWebVersion === 'function') {
+      try {
+        const res = await withTimeout<any>(baileys.fetchLatestWaWebVersion({}), 8000);
+        if (Array.isArray(res?.version) && res.version.length === 3 && res.version[2] > 1045000000) {
+          console.log(`[WhatsAppWebBot] Using live WA Web version: ${res.version.join('.')}`);
+          return res.version as [number, number, number];
+        }
+      } catch (err: any) {
+        console.warn('[WhatsAppWebBot] fetchLatestWaWebVersion notice:', err.message);
+      }
+    }
+
+    // 2. Fallback: Direct fetch of web.whatsapp.com/sw.js to extract live client_revision
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 8000);
+      const swRes = await fetch('https://web.whatsapp.com/sw.js', {
+        headers: {
+          'sec-fetch-site': 'none',
+          'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (swRes.ok) {
+        const text = await swRes.text();
+        const match = text.match(/\\?"client_revision\\?":\s*(\d+)/);
+        if (match && match[1]) {
+          const rev = parseInt(match[1], 10);
+          if (!isNaN(rev) && rev > 1045000000) {
+            const parsed: [number, number, number] = [2, 3000, rev];
+            console.log(`[WhatsAppWebBot] Using WA Web sw.js version: ${parsed.join('.')}`);
+            return parsed;
+          }
+        }
+      }
+    } catch (swErr: any) {
+      console.warn('[WhatsAppWebBot] sw.js version fetch notice:', swErr.message);
+    }
+
+    // 3. Fallback: fetchLatestBaileysVersion only if newer than our safe baseline
+    if (typeof baileys.fetchLatestBaileysVersion === 'function') {
+      try {
+        const res = await withTimeout<any>(baileys.fetchLatestBaileysVersion(), 6000);
+        if (Array.isArray(res?.version) && res.version.length === 3 && res.version[2] >= fallbackVersion[2]) {
+          console.log(`[WhatsAppWebBot] Using Baileys version: ${res.version.join('.')}`);
+          return res.version as [number, number, number];
+        }
+      } catch {}
+    }
+
+    console.log(`[WhatsAppWebBot] Using safe baseline WA Web version: ${fallbackVersion.join('.')}`);
+    return fallbackVersion;
+  }
+
+  public async initialize(force: boolean = false): Promise<void> {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    if (!force && (this.isInitializing || this.status === 'CONNECTED')) {
       return;
     }
+
+    if (force) {
+      this.isInitializing = false;
+      this.qrCodeDataUrl = null;
+    }
+
     this.isInitializing = true;
     this.status = 'CONNECTING';
 
@@ -156,10 +236,8 @@ class WhatsAppWebBotService {
       const makeWASocket = (baileys as any).default || baileys;
       const {
         useMultiFileAuthState,
-        fetchLatestBaileysVersion,
         DisconnectReason,
         makeCacheableSignalKeyStore,
-        jidNormalizedUser,
       } = baileys as any;
 
       const pino = (await import('pino')).default || (await import('pino'));
@@ -177,14 +255,7 @@ class WhatsAppWebBotService {
 
       console.log(`[WhatsAppWebBot] Initializing bot socket... AuthDir: ${this.authDir}`);
       const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
-      
-      let version = [2, 3000, 1015901307];
-      try {
-        const v = await fetchLatestBaileysVersion();
-        if (v?.version) version = v.version;
-      } catch (verErr: any) {
-        console.warn('[WhatsAppWebBot] Could not fetch latest Baileys version online (using safe fallback):', verErr.message);
-      }
+      const version = await this.resolveLatestWaVersion(baileys);
 
       this.sock = makeWASocket({
         version,
@@ -193,7 +264,6 @@ class WhatsAppWebBotService {
           creds: state.creds,
           keys: makeCacheableSignalKeyStore(state.keys, logger),
         },
-        printQRInTerminal: true, // Output QR in VPS terminal / pm2 logs
         browser: (baileys as any).Browsers?.ubuntu ? (baileys as any).Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 120000,
@@ -248,9 +318,15 @@ class WhatsAppWebBotService {
 
         if (qr) {
           this.status = 'SCAN_QR';
+          this.isInitializing = false;
           try {
             this.qrCodeDataUrl = await QRCode.toDataURL(qr);
+            this.logEvent('QR_GENERATED', { time: new Date().toISOString() });
             console.log('[WhatsAppWebBot] New QR code generated for scanning.');
+            try {
+              const terminalQr = await QRCode.toString(qr, { type: 'terminal', small: true });
+              console.log(terminalQr);
+            } catch {}
           } catch (err: any) {
             console.error('[WhatsAppWebBot] QR generation error:', err.message);
           }
@@ -269,11 +345,17 @@ class WhatsAppWebBotService {
           this.botPhoneNumber = null;
           this.isInitializing = false;
 
+          const scheduleReconnect = (delayMs: number) => {
+            if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = setTimeout(() => {
+              this.reconnectTimer = null;
+              this.initialize();
+            }, delayMs);
+          };
+
           if (isReplaced) {
             console.warn('[WhatsAppWebBot] ⚠️ Connection replaced! Another instance (e.g. Localhost) is connected with this session.');
-            setTimeout(() => {
-              this.initialize();
-            }, 10000);
+            scheduleReconnect(10000);
           } else if (isLoggedOut) {
             console.log('[WhatsAppWebBot] Bot logged out. Clearing auth directory and regenerating fresh QR code...');
             try {
@@ -282,14 +364,10 @@ class WhatsAppWebBotService {
             } catch (err: any) {
               console.error('[WhatsAppWebBot] Error clearing auth dir:', err.message);
             }
-            setTimeout(() => {
-              this.initialize();
-            }, 3000);
+            scheduleReconnect(3000);
           } else {
             console.log('[WhatsAppWebBot] Reconnecting in 3s...');
-            setTimeout(() => {
-              this.initialize();
-            }, 3000);
+            scheduleReconnect(3000);
           }
         } else if (connection === 'open') {
           console.log('[WhatsAppWebBot] Connection successfully established with WhatsApp!');
@@ -864,6 +942,10 @@ class WhatsAppWebBotService {
   public async logout(): Promise<void> {
     try {
       console.log('[WhatsAppWebBot] Logging out and unlinking WhatsApp session...');
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
       if (this.sock) {
         try {
           await this.sock.logout();

@@ -67,9 +67,15 @@ export default function WhatsAppBotModal({
       toast.loading('Restarting WhatsApp Bot session...', { id: 'bot-action' });
       const res = await api.initWhatsAppBot();
       if (res && res.success) {
-        toast.success('WhatsApp Bot initialized! Awaiting QR scan.', { id: 'bot-action' });
+        toast.success(
+          res.qrCode ? 'Fresh WhatsApp QR Code ready to scan!' : 'WhatsApp Bot initialized! Awaiting QR scan.',
+          { id: 'bot-action' }
+        );
         setBotStatus(res);
         if (onStatusChange) onStatusChange(res);
+        if (!res.qrCode && !res.isConnected) {
+          setTimeout(() => fetchStatus(false), 1500);
+        }
       } else {
         toast.error(res?.message || 'Failed to initialize bot', { id: 'bot-action' });
       }
