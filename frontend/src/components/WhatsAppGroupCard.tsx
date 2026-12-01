@@ -61,8 +61,11 @@ export default function WhatsAppGroupCard({
   const [groupInviteLink, setGroupInviteLink] = useState('');
   const [selectedInterval, setSelectedInterval] = useState<string>('15');
   const [useDryRun, setUseDryRun] = useState(false);
+  const [sendWelcomeOnConnect, setSendWelcomeOnConnect] = useState<boolean>(true);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [metaErrorNotice, setMetaErrorNotice] = useState<string | null>(null);
+  const [togglingWelcome, setTogglingWelcome] = useState(false);
+  const [sendingWelcome, setSendingWelcome] = useState(false);
 
   // Preview modal state
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
@@ -86,7 +89,12 @@ export default function WhatsAppGroupCard({
   const [addingParticipant, setAddingParticipant] = useState(false);
 
   // WhatsApp Web Bot state for zero-navigation inside-group automation
-  const [botStatus, setBotStatus] = useState<any>({ isConnected: false, status: 'DISCONNECTED', qrCode: null });
+  const [botStatus, setBotStatus] = useState<any>({
+    isConnected: false,
+    status: 'DISCONNECTED',
+    qrCode: null,
+    autoWelcomeMessageEnabled: true,
+  });
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [botLoading, setBotLoading] = useState(false);
 
@@ -113,6 +121,10 @@ export default function WhatsAppGroupCard({
   const invitationStatus = whatsapp.invitationStatus || (groupId ? 'PENDING' : 'NOT_INVITED');
   const groupStatus = whatsapp.groupStatus || (groupId ? (project.automationEnabled ? 'ACTIVE' : 'PAUSED') : 'NOT_LINKED');
   const isAutomationEnabled = whatsapp.updatesEnabled ?? project.automationEnabled ?? false;
+  const globalAutoWelcome = botStatus.autoWelcomeMessageEnabled !== false;
+  const isAutoWelcomeEnabled =
+    whatsapp.autoWelcomeEnabled !== undefined ? Boolean(whatsapp.autoWelcomeEnabled) : globalAutoWelcome;
+  const welcomeMessageSent = Boolean(whatsapp.welcomeMessageSent);
   const intervalDays = String(whatsapp.intervalDays || project.updateFrequencyDays || 15);
   const nextUpdateAt = whatsapp.nextUpdateAt || project.nextUpdateAt;
   const botPhoneNumber = whatsapp.botPhoneNumber || '+91 93848 20316';
@@ -213,9 +225,64 @@ export default function WhatsAppGroupCard({
     setGroupInviteLink(project.whatsapp?.inviteLink || '');
     setSelectedInterval(String(project.whatsapp?.intervalDays || project.updateFrequencyDays || 15) as any);
     setUseDryRun(false);
+    setSendWelcomeOnConnect(globalAutoWelcome);
     setMetaErrorNotice(null);
     setModalTab('link'); // Default to reliable direct link
     setIsCreateModalOpen(true);
+  };
+
+  // Toggle Auto Welcome Message ON/OFF (saves global default + project config when connected)
+  const handleToggleAutoWelcome = async (targetGlobalOnly = false) => {
+    const currentState = targetGlobalOnly ? globalAutoWelcome : isAutoWelcomeEnabled;
+    const nextVal = !currentState;
+    try {
+      setTogglingWelcome(true);
+      await api.updateWhatsAppWelcomeSetting(nextVal);
+      setBotStatus((prev: any) => ({ ...prev, autoWelcomeMessageEnabled: nextVal }));
+      if (!targetGlobalOnly && project?._id && groupId) {
+        await api.updateWhatsAppConfig(project._id, { autoWelcomeEnabled: nextVal });
+        onRefresh();
+      }
+      toast.success(
+        nextVal
+          ? 'Auto Welcome Message turned ON'
+          : 'Auto Welcome Message turned OFF'
+      );
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update welcome message switch');
+    } finally {
+      setTogglingWelcome(false);
+    }
+  };
+
+  // Manually send Welcome Message to the connected WhatsApp group
+  const handleSendWelcomeNow = async () => {
+    if (!project?._id) return;
+    try {
+      setSendingWelcome(true);
+      const res = await api.sendWhatsAppWelcomeMessage(project._id);
+      if (res?.success) {
+        toast.success(res.message || 'Welcome message sent to the WhatsApp group!');
+        onRefresh();
+        fetchMessages();
+      } else if (res?.requiresScan) {
+        setBotStatus((prev: any) => ({ ...prev, qrCode: res.qrCode, status: res.botStatus }));
+        setIsQrModalOpen(true);
+        toast('Please scan the QR code to connect WhatsApp Bot before sending.');
+      } else {
+        toast.error(res?.message || 'Failed to send welcome message');
+      }
+    } catch (err: any) {
+      if (err.requiresScan || err.message?.includes('scan the QR code') || err.message?.includes('not connected')) {
+        setIsQrModalOpen(true);
+        fetchBotStatus();
+        toast('Please scan the QR code to connect WhatsApp Bot first.');
+      } else {
+        toast.error(err.message || 'Failed to send welcome message');
+      }
+    } finally {
+      setSendingWelcome(false);
+    }
   };
 
   // Handle Group Linking or Creation
@@ -241,10 +308,13 @@ export default function WhatsAppGroupCard({
           intervalDays: Number(selectedInterval),
           inviteLink: groupInviteLink.trim(),
           forceRelink: true,
+          sendWelcomeMessage: sendWelcomeOnConnect,
         });
 
         if (res.welcomeSent) {
           toast.success(res.message || 'WhatsApp Group linked & Welcome message sent to group!', { duration: 5000 });
+        } else if (res.welcomeSkipped) {
+          toast.success('WhatsApp Group linked! Auto Welcome Message is OFF (skipped).', { duration: 5000 });
         } else if (res.requiresScan) {
           toast.success('WhatsApp Group linked!');
           toast('Welcome message queued — connect WhatsApp Bot (QR) to auto-send inside the group.', {
@@ -895,6 +965,74 @@ export default function WhatsAppGroupCard({
             </span>
           </div>
         </div>
+
+        {/* Auto Welcome Message ON / OFF Switch Bar */}
+        <div
+          className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+            isAutoWelcomeEnabled
+              ? 'bg-white/95 border-emerald-200'
+              : 'bg-slate-50/95 border-slate-200'
+          }`}
+        >
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold text-slate-900">
+                Auto Welcome Message
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                  isAutoWelcomeEnabled
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-300 text-slate-700'
+                }`}
+              >
+                {isAutoWelcomeEnabled ? 'ON' : 'OFF'}
+              </span>
+              {groupId && welcomeMessageSent && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  ✓ Welcome Sent
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-600">
+              {isAutoWelcomeEnabled
+                ? `Automatically sends "Welcome to Alpha Elevator!" mentioning ${customer?.fullName || 'the customer'} when WhatsApp is connected.`
+                : 'Switched OFF — automatic welcome message will not be sent when connecting WhatsApp.'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {groupId && isAutoWelcomeEnabled && (
+              <button
+                type="button"
+                onClick={handleSendWelcomeNow}
+                disabled={sendingWelcome || loading}
+                className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl font-bold text-[11px] flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                title="Send Welcome Message to the connected WhatsApp group now"
+              >
+                <Send className="w-3 h-3" />
+                <span>{sendingWelcome ? 'Sending...' : welcomeMessageSent ? 'Resend Welcome' : 'Send Welcome Now'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isAutoWelcomeEnabled}
+              onClick={() => handleToggleAutoWelcome(false)}
+              disabled={togglingWelcome || loading}
+              className={`relative inline-flex h-7 w-14 shrink-0 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 ${
+                isAutoWelcomeEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+              }`}
+              title={isAutoWelcomeEnabled ? 'Switch OFF Auto Welcome Message' : 'Switch ON Auto Welcome Message'}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition-transform ${
+                  isAutoWelcomeEnabled ? 'translate-x-8' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Message History Stream Header & Toggle */}
@@ -1108,7 +1246,11 @@ export default function WhatsAppGroupCard({
                       <ol className="list-decimal ml-4 mt-1 space-y-0.5 text-emerald-800">
                         <li>Create a WhatsApp group on your phone or WhatsApp Web with the customer.</li>
                         <li>In WhatsApp, tap <strong>Group Info → Invite via Link → Copy Link</strong>.</li>
-                        <li>Paste the link below and click <strong>Link WhatsApp Group</strong> — the <strong>Welcome to Alpha Elevator</strong> message mentioning <strong>{customer?.fullName || 'the customer'}</strong> will be sent automatically to the group!</li>
+                        <li>Paste the link below and click <strong>Link WhatsApp Group</strong> — {sendWelcomeOnConnect ? (
+                          <>the <strong>Welcome to Alpha Elevator</strong> message mentioning <strong>{customer?.fullName || 'the customer'}</strong> will be sent automatically to the group!</>
+                        ) : (
+                          <>Auto Welcome Message is <strong>OFF</strong>, so the group will connect silently without sending a welcome message.</>
+                        )}</li>
                       </ol>
                     </div>
                   </div>
@@ -1138,6 +1280,52 @@ export default function WhatsAppGroupCard({
                       required
                       className="w-full text-xs p-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-semibold text-slate-800"
                     />
+                  </div>
+
+                  {/* Auto Welcome Message ON / OFF Toggle Switch */}
+                  <div
+                    className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 transition-colors ${
+                      sendWelcomeOnConnect
+                        ? 'bg-emerald-50/70 border-emerald-200'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-800 text-[11px]">
+                          Auto Welcome Message
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                            sendWelcomeOnConnect
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-300 text-slate-700'
+                          }`}
+                        >
+                          {sendWelcomeOnConnect ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        {sendWelcomeOnConnect
+                          ? `ON — Automatically sends Welcome message mentioning ${customer?.fullName || 'customer'} right after connecting.`
+                          : 'OFF — Connects the group without sending the automatic welcome message.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={sendWelcomeOnConnect}
+                      onClick={() => setSendWelcomeOnConnect((prev) => !prev)}
+                      className={`relative inline-flex h-6 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        sendWelcomeOnConnect ? 'bg-emerald-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          sendWelcomeOnConnect ? 'translate-x-7' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
                   </div>
                 </div>
               )}
@@ -1460,7 +1648,48 @@ export default function WhatsAppGroupCard({
                     </p>
                   </div>
 
-                  <div className="pt-2 w-full max-w-xs mx-auto border-t border-slate-200">
+                  <div className="pt-2 w-full max-w-xs mx-auto border-t border-slate-200 space-y-2.5">
+                    {/* Global Auto Welcome Message ON / OFF Switch */}
+                    <div
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
+                        globalAutoWelcome
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-extrabold text-slate-900">Auto Welcome Message</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                              globalAutoWelcome ? 'bg-emerald-600 text-white' : 'bg-slate-300 text-slate-700'
+                            }`}
+                          >
+                            {globalAutoWelcome ? 'ON' : 'OFF'}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-500 block">
+                          {globalAutoWelcome ? 'Auto-sends when group links connect' : 'Disabled for new connections'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={globalAutoWelcome}
+                        onClick={() => handleToggleAutoWelcome(true)}
+                        disabled={togglingWelcome}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                          globalAutoWelcome ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                            globalAutoWelcome ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
                     <button
                       type="button"
                       onClick={async () => {

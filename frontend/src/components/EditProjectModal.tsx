@@ -62,6 +62,7 @@ export default function EditProjectModal({
     trackingNumber: '',
     updateFrequencyDays: '20',
     whatsappGroupId: '',
+    sendWelcomeMessage: true,
     notes: '',
   });
 
@@ -120,8 +121,16 @@ export default function EditProjectModal({
         trackingNumber: project.trackingNumber || project.vrlLrNumber || '',
         updateFrequencyDays: String(project.updateFrequencyDays || 20),
         whatsappGroupId: project.whatsappGroupId || '',
+        sendWelcomeMessage: project.whatsapp?.autoWelcomeEnabled !== undefined ? Boolean(project.whatsapp.autoWelcomeEnabled) : true,
         notes: project.notes || '',
       });
+      if (project.whatsapp?.autoWelcomeEnabled === undefined) {
+        api.getWhatsAppWelcomeSetting().then((res) => {
+          if (res?.success && typeof res.autoWelcomeMessageEnabled === 'boolean') {
+            setFormData((prev) => ({ ...prev, sendWelcomeMessage: res.autoWelcomeMessageEnabled }));
+          }
+        }).catch(() => {});
+      }
     }
   }, [project, isOpen]);
 
@@ -229,6 +238,7 @@ export default function EditProjectModal({
         trackingNumber: formData.vrlLrNumber ? formData.vrlLrNumber.trim() : undefined,
         updateFrequencyDays: Number(formData.updateFrequencyDays || 20),
         whatsappGroupId: formData.whatsappGroupId ? formData.whatsappGroupId.trim() : undefined,
+        sendWelcomeMessage: Boolean(formData.sendWelcomeMessage),
         notes: formData.notes ? formData.notes.trim() : undefined,
       };
 
@@ -799,9 +809,29 @@ export default function EditProjectModal({
                 type="text"
                 value={formData.whatsappGroupId}
                 onChange={(e) => updateField('whatsappGroupId', e.target.value)}
-                placeholder="e.g. 1203630283921@g.us"
+                placeholder="e.g. https://chat.whatsapp.com/... or Group ID"
                 className="w-full p-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono"
               />
+              <div className="mt-1.5 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50">
+                <span className="text-[10px] font-bold text-slate-700">
+                  Auto Welcome: <strong className={formData.sendWelcomeMessage ? 'text-emerald-700' : 'text-slate-500'}>{formData.sendWelcomeMessage ? 'ON' : 'OFF'}</strong>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={formData.sendWelcomeMessage}
+                  onClick={() => updateField('sendWelcomeMessage', !formData.sendWelcomeMessage)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    formData.sendWelcomeMessage ? 'bg-emerald-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                      formData.sendWelcomeMessage ? 'translate-x-[18px]' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </div>
 

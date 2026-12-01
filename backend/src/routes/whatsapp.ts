@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import {
   Project,
   Customer,
+  SystemSettings,
   WhatsAppChannel,
   WhatsAppMessage,
   WhatsAppMessageLog,
@@ -22,6 +23,32 @@ import {
 } from '../services/scheduler/schedulerService';
 import { config } from '../config';
 import { resolveProjectCustomerName, ensureProjectCustomerPopulated } from '../utils/idGenerators';
+
+/**
+ * Read global Auto Welcome Message ON/OFF setting from SystemSettings (defaults to true)
+ */
+export async function getGlobalAutoWelcomeEnabled(): Promise<boolean> {
+  try {
+    const settings = await SystemSettings.findOne({ key: 'GLOBAL_CONFIG' }).select('autoWelcomeMessageEnabled').lean();
+    if (!settings || settings.autoWelcomeMessageEnabled === undefined) {
+      return true;
+    }
+    return Boolean(settings.autoWelcomeMessageEnabled);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Resolve whether an automatic welcome message should be dispatched when connecting a group.
+ * An explicit boolean in the request overrides the global setting; otherwise uses global setting.
+ */
+export async function resolveShouldSendWelcomeMessage(explicitFlag?: any): Promise<boolean> {
+  if (typeof explicitFlag === 'boolean') return explicitFlag;
+  if (explicitFlag === 'true') return true;
+  if (explicitFlag === 'false') return false;
+  return getGlobalAutoWelcomeEnabled();
+}
 
 /**
  * Build the official Alpha Elevator Welcome Message mentioning the customer's name
@@ -267,13 +294,16 @@ whatsappRouter.get('/channels', async (req: AuthRequest, res: Response) => {
  */
 whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    const { projectId, whatsappGroupId, groupName } = req.body;
+    const { projectId, whatsappGroupId, groupName, sendWelcomeMessage, autoWelcomeEnabled } = req.body;
 
     if (!projectId || !whatsappGroupId) {
       return res.status(400).json({ success: false, message: 'Project ID and WhatsApp Group ID are required' });
     }
 
     const cleanGroupId = whatsappGroupId.trim();
+    const shouldSendWelcome = await resolveShouldSendWelcomeMessage(
+      sendWelcomeMessage !== undefined ? sendWelcomeMessage : autoWelcomeEnabled
+    );
 
     // Check if group is already assigned to a DIFFERENT project
     const existing = await WhatsAppChannel.findOne({
@@ -335,6 +365,7 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
           invitationStatus: 'ACCEPTED',
           groupStatus: 'ACTIVE',
           updatesEnabled: project.automationEnabled ?? true,
+          autoWelcomeEnabled: shouldSendWelcome,
           paused: !(project.automationEnabled ?? true),
           intervalDays: project.updateFrequencyDays || 15,
           nextUpdateAt: project.nextUpdateAt,
@@ -345,7 +376,10 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
         project.whatsapp.inviteLink = cleanGroupId;
         project.whatsapp.groupId = cleanGroupId;
         project.whatsapp.groupName = finalGroupName;
+        project.whatsapp.autoWelcomeEnabled = shouldSendWelcome;
       }
+    } else if (project.whatsapp) {
+      project.whatsapp.autoWelcomeEnabled = shouldSendWelcome;
     }
     await project.save();
 
@@ -353,10 +387,22 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
       projectId: project._id,
       projectCode: project.projectId,
       type: 'STATUS_CHANGE',
-      description: `WhatsApp group linked: "${finalGroupName}" (Group ID: ${cleanGroupId})`,
+      description: `WhatsApp group linked: "${finalGroupName}" (Group ID: ${cleanGroupId}) — Auto Welcome Message: ${shouldSendWelcome ? 'ON' : 'OFF'}`,
       userId: req.user?._id,
       userName: req.user?.name,
     });
+
+    if (!shouldSendWelcome) {
+      return res.json({
+        success: true,
+        data: channel,
+        project,
+        welcomeSent: false,
+        welcomeSkipped: true,
+        autoWelcomeEnabled: false,
+        message: 'WhatsApp group linked successfully (Auto Welcome Message is OFF).',
+      });
+    }
 
     // Immediately send Welcome Message mentioning the customer name to the connected WhatsApp group
     const welcomeResult = await dispatchWhatsAppGroupWelcomeMessage(
@@ -366,6 +412,12 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
       req.user
     );
 
+    if (welcomeResult.success && project.whatsapp) {
+      project.whatsapp.welcomeMessageSent = true;
+      project.whatsapp.welcomeMessageSentAt = new Date();
+      await project.save();
+    }
+
     return res.json({
       success: true,
       data: channel,
@@ -373,6 +425,7 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
       welcomeSent: welcomeResult.success,
       welcomeError: welcomeResult.error,
       requiresScan: welcomeResult.requiresScan,
+      autoWelcomeEnabled: true,
       message: welcomeResult.success
         ? 'WhatsApp group linked and Welcome message sent to the group!'
         : 'WhatsApp group linked successfully.',
@@ -874,7 +927,16 @@ whatsappRouter.get('/config/validate', async (req: AuthRequest, res: Response) =
 whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const projectId = req.params.id;
-    const { groupNameOverride, intervalDays = 15, dryRun, existingGroupId: inputGroupId, inviteLink, forceRelink } = req.body;
+    const {
+      groupNameOverride,
+      intervalDays = 15,
+      dryRun,
+      existingGroupId: inputGroupId,
+      inviteLink,
+      forceRelink,
+      sendWelcomeMessage,
+      autoWelcomeEnabled,
+    } = req.body;
 
     const project = await Project.findById(projectId).populate('customerId');
     if (!project) {
@@ -925,6 +987,10 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
     if (inputGroupId || inviteLink) {
       const cleanInviteLink = inviteLink?.trim() || undefined;
       const assignedId = inputGroupId?.trim() || `wati_grp_${Date.now()}`;
+      const shouldSendWelcome = await resolveShouldSendWelcomeMessage(
+        sendWelcomeMessage !== undefined ? sendWelcomeMessage : autoWelcomeEnabled
+      );
+
       project.whatsapp = {
         provider: 'WATI',
         groupId: assignedId,
@@ -934,6 +1000,8 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
         invitationStatus: 'ACCEPTED',
         groupStatus: 'ACTIVE',
         updatesEnabled: true,
+        autoWelcomeEnabled: shouldSendWelcome,
+        welcomeMessageSent: false,
         paused: false,
         intervalDays: chosenInterval as 1 | 10 | 15 | 20,
         nextUpdateAt: nextUpdate,
@@ -969,10 +1037,21 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
         projectId: project._id,
         projectCode: project.projectId,
         type: 'STATUS_CHANGE',
-        description: `WhatsApp group linked via invite link: "${groupName}" (${cleanInviteLink || assignedId})`,
+        description: `WhatsApp group linked via invite link: "${groupName}" (${cleanInviteLink || assignedId}) — Auto Welcome Message: ${shouldSendWelcome ? 'ON' : 'OFF'}`,
         userId: req.user?._id,
         userName: req.user?.name,
       });
+
+      if (!shouldSendWelcome) {
+        return res.status(201).json({
+          success: true,
+          message: 'WhatsApp Group linked successfully (Auto Welcome Message is OFF).',
+          welcomeSent: false,
+          welcomeSkipped: true,
+          autoWelcomeEnabled: false,
+          data: { project, group: { groupId: assignedId, groupName, inviteLink: cleanInviteLink } },
+        });
+      }
 
       // Immediately dispatch the Alpha Elevator Welcome Message mentioning the customer name to the connected group
       const targetForWelcome = cleanInviteLink || assignedId;
@@ -984,6 +1063,12 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
         { dryRun: dryRun === true }
       );
 
+      if (welcomeResult.success && project.whatsapp) {
+        project.whatsapp.welcomeMessageSent = true;
+        project.whatsapp.welcomeMessageSentAt = new Date();
+        await project.save();
+      }
+
       return res.status(201).json({
         success: true,
         message: welcomeResult.success
@@ -993,6 +1078,7 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
         welcomeError: welcomeResult.error,
         requiresScan: welcomeResult.requiresScan,
         welcomeMessageId: welcomeResult.messageId,
+        autoWelcomeEnabled: true,
         data: { project, group: { groupId: assignedId, groupName, inviteLink: cleanInviteLink } },
       });
     }
@@ -1260,7 +1346,7 @@ whatsappRouter.post('/projects/:id/group/invite', authorize('ADMIN', 'CRM', 'MAN
  */
 whatsappRouter.patch('/projects/:id/config', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    const { intervalDays, updatesEnabled } = req.body;
+    const { intervalDays, updatesEnabled, autoWelcomeEnabled } = req.body;
 
     const project = await Project.findById(req.params.id);
     if (!project) {
@@ -1310,18 +1396,101 @@ whatsappRouter.patch('/projects/:id/config', authorize('ADMIN', 'CRM', 'MANAGER'
       }
     }
 
+    if (autoWelcomeEnabled !== undefined) {
+      const welcomeOn = Boolean(autoWelcomeEnabled);
+      if (!project.whatsapp) {
+        project.whatsapp = {
+          provider: 'WATI',
+          groupId: project.whatsappGroupId,
+          groupName: project.whatsappGroupName,
+          invitationStatus: project.whatsappGroupId ? 'ACCEPTED' : 'NOT_INVITED',
+          groupStatus: project.whatsappGroupId ? 'ACTIVE' : 'NOT_LINKED',
+          updatesEnabled: project.automationEnabled ?? false,
+          autoWelcomeEnabled: welcomeOn,
+          paused: !(project.automationEnabled ?? false),
+          intervalDays: project.updateFrequencyDays || 15,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+      } else {
+        project.whatsapp.autoWelcomeEnabled = welcomeOn;
+        project.whatsapp.updatedAt = new Date();
+      }
+    }
+
     await project.save();
 
     await logProjectActivity({
       projectId: project._id,
       projectCode: project.projectId,
       type: 'STATUS_CHANGE',
-      description: `WhatsApp automation settings updated: Interval = ${project.updateFrequencyDays} days, Enabled = ${project.automationEnabled}`,
+      description: `WhatsApp automation settings updated: Interval = ${project.updateFrequencyDays} days, Enabled = ${project.automationEnabled}${autoWelcomeEnabled !== undefined ? `, Auto Welcome = ${project.whatsapp?.autoWelcomeEnabled ? 'ON' : 'OFF'}` : ''}`,
       userId: req.user?._id,
       userName: req.user?.name,
     });
 
     return res.json({ success: true, message: 'Configuration saved successfully', project });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * POST /api/whatsapp/projects/:id/send-welcome
+ * Manually send the Alpha Elevator Welcome Message to a connected project WhatsApp group
+ */
+whatsappRouter.post('/projects/:id/send-welcome', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+  try {
+    const project = await Project.findById(req.params.id).populate('customerId');
+    if (!project) {
+      return res.status(404).json({ success: false, message: 'Project not found' });
+    }
+
+    const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
+    if (!inviteTarget) {
+      return res.status(400).json({
+        success: false,
+        message: 'No WhatsApp group connected to this project yet. Please link a WhatsApp group first.',
+      });
+    }
+
+    const welcomeResult = await dispatchWhatsAppGroupWelcomeMessage(
+      project,
+      project.customerId,
+      inviteTarget,
+      req.user,
+      { dryRun: req.body?.dryRun === true }
+    );
+
+    if (welcomeResult.success) {
+      if (project.whatsapp) {
+        project.whatsapp.welcomeMessageSent = true;
+        project.whatsapp.welcomeMessageSentAt = new Date();
+        await project.save();
+      }
+      return res.json({
+        success: true,
+        welcomeSent: true,
+        messageId: welcomeResult.messageId,
+        message: 'Welcome message sent to the WhatsApp group!',
+      });
+    }
+
+    if (welcomeResult.requiresScan) {
+      const botStatus = whatsAppWebBot.getStatus();
+      return res.status(400).json({
+        success: false,
+        requiresScan: true,
+        botStatus: botStatus.status,
+        qrCode: botStatus.qrCode,
+        message: welcomeResult.error || 'WhatsApp Web Bot is not connected. Please scan the QR code first.',
+      });
+    }
+
+    return res.status(400).json({
+      success: false,
+      message: welcomeResult.error || 'Failed to send welcome message to WhatsApp group.',
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1872,6 +2041,52 @@ whatsappRouter.post('/messages/:id/retry', authorize('ADMIN', 'CRM', 'MANAGER'),
 });
 
 /**
+ * GET /api/whatsapp/welcome-setting
+ * Fetch global Auto Welcome Message ON/OFF switch status
+ */
+whatsappRouter.get('/welcome-setting', async (_req: AuthRequest, res: Response) => {
+  try {
+    const autoWelcomeMessageEnabled = await getGlobalAutoWelcomeEnabled();
+    return res.json({ success: true, autoWelcomeMessageEnabled });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * PATCH /api/whatsapp/welcome-setting
+ * Toggle global Auto Welcome Message ON/OFF when connecting WhatsApp groups
+ */
+whatsappRouter.patch('/welcome-setting', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawEnabled = req.body.enabled !== undefined ? req.body.enabled : req.body.autoWelcomeMessageEnabled;
+    if (rawEnabled === undefined) {
+      return res.status(400).json({ success: false, message: 'enabled boolean is required' });
+    }
+    const enabled = Boolean(rawEnabled);
+
+    let settings = await SystemSettings.findOne({ key: 'GLOBAL_CONFIG' });
+    if (!settings) {
+      settings = new SystemSettings({ key: 'GLOBAL_CONFIG', autoWelcomeMessageEnabled: enabled });
+    } else {
+      settings.autoWelcomeMessageEnabled = enabled;
+    }
+    settings.updatedBy = req.user?.name;
+    await settings.save();
+
+    return res.json({
+      success: true,
+      autoWelcomeMessageEnabled: enabled,
+      message: enabled
+        ? 'Automatic WhatsApp welcome message turned ON.'
+        : 'Automatic WhatsApp welcome message turned OFF.',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
  * GET /api/whatsapp/bot/status
  * Check connection status and retrieve QR code
  */
@@ -1883,7 +2098,8 @@ whatsappRouter.get('/bot/status', async (req: AuthRequest, res: Response) => {
       whatsAppWebBot.initialize().catch((e: any) => console.warn('[BotStatus] Auto-init notice:', e.message));
       status = whatsAppWebBot.getStatus();
     }
-    return res.json({ success: true, ...status });
+    const autoWelcomeMessageEnabled = await getGlobalAutoWelcomeEnabled();
+    return res.json({ success: true, ...status, autoWelcomeMessageEnabled });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1896,17 +2112,18 @@ whatsappRouter.get('/bot/status', async (req: AuthRequest, res: Response) => {
 whatsappRouter.post('/bot/initialize', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     await whatsAppWebBot.initialize(true);
+    const autoWelcomeMessageEnabled = await getGlobalAutoWelcomeEnabled();
     // Wait up to 4 seconds for WhatsApp socket to emit fresh QR code or open connection
     const startMs = Date.now();
     while (Date.now() - startMs < 4000) {
       const st = whatsAppWebBot.getStatus();
       if (st.qrCode || st.isConnected) {
-        return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...st });
+        return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...st, autoWelcomeMessageEnabled });
       }
       await new Promise((r) => setTimeout(r, 250));
     }
     const status = whatsAppWebBot.getStatus();
-    return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...status });
+    return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...status, autoWelcomeMessageEnabled });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1920,7 +2137,8 @@ whatsappRouter.post('/bot/logout', authorize('ADMIN', 'CRM', 'MANAGER'), async (
   try {
     await whatsAppWebBot.logout();
     const status = whatsAppWebBot.getStatus();
-    return res.json({ success: true, message: 'WhatsApp Web Bot logged out', ...status });
+    const autoWelcomeMessageEnabled = await getGlobalAutoWelcomeEnabled();
+    return res.json({ success: true, message: 'WhatsApp Web Bot logged out', ...status, autoWelcomeMessageEnabled });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }

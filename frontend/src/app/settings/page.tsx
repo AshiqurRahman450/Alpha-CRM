@@ -32,12 +32,37 @@ export default function SettingsPage() {
   const [botStatus, setBotStatus] = useState<any>({ isConnected: false, botPhoneNumber: null, qrCode: null });
   const [botLoading, setBotLoading] = useState(false);
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
+  const [togglingWelcome, setTogglingWelcome] = useState(false);
 
   const fetchBotStatus = async () => {
     try {
       const res = await api.getWhatsAppBotStatus();
       if (res && res.success) setBotStatus(res);
     } catch {}
+  };
+
+  const handleToggleAutoWelcome = async () => {
+    const currentVal = settings?.autoWelcomeMessageEnabled !== false;
+    const nextVal = !currentVal;
+    try {
+      setTogglingWelcome(true);
+      const res = await api.updateWhatsAppWelcomeSetting(nextVal);
+      if (res?.success) {
+        setSettings((prev: any) => (prev ? { ...prev, autoWelcomeMessageEnabled: nextVal } : prev));
+        setBotStatus((prev: any) => ({ ...prev, autoWelcomeMessageEnabled: nextVal }));
+        toast.success(
+          nextVal
+            ? 'Automatic WhatsApp Welcome Message turned ON'
+            : 'Automatic WhatsApp Welcome Message turned OFF'
+        );
+      } else {
+        toast.error(res?.message || 'Failed to update welcome message toggle');
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update welcome message toggle');
+    } finally {
+      setTogglingWelcome(false);
+    }
   };
 
   const fetchSettings = async () => {
@@ -163,6 +188,58 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
+
+        {/* Auto Welcome Message ON / OFF Switch */}
+        <div
+          className={`p-4 rounded-2xl border flex items-center justify-between gap-4 transition-colors ${
+            settings?.autoWelcomeMessageEnabled !== false
+              ? 'bg-emerald-50/70 border-emerald-200'
+              : 'bg-slate-50 border-slate-200'
+          }`}
+        >
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <strong className="text-xs font-extrabold text-slate-900">
+                Auto Welcome Message After Connecting WhatsApp
+              </strong>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                  settings?.autoWelcomeMessageEnabled !== false
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-300 text-slate-700'
+                }`}
+              >
+                {settings?.autoWelcomeMessageEnabled !== false ? 'ON' : 'OFF'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600">
+              {settings?.autoWelcomeMessageEnabled !== false
+                ? 'ON — Automatically sends the Alpha Elevator welcome message mentioning the customer name when a WhatsApp group link is connected.'
+                : 'OFF — Automatic welcome message is disabled. Groups connect silently without sending the welcome message.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings?.autoWelcomeMessageEnabled !== false}
+            onClick={handleToggleAutoWelcome}
+            disabled={togglingWelcome}
+            className={`relative inline-flex h-7 w-14 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+              settings?.autoWelcomeMessageEnabled !== false ? 'bg-emerald-600' : 'bg-slate-300'
+            }`}
+            title={
+              settings?.autoWelcomeMessageEnabled !== false
+                ? 'Turn OFF Auto Welcome Message'
+                : 'Turn ON Auto Welcome Message'
+            }
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition-transform ${
+                settings?.autoWelcomeMessageEnabled !== false ? 'translate-x-8' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
       {/* QR Code / Change Number Modal */}
@@ -201,7 +278,51 @@ export default function SettingsPage() {
                     </p>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200">
+                  <div className="pt-2 border-t border-slate-200 space-y-2.5">
+                    <div
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
+                        settings?.autoWelcomeMessageEnabled !== false
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-extrabold text-slate-900">Auto Welcome Message</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                              settings?.autoWelcomeMessageEnabled !== false
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-300 text-slate-700'
+                            }`}
+                          >
+                            {settings?.autoWelcomeMessageEnabled !== false ? 'ON' : 'OFF'}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-500 block">
+                          {settings?.autoWelcomeMessageEnabled !== false
+                            ? 'Auto-sends when group links connect'
+                            : 'Disabled for new connections'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings?.autoWelcomeMessageEnabled !== false}
+                        onClick={handleToggleAutoWelcome}
+                        disabled={togglingWelcome}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                          settings?.autoWelcomeMessageEnabled !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                            settings?.autoWelcomeMessageEnabled !== false ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
                     <button
                       type="button"
                       onClick={async () => {

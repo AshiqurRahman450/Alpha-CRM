@@ -128,6 +128,7 @@ export default function ProjectsPage() {
     expectedDeliveryDate: '',
     updateFrequencyDays: '20',
     whatsappGroupId: '',
+    sendWelcomeMessage: true,
     notes: '',
   });
   const [submitting, setSubmitting] = useState(false);
@@ -236,6 +237,15 @@ export default function ProjectsPage() {
     return Math.round(lift + shaft);
   };
 
+  useEffect(() => {
+    if (!isAddOpen) return;
+    api.getWhatsAppWelcomeSetting().then((res) => {
+      if (res?.success && typeof res.autoWelcomeMessageEnabled === 'boolean') {
+        setNewProject((prev) => ({ ...prev, sendWelcomeMessage: res.autoWelcomeMessageEnabled }));
+      }
+    }).catch(() => {});
+  }, [isAddOpen]);
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -293,6 +303,7 @@ export default function ProjectsPage() {
         expectedDeliveryDate: '',
         updateFrequencyDays: '20',
         whatsappGroupId: '',
+        sendWelcomeMessage: true,
         notes: '',
       });
       fetchProjects();
@@ -1008,15 +1019,47 @@ export default function ProjectsPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    WhatsApp Group ID:
+                    WhatsApp Group ID / Invite Link:
                   </label>
                   <input
                     type="text"
                     value={newProject.whatsappGroupId}
                     onChange={(e) => setNewProject({ ...newProject, whatsappGroupId: e.target.value })}
-                    placeholder="e.g. GROUP_TEST_001"
+                    placeholder="e.g. https://chat.whatsapp.com/... or Group ID"
                     className="w-full p-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:outline-none"
                   />
+                  <div className="mt-2 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50">
+                    <div>
+                      <span className="text-[11px] font-bold text-slate-800 block">
+                        Auto Welcome Message:{' '}
+                        <strong className={newProject.sendWelcomeMessage ? 'text-emerald-700' : 'text-slate-500'}>
+                          {newProject.sendWelcomeMessage ? 'ON' : 'OFF'}
+                        </strong>
+                      </span>
+                      <span className="text-[10px] text-slate-500 block">
+                        {newProject.sendWelcomeMessage
+                          ? 'Sends welcome message automatically on connect'
+                          : 'Off — connects without sending welcome message'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={newProject.sendWelcomeMessage}
+                      onClick={() =>
+                        setNewProject((prev) => ({ ...prev, sendWelcomeMessage: !prev.sendWelcomeMessage }))
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        newProject.sendWelcomeMessage ? 'bg-emerald-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          newProject.sendWelcomeMessage ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">

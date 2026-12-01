@@ -1370,7 +1370,10 @@ export const api = {
 
   // WhatsApp Controls & WATI Group Automation
   getChannels: () => fetchWithAuth('/api/whatsapp/channels'),
-  linkWhatsAppGroup: (data: { projectId: string; whatsappGroupId: string; groupName?: string }) =>
+  getWhatsAppWelcomeSetting: () => fetchWithAuth('/api/whatsapp/welcome-setting'),
+  updateWhatsAppWelcomeSetting: (enabled: boolean) =>
+    fetchWithAuth('/api/whatsapp/welcome-setting', { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  linkWhatsAppGroup: (data: { projectId: string; whatsappGroupId: string; groupName?: string; sendWelcomeMessage?: boolean }) =>
     fetchWithAuth('/api/whatsapp/link', { method: 'POST', body: JSON.stringify(data) }),
   createWhatsAppGroup: (
     projectId: string,
@@ -1381,6 +1384,7 @@ export const api = {
       existingGroupId?: string;
       inviteLink?: string;
       forceRelink?: boolean;
+      sendWelcomeMessage?: boolean;
     }
   ) => fetchWithAuth(`/api/whatsapp/projects/${projectId}/group`, { method: 'POST', body: JSON.stringify(data) }),
   unlinkWhatsAppGroup: (projectId: string) =>
@@ -1389,8 +1393,10 @@ export const api = {
     fetchWithAuth(`/api/whatsapp/projects/${projectId}/group`),
   inviteWhatsAppContacts: (projectId: string) =>
     fetchWithAuth(`/api/whatsapp/projects/${projectId}/group/invite`, { method: 'POST' }),
-  updateWhatsAppConfig: (projectId: string, data: { intervalDays?: number; updatesEnabled?: boolean }) =>
+  updateWhatsAppConfig: (projectId: string, data: { intervalDays?: number; updatesEnabled?: boolean; autoWelcomeEnabled?: boolean }) =>
     fetchWithAuth(`/api/whatsapp/projects/${projectId}/config`, { method: 'PATCH', body: JSON.stringify(data) }),
+  sendWhatsAppWelcomeMessage: (projectId: string, data?: { dryRun?: boolean }) =>
+    fetchWithAuth(`/api/whatsapp/projects/${projectId}/send-welcome`, { method: 'POST', body: JSON.stringify(data || {}) }),
   previewWhatsAppUpdate: (projectId: string, customNote?: string) =>
     fetchWithAuth(`/api/whatsapp/projects/${projectId}/preview${customNote ? `?customNote=${encodeURIComponent(customNote)}` : ''}`),
   sendTestWhatsAppMessage: (projectId: string, data: { customNote?: string; dryRun?: boolean; targetType?: 'GROUP' | 'DIRECT' }) =>

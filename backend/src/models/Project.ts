@@ -119,6 +119,9 @@ export interface IProject extends Document {
     invitationStatus: 'NOT_INVITED' | 'PENDING' | 'SENT' | 'ACCEPTED' | 'FAILED';
     groupStatus: 'NOT_LINKED' | 'ACTIVE' | 'PAUSED' | 'FAILED' | 'DISCONNECTED' | 'AWAITING_OBA_APPROVAL';
     updatesEnabled: boolean;
+    autoWelcomeEnabled?: boolean;
+    welcomeMessageSent?: boolean;
+    welcomeMessageSentAt?: Date;
     paused: boolean;
     intervalDays: number;
     nextUpdateAt?: Date;
@@ -481,6 +484,9 @@ const ProjectSchema = new Schema<IProject>(
         default: 'NOT_LINKED',
       },
       updatesEnabled: { type: Boolean, default: false },
+      autoWelcomeEnabled: { type: Boolean, default: true },
+      welcomeMessageSent: { type: Boolean, default: false },
+      welcomeMessageSentAt: { type: Date },
       paused: { type: Boolean, default: false },
       intervalDays: {
         type: Number,

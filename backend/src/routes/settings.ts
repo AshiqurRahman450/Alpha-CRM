@@ -41,6 +41,7 @@ settingsRouter.put('/', authorize('ADMIN'), async (req: AuthRequest, res: Respon
       supportPhone,
       supportEmail,
       automationEnabled,
+      autoWelcomeMessageEnabled,
       defaultUpdateFrequencyDays,
       defaultUpdateTime,
       timezone,
@@ -63,6 +64,7 @@ settingsRouter.put('/', authorize('ADMIN'), async (req: AuthRequest, res: Respon
     if (supportPhone) settings.supportPhone = supportPhone;
     if (supportEmail) settings.supportEmail = supportEmail;
     if (automationEnabled !== undefined) settings.automationEnabled = !!automationEnabled;
+    if (autoWelcomeMessageEnabled !== undefined) settings.autoWelcomeMessageEnabled = !!autoWelcomeMessageEnabled;
     if (defaultUpdateFrequencyDays) settings.defaultUpdateFrequencyDays = Number(defaultUpdateFrequencyDays);
     if (defaultUpdateTime) settings.defaultUpdateTime = defaultUpdateTime;
     if (timezone) settings.timezone = timezone;

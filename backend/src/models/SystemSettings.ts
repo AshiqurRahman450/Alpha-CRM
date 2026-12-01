@@ -9,6 +9,7 @@ export interface ISystemSettings extends Document {
 
   // Automation Settings
   automationEnabled: boolean;
+  autoWelcomeMessageEnabled: boolean;
   defaultUpdateFrequencyDays: number;
   defaultUpdateTime: string; // e.g. "09:00"
   timezone: string; // "Asia/Kolkata"
@@ -56,6 +57,10 @@ const SystemSettingsSchema = new Schema<ISystemSettings>(
       default: 'support@alphaelevators.com',
     },
     automationEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    autoWelcomeMessageEnabled: {
       type: Boolean,
       default: true,
     },

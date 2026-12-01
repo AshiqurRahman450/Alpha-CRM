@@ -36,16 +36,43 @@ export default function WhatsAppBotModal({
   const [loading, setLoading] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [showVpsHelp, setShowVpsHelp] = useState(false);
+  const [autoWelcomeEnabled, setAutoWelcomeEnabled] = useState<boolean>(true);
+  const [togglingWelcome, setTogglingWelcome] = useState<boolean>(false);
 
   const fetchStatus = async (autoInit = false) => {
     try {
       const res = await api.getWhatsAppBotStatus(autoInit);
       if (res && res.success) {
         setBotStatus(res);
+        if (typeof res.autoWelcomeMessageEnabled === 'boolean') {
+          setAutoWelcomeEnabled(res.autoWelcomeMessageEnabled);
+        }
         if (onStatusChange) onStatusChange(res);
       }
     } catch (err: any) {
       console.warn('[WhatsAppBotModal] Status check notice:', err.message);
+    }
+  };
+
+  const handleToggleAutoWelcome = async () => {
+    const nextVal = !autoWelcomeEnabled;
+    try {
+      setTogglingWelcome(true);
+      const res = await api.updateWhatsAppWelcomeSetting(nextVal);
+      if (res?.success) {
+        setAutoWelcomeEnabled(Boolean(res.autoWelcomeMessageEnabled));
+        toast.success(
+          res.autoWelcomeMessageEnabled
+            ? 'Auto Welcome Message turned ON'
+            : 'Auto Welcome Message turned OFF'
+        );
+      } else {
+        toast.error(res?.message || 'Failed to update welcome message setting');
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update welcome message setting');
+    } finally {
+      setTogglingWelcome(false);
     }
   };
 
@@ -170,6 +197,54 @@ export default function WhatsAppBotModal({
               </div>
             </div>
           )}
+
+          {/* Auto Welcome Message ON / OFF Switch */}
+          <div
+            className={`rounded-2xl p-4 border flex items-center justify-between gap-4 transition-colors ${
+              autoWelcomeEnabled
+                ? 'bg-emerald-50/70 border-emerald-200'
+                : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <h4 className="text-xs font-extrabold text-slate-900">
+                  Auto Welcome Message
+                </h4>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                    autoWelcomeEnabled
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-300 text-slate-700'
+                  }`}
+                >
+                  {autoWelcomeEnabled ? 'ON' : 'OFF'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                {autoWelcomeEnabled
+                  ? 'Automatically sends "Welcome to Alpha Elevator!" mentioning the customer name when a WhatsApp group is connected.'
+                  : 'Automatic welcome message is turned OFF. Connecting a WhatsApp group will NOT auto-send the welcome message.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoWelcomeEnabled}
+              onClick={handleToggleAutoWelcome}
+              disabled={togglingWelcome}
+              className={`relative inline-flex h-7 w-14 shrink-0 items-center rounded-full transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 ${
+                autoWelcomeEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+              }`}
+              title={autoWelcomeEnabled ? 'Turn OFF Auto Welcome Message' : 'Turn ON Auto Welcome Message'}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition-transform ${
+                  autoWelcomeEnabled ? 'translate-x-8' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
 
           {/* QR Code Section (if not connected) */}
           {!isConnected && (

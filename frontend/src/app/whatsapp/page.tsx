@@ -16,6 +16,7 @@ import {
 import { api } from '../../lib/api';
 import { QrCode } from 'lucide-react';
 import WhatsAppBotModal from '../../components/WhatsAppBotModal';
+import { toast } from 'react-hot-toast';
 
 export default function WhatsAppHubPage() {
   const [channels, setChannels] = useState<any[]>([]);
@@ -24,11 +25,18 @@ export default function WhatsAppHubPage() {
   const [activeTab, setActiveTab] = useState<'channels' | 'messages'>('channels');
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
   const [botStatus, setBotStatus] = useState<any>(null);
+  const [autoWelcomeEnabled, setAutoWelcomeEnabled] = useState<boolean>(true);
+  const [togglingWelcome, setTogglingWelcome] = useState<boolean>(false);
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      api.getWhatsAppBotStatus().then(res => setBotStatus(res)).catch(() => {});
+      api.getWhatsAppBotStatus().then((res) => {
+        setBotStatus(res);
+        if (typeof res?.autoWelcomeMessageEnabled === 'boolean') {
+          setAutoWelcomeEnabled(res.autoWelcomeMessageEnabled);
+        }
+      }).catch(() => {});
       const [channelsRes, messagesRes] = await Promise.all([
         api.getChannels(),
         api.getWhatsAppMessages({ limit: 100 }),
@@ -39,6 +47,28 @@ export default function WhatsAppHubPage() {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleToggleAutoWelcome = async () => {
+    const nextVal = !autoWelcomeEnabled;
+    try {
+      setTogglingWelcome(true);
+      const res = await api.updateWhatsAppWelcomeSetting(nextVal);
+      if (res?.success) {
+        setAutoWelcomeEnabled(Boolean(res.autoWelcomeMessageEnabled));
+        toast.success(
+          res.autoWelcomeMessageEnabled
+            ? 'Auto Welcome Message switched ON'
+            : 'Auto Welcome Message switched OFF'
+        );
+      } else {
+        toast.error(res?.message || 'Failed to update setting');
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update setting');
+    } finally {
+      setTogglingWelcome(false);
     }
   };
 
@@ -56,8 +86,43 @@ export default function WhatsAppHubPage() {
           </p>
         </div>
 
-        {/* Bot Link & Tab switch */}
+        {/* Bot Link, Auto Welcome Switch & Tab switch */}
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Global Auto Welcome Message ON / OFF Switch */}
+          <div
+            className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+              autoWelcomeEnabled
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-slate-100 border-slate-200 text-slate-600'
+            }`}
+            title="Turn ON or OFF automatic welcome messages when connecting WhatsApp groups"
+          >
+            <span>Auto Welcome:</span>
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                autoWelcomeEnabled ? 'bg-emerald-600 text-white' : 'bg-slate-400 text-white'
+              }`}
+            >
+              {autoWelcomeEnabled ? 'ON' : 'OFF'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoWelcomeEnabled}
+              onClick={handleToggleAutoWelcome}
+              disabled={togglingWelcome}
+              className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                autoWelcomeEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                  autoWelcomeEnabled ? 'translate-x-[22px]' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
           <button
             onClick={() => setIsBotModalOpen(true)}
             className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95"
@@ -230,7 +295,12 @@ export default function WhatsAppHubPage() {
       <WhatsAppBotModal
         isOpen={isBotModalOpen}
         onClose={() => setIsBotModalOpen(false)}
-        onStatusChange={(st) => setBotStatus(st)}
+        onStatusChange={(st) => {
+          setBotStatus(st);
+          if (typeof st?.autoWelcomeMessageEnabled === 'boolean') {
+            setAutoWelcomeEnabled(st.autoWelcomeMessageEnabled);
+          }
+        }}
       />
     </div>
   );

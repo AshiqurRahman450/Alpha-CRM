@@ -30,7 +30,7 @@ import {
   handleSixStageProductionCompletedWorkflow,
 } from '../services/scheduler/schedulerService';
 import { whatsAppWebBot, watiService } from '../services/whatsapp';
-import { dispatchWhatsAppGroupWelcomeMessage } from './whatsapp';
+import { dispatchWhatsAppGroupWelcomeMessage, resolveShouldSendWelcomeMessage } from './whatsapp';
 import {
   generateInitialSchedule,
   cascadeScheduleUpdates,
@@ -926,6 +926,10 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
     if (whatsappGroupId && String(whatsappGroupId).trim()) {
       const cleanWaTarget = String(whatsappGroupId).trim();
       const isInviteUrl = /chat\.whatsapp\.com/i.test(cleanWaTarget);
+      const shouldSendWelcome = await resolveShouldSendWelcomeMessage(
+        req.body.sendWelcomeMessage !== undefined ? req.body.sendWelcomeMessage : req.body.autoWelcomeEnabled
+      );
+
       if (isInviteUrl) {
         if (!newProject.whatsapp) {
           newProject.whatsapp = {
@@ -937,6 +941,8 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
             invitationStatus: 'ACCEPTED',
             groupStatus: 'ACTIVE',
             updatesEnabled: true,
+            autoWelcomeEnabled: shouldSendWelcome,
+            welcomeMessageSent: false,
             paused: false,
             intervalDays: Number(updateFrequencyDays) || 15,
             nextUpdateAt: nextUpdate,
@@ -945,6 +951,7 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
           };
         } else {
           newProject.whatsapp.inviteLink = cleanWaTarget;
+          newProject.whatsapp.autoWelcomeEnabled = shouldSendWelcome;
         }
         await newProject.save();
       }
@@ -966,10 +973,16 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
         ],
       });
 
-      if (isInviteUrl || cleanWaTarget.endsWith('@g.us')) {
-        await dispatchWhatsAppGroupWelcomeMessage(newProject, customer, cleanWaTarget, req.user).catch((err) =>
-          console.warn('[ProjectCreate] Welcome message notice:', err.message)
-        );
+      if (shouldSendWelcome && (isInviteUrl || cleanWaTarget.endsWith('@g.us'))) {
+        const welcomeRes = await dispatchWhatsAppGroupWelcomeMessage(newProject, customer, cleanWaTarget, req.user).catch((err) => {
+          console.warn('[ProjectCreate] Welcome message notice:', err.message);
+          return null;
+        });
+        if (welcomeRes?.success && newProject.whatsapp) {
+          newProject.whatsapp.welcomeMessageSent = true;
+          newProject.whatsapp.welcomeMessageSentAt = new Date();
+          await newProject.save();
+        }
       }
     }
 
@@ -1791,7 +1804,7 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     }
 
     const prevWaInviteTarget = (project.whatsapp?.inviteLink || project.whatsappGroupId || '').trim();
-    const { customerId: incomingCustomerId, ...restBody } = req.body;
+    const { customerId: incomingCustomerId, sendWelcomeMessage, autoWelcomeEnabled, ...restBody } = req.body;
     const rawIncomingCustId =
       typeof incomingCustomerId === 'object' && incomingCustomerId !== null
         ? incomingCustomerId._id || incomingCustomerId.id
@@ -1873,12 +1886,29 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       nextWaInviteTarget !== prevWaInviteTarget &&
       (/chat\.whatsapp\.com/i.test(nextWaInviteTarget) || nextWaInviteTarget.endsWith('@g.us'))
     ) {
-      await dispatchWhatsAppGroupWelcomeMessage(
-        project,
-        project.customerId,
-        nextWaInviteTarget,
-        req.user
-      ).catch((err) => console.warn('[ProjectUpdate] Welcome message notice:', err.message));
+      const shouldSendWelcome = await resolveShouldSendWelcomeMessage(
+        sendWelcomeMessage !== undefined ? sendWelcomeMessage : autoWelcomeEnabled
+      );
+      if (project.whatsapp) {
+        project.whatsapp.autoWelcomeEnabled = shouldSendWelcome;
+        await project.save();
+      }
+      if (shouldSendWelcome) {
+        const welcomeRes = await dispatchWhatsAppGroupWelcomeMessage(
+          project,
+          project.customerId,
+          nextWaInviteTarget,
+          req.user
+        ).catch((err) => {
+          console.warn('[ProjectUpdate] Welcome message notice:', err.message);
+          return null;
+        });
+        if (welcomeRes?.success && project.whatsapp) {
+          project.whatsapp.welcomeMessageSent = true;
+          project.whatsapp.welcomeMessageSentAt = new Date();
+          await project.save();
+        }
+      }
     }
 
     return res.json({ success: true, data: project });
