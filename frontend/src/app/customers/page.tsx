@@ -160,14 +160,7 @@ export default function CustomersPage() {
       });
     }
 
-    if (!newCust.email.trim()) {
-      missing.push({
-        key: 'email',
-        label: 'Email Address',
-        error: 'Email address is required for dispatching proposals & invoices',
-        elementId: 'cust_email',
-      });
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newCust.email.trim())) {
+    if (newCust.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newCust.email.trim())) {
       missing.push({
         key: 'email',
         label: 'Email Address',
@@ -355,7 +348,7 @@ export default function CustomersPage() {
         fullName: newCust.fullName.trim(),
         phoneNumber: newCust.phoneNumber.trim(),
         whatsappNumber: (newCust.whatsappNumber || newCust.phoneNumber).trim(),
-        email: newCust.email.trim(),
+        email: newCust.email.trim() || undefined,
         address: newCust.address.trim(),
         googleMapsLink: newCust.address.trim(),
         city: newCust.city?.trim() || 'Chennai',
@@ -838,7 +831,7 @@ export default function CustomersPage() {
               {/* Email Address */}
               <div>
                 <label htmlFor="cust_email" className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Email Address <span className="text-rose-500 font-black">*</span>
+                  Email Address <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
                 </label>
                 <input
                   id="cust_email"
