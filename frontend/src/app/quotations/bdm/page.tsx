@@ -1544,7 +1544,7 @@ export default function BdmQuotationsPage() {
                       )}
                     </div>
 
-                    {/* STAGE 4: FINAL & CRM APPROVAL (NO DOWNLOAD BUTTON) */}
+                    {/* STAGE 4: FINAL & CRM APPROVAL */}
                     <div
                       className={`p-3.5 rounded-xl border space-y-2.5 transition-all ${
                         s4

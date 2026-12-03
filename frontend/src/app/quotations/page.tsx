@@ -873,8 +873,8 @@ export default function QuotationCreatorPage() {
 
   // Multi-page PDF Download using jsPDF and html2canvas with full text visibility and exact live preview alignment
   const handleDownloadPdf = async () => {
-    if (currentStage === 4) {
-      toast.error('Download option is disabled for Stage 4 Final Quotation.');
+    if (currentStage === 3) {
+      toast.error('Download option is disabled for Stage 3 Quotation.');
       return;
     }
     setIsDownloading(true);
@@ -1508,8 +1508,8 @@ export default function QuotationCreatorPage() {
             <span className="hidden md:inline">BDM Pipeline</span>
           </Link>
 
-          {/* Download PDF Button - Hidden in Stage 4 (Final Quotation) */}
-          {currentStage !== 4 && (
+          {/* Download PDF Button - Shown in Stages 1, 2 & 4; Hidden in Stage 3 */}
+          {currentStage !== 3 && (
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -2148,7 +2148,7 @@ export default function QuotationCreatorPage() {
               <span>Save</span>
             </button>
 
-            {currentStage !== 4 && (
+            {currentStage !== 3 && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
@@ -2184,7 +2184,7 @@ export default function QuotationCreatorPage() {
               <span>WhatsApp</span>
             </button>
 
-            {currentStage !== 4 && (
+            {currentStage !== 3 && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
