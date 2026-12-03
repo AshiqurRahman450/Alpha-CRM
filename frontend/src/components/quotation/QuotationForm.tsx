@@ -76,6 +76,7 @@ export default function QuotationForm({
     'client' | 'civil' | 'elevator' | 'shaft' | 'pricing' | 'signatures' | 'billing'
   >('client');
   const isCircle = data.templateType === 'circle';
+  const isSemiHomeLift = /semi/i.test(data.model || '');
   const [isCustomizerOpen, setIsCustomizerOpen] = useState<boolean>(true);
 
   useEffect(() => {
@@ -1566,9 +1567,11 @@ export default function QuotationForm({
                     >
                       <option value="None">None</option>
                       <option value="200mm">200mm</option>
-                      {data.pitDepth && !['None', '200mm'].includes(data.pitDepth) && (
-                        <option value={data.pitDepth}>{data.pitDepth}</option>
-                      )}
+                      {isSemiHomeLift && <option value="1500mm">1500mm</option>}
+                      {data.pitDepth &&
+                        !(isSemiHomeLift ? ['None', '200mm', '1500mm'] : ['None', '200mm']).includes(data.pitDepth) && (
+                          <option value={data.pitDepth}>{data.pitDepth}</option>
+                        )}
                     </select>
                   </div>
                 </div>
@@ -1617,9 +1620,11 @@ export default function QuotationForm({
                   >
                     <option value="None">None</option>
                     <option value="200mm">200mm</option>
-                    {data.pitDepth && !['None', '200mm'].includes(data.pitDepth) && (
-                      <option value={data.pitDepth}>{data.pitDepth}</option>
-                    )}
+                    {isSemiHomeLift && <option value="1500mm">1500mm</option>}
+                    {data.pitDepth &&
+                      !(isSemiHomeLift ? ['None', '200mm', '1500mm'] : ['None', '200mm']).includes(data.pitDepth) && (
+                        <option value={data.pitDepth}>{data.pitDepth}</option>
+                      )}
                   </select>
                 </div>
 
