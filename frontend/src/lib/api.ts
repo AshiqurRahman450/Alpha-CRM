@@ -47,6 +47,19 @@ export function removeAuthToken(): void {
   }
 }
 
+export function isNitheshBabuUser(user: any): boolean {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase().trim();
+  const name = String(user.name || '').toLowerCase().trim();
+  return (
+    email === 'nithesh@alphaelevators.com' ||
+    email === 'nithesh@alphaelevators.in' ||
+    email === 'nitesh@alpha.com' ||
+    name.includes('nithesh') ||
+    name.includes('nithish')
+  );
+}
+
 const TL_OVERRIDES_STORAGE_KEY = 'alpha_customer_tl_overrides_v1';
 const PROJECT_STATUS_OVERRIDES_KEY = 'alpha_project_status_overrides_v1';
 const PROJECT_TESTING_DONE_KEY = 'alpha_project_testing_done_v1';
@@ -633,6 +646,15 @@ export const api = {
     }
     return res;
   },
+  changePassword: (payload: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
+    fetchWithAuth('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getBDMs: () => fetchWithAuth('/api/auth/bdms'),
 
   // Dashboard

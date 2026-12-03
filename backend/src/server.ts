@@ -455,21 +455,22 @@ export async function startServer() {
           });
           console.log('[Server] Created Admin user: Nithesh Babu (Admin) - nithesh@alphaelevators.com / nithesh123');
         } else {
-          // Always ensure role is ADMIN and allow nithesh123 login
+          // Always ensure role is ADMIN without overwriting any custom password changed by Nithesh Babu
+          const updateFields: Record<string, any> = {
+            role: 'ADMIN',
+            name: 'Nithesh Babu (Admin)',
+            email: 'nithesh@alphaelevators.com',
+            phone: '+91 78100 91290',
+            isActive: true,
+          };
+          if (!nitheshUser.passwordHash) {
+            updateFields.passwordHash = hash;
+          }
           await User.updateOne(
             { _id: nitheshUser._id },
-            {
-              $set: {
-                role: 'ADMIN',
-                name: 'Nithesh Babu (Admin)',
-                email: 'nithesh@alphaelevators.com',
-                passwordHash: hash,
-                phone: '+91 78100 91290',
-                isActive: true,
-              },
-            }
+            { $set: updateFields }
           );
-          console.log('[Server] Verified Nithesh Babu role as ADMIN (nithesh@alphaelevators.com / nithesh123)');
+          console.log('[Server] Verified Nithesh Babu role as ADMIN (nithesh@alphaelevators.com)');
         }
       } catch (nitheshInitErr: any) {
         console.warn('[Server] Notice initializing Admin Nithesh Babu:', nitheshInitErr.message);

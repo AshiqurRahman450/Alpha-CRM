@@ -10,6 +10,7 @@ import {
   Sliders,
   Building,
   Key,
+  KeyRound,
   RotateCcw,
   Bot,
   QrCode,
@@ -19,7 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { api } from '../../lib/api';
+import { api, getStoredUser, isNitheshBabuUser } from '../../lib/api';
+import ChangePasswordModal from '../../components/ChangePasswordModal';
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<any>(null);
@@ -33,6 +35,8 @@ export default function SettingsPage() {
   const [botLoading, setBotLoading] = useState(false);
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
   const [togglingWelcome, setTogglingWelcome] = useState(false);
+  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   const fetchBotStatus = async () => {
     try {
@@ -79,6 +83,10 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
+    setCurrentUser(getStoredUser());
+    api.getCurrentUser().then((res) => {
+      if (res?.user) setCurrentUser(res.user);
+    }).catch(() => {});
     fetchSettings();
     fetchBotStatus();
     const interval = setInterval(fetchBotStatus, 4000);
@@ -122,6 +130,33 @@ export default function SettingsPage() {
         <div className="p-3 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-2xl text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{message}</span>
+        </div>
+      )}
+
+      {/* SECTION: ACCOUNT SECURITY - CHANGE PASSWORD (Strictly Nithesh Babu only) */}
+      {isNitheshBabuUser(currentUser) && (
+        <div className="bg-white rounded-3xl p-6 md:p-8 border border-amber-200/90 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center space-x-3">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-sm shrink-0">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                Account Security — Change Password
+              </h3>
+              <p className="text-xs text-slate-500">
+                Update login password for <span className="font-semibold text-slate-700">{currentUser?.name || 'Nithesh Babu (Admin)'}</span> ({currentUser?.email || 'nithesh@alphaelevators.com'})
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsChangePasswordOpen(true)}
+            className="px-4 py-2.5 bg-[#0F2744] hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 shrink-0"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-amber-300" />
+            <span>Change Password</span>
+          </button>
         </div>
       )}
 
@@ -625,6 +660,15 @@ export default function SettingsPage() {
           </button>
         </div>
       </form>
+
+      {isNitheshBabuUser(currentUser) && (
+        <ChangePasswordModal
+          isOpen={isChangePasswordOpen}
+          onClose={() => setIsChangePasswordOpen(false)}
+          userEmail={currentUser?.email}
+          userName={currentUser?.name}
+        />
+      )}
     </div>
   );
 }

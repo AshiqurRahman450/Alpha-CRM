@@ -22,8 +22,10 @@ import {
   Briefcase,
   Handshake,
   UserCheck,
+  KeyRound,
 } from 'lucide-react';
-import { getStoredUser, removeAuthToken } from '../lib/api';
+import { getStoredUser, isNitheshBabuUser, removeAuthToken } from '../lib/api';
+import ChangePasswordModal from './ChangePasswordModal';
 
 const navItems = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard },
@@ -47,6 +49,8 @@ export default function Sidebar() {
   const router = useRouter();
   const [user, setUser] = React.useState<any>(null);
   const [isMobileOpen, setIsMobileOpen] = React.useState(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = React.useState(false);
+  const canChangePassword = isNitheshBabuUser(user);
 
   React.useEffect(() => {
     setUser(getStoredUser());
@@ -164,7 +168,20 @@ export default function Sidebar() {
       </nav>
 
       {/* User Footer */}
-      <div className="p-3 border-t border-slate-800 bg-slate-900/60">
+      <div className="p-3 border-t border-slate-800 bg-slate-900/60 space-y-2">
+        {canChangePassword && (
+          <button
+            type="button"
+            onClick={() => {
+              setIsMobileOpen(false);
+              setIsChangePasswordOpen(true);
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-400/30 transition-all active:scale-[0.99]"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Change Password</span>
+          </button>
+        )}
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2.5 overflow-hidden">
             <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-sky-400 text-xs shrink-0">
@@ -232,6 +249,16 @@ export default function Sidebar() {
             {sidebarContent}
           </aside>
         </div>
+      )}
+
+      {/* Change Password Modal (Strictly Nithesh Babu only) */}
+      {canChangePassword && (
+        <ChangePasswordModal
+          isOpen={isChangePasswordOpen}
+          onClose={() => setIsChangePasswordOpen(false)}
+          userEmail={user?.email}
+          userName={user?.name}
+        />
       )}
     </>
   );

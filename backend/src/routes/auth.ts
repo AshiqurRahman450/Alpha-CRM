@@ -8,6 +8,19 @@ import { ALL_BDMS } from '../scripts/seed_bdm';
 
 export const authRouter = Router();
 
+const isNitheshBabuUser = (user?: { email?: string; name?: string } | null): boolean => {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase().trim();
+  const name = String(user.name || '').toLowerCase().trim();
+  return (
+    email === 'nithesh@alphaelevators.com' ||
+    email === 'nithesh@alphaelevators.in' ||
+    email === 'nitesh@alpha.com' ||
+    name.includes('nithesh') ||
+    name.includes('nithish')
+  );
+};
+
 /**
  * POST /api/auth/login
  */
@@ -181,6 +194,82 @@ authRouter.get('/me', authenticate, (req: AuthRequest, res: Response) => {
       phone: req.user.phone,
     },
   });
+});
+
+/**
+ * POST /api/auth/change-password
+ * Allows Nithesh Babu (nithesh@alphaelevators.com) to change his own login password
+ */
+authRouter.post('/change-password', authenticate, async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Not authenticated' });
+    }
+
+    if (!isNitheshBabuUser(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only Nithesh Babu (nithesh@alphaelevators.com) is authorized to use this Change Password option.',
+      });
+    }
+
+    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password and new password are required.',
+      });
+    }
+
+    const trimmedNewPassword = String(newPassword).trim();
+    if (trimmedNewPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be at least 6 characters long.',
+      });
+    }
+
+    if (confirmPassword !== undefined && String(confirmPassword) !== String(newPassword)) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password and confirm password do not match.',
+      });
+    }
+
+    if (String(currentPassword) === String(newPassword)) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be different from your current password.',
+      });
+    }
+
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+
+    const isMatch = await bcrypt.compare(String(currentPassword), user.passwordHash);
+    if (!isMatch) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password is incorrect.',
+      });
+    }
+
+    const newHash = await bcrypt.hash(String(newPassword), 10);
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { passwordHash: newHash } }
+    );
+
+    return res.json({
+      success: true,
+      message: 'Password updated successfully! Please use your new password on your next login.',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to change password' });
+  }
 });
 
 /**
