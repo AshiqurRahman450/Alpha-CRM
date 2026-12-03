@@ -5,6 +5,7 @@ import { generateQCReportPdf } from '../services/qc/qcReportGenerator';
 import { whatsAppWebBot } from '../services/whatsapp/whatsappWebBot';
 import { logProjectActivity } from '../services/activity/activityService';
 import { autoFillExecutedDatesForCompletedStages } from '../utils/stageDates';
+import { invalidateApiCache } from '../utils/apiCache';
 import path from 'path';
 import fs from 'fs';
 
@@ -359,6 +360,14 @@ qcRouter.post('/:id/approve', authorize('TECHNICAL_MANAGER', 'ADMIN'), async (re
         projectId: new RegExp(`^${report.jobNo.trim()}$`, 'i'),
       });
     }
+    if (!project && report.customerId) {
+      project =
+        (await Project.findOne({
+          customerId: report.customerId,
+          projectStatus: { $in: ['PAYMENT_RECEIVED', 'SITE_MEASUREMENT'] },
+        }).sort({ createdAt: -1 })) ||
+        (await Project.findOne({ customerId: report.customerId }).sort({ createdAt: -1 }));
+    }
 
     let messageSent = false;
     let pdfSent = false;
@@ -384,6 +393,7 @@ qcRouter.post('/:id/approve', authorize('TECHNICAL_MANAGER', 'ADMIN'), async (re
 
       autoFillExecutedDatesForCompletedStages(project);
       await project.save();
+      invalidateApiCache('projects:');
 
       // Log project stage change activity
       await logProjectActivity({
@@ -520,6 +530,8 @@ Alpha Elevators Team`;
       message: 'Report approved by Technical Manager! Site Visit marked Done, project stage moved to Drawing and Cabin, and WhatsApp group update + PDF sent.',
       data: {
         report,
+        projectId: project?._id,
+        projectCode: project?.projectId,
         projectStatus: project?.projectStatus,
         whatsappSent: messageSent,
         pdfSent,

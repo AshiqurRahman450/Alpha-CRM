@@ -603,7 +603,14 @@ export default function Timeline({
                     </div>
                     )}
                     
-                    <div className={`flex flex-col items-center ${stage.key === 'PAYMENT_RECEIVED' ? 'w-full' : 'w-1/2'} px-1 relative`}>
+                    <div
+                      className={`flex flex-col items-center ${stage.key === 'PAYMENT_RECEIVED' ? 'w-full' : 'w-1/2'} px-1 relative`}
+                      title={
+                        stage.key === 'SITE_MEASUREMENT'
+                          ? 'Site Visit is marked Done automatically once Technical Manager (Kishore) approves the QC Report'
+                          : undefined
+                      }
+                    >
                       <span className="text-[9px] font-bold text-slate-500 uppercase z-10 pointer-events-none">Executed</span>
                       <div className="relative w-full flex justify-center mt-0.5">
                         <div className={`text-[10px] px-1.5 py-0.5 rounded border shadow-sm whitespace-nowrap w-full text-center ${
@@ -615,9 +622,9 @@ export default function Timeline({
                             ? new Date(dates.executedDate).toLocaleDateString('en-GB') 
                             : isCompleted 
                               ? (dates?.scheduleDate ? new Date(dates.scheduleDate).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB'))
-                              : 'Not Set'}
+                              : (stage.key === 'SITE_MEASUREMENT' ? 'Pending QC' : 'Not Set')}
                         </div>
-                        {isEditable && (currentUserRole !== 'BDM' || stage.key === 'CUSTOMER_APPROVAL') && (!isAnyLogistics || ['DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY'].includes(stage.key)) && onDateChange && (
+                        {stage.key !== 'SITE_MEASUREMENT' && isEditable && (currentUserRole !== 'BDM' || stage.key === 'CUSTOMER_APPROVAL') && (!isAnyLogistics || ['DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY'].includes(stage.key)) && onDateChange && (
                           <input 
                             type="date" 
                             className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-20"
@@ -1187,9 +1194,17 @@ export default function Timeline({
               </div>
 
               {/* Informational context */}
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Schedule the site visit for technical measurement and inspection. Confirming the schedule automatically moves the project stage to <strong className="text-slate-800">Site Visit</strong> and dispatches the approved WhatsApp notification with the scheduled date and time to the client group.
-              </p>
+              <div className="space-y-2">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Schedule the site visit for technical measurement and inspection. Confirming sets the schedule date &amp; time and dispatches the WhatsApp notification to the client group.
+                </p>
+                <div className="bg-amber-50 border border-amber-200/90 rounded-xl px-3 py-2 text-[11px] text-amber-900 font-semibold flex items-start gap-2">
+                  <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Confirming this schedule will <strong>not</strong> mark Site Visit as Done. <strong>Site Visit</strong> is marked Done automatically only when <strong>Technical Manager (Kishore)</strong> approves the <strong>QC Site Inspection Report</strong>.
+                  </span>
+                </div>
+              </div>
 
               {/* Date & Time Inputs */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

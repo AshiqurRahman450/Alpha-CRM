@@ -201,22 +201,20 @@ export default function ProjectDetailPage() {
       const res = await api.updateProjectStageDates(projectId, stageKey, scheduleDate, executedDate, time);
       
       if (stageKey === 'SITE_MEASUREMENT' && scheduleDate) {
-        if (time !== undefined) {
-          // Submitted from Site Visit popup: mark Site Visit Done and move to Drawing and Cabin (DESIGN)
-          await api.updateProjectStageDates(projectId, 'SITE_MEASUREMENT', scheduleDate, scheduleDate, time).catch(() => {});
-          await api.updateProject(projectId, { projectStatus: 'DESIGN' }).catch(() => {});
-          toast.success('Site Visit marked Done, stage moved to Drawing and Cabin, and notification dispatched to WhatsApp group!');
-        } else {
-          const curStatus = res?.data?.projectStatus || projectData?.project?.projectStatus;
-          if (!curStatus || curStatus === 'PAYMENT_RECEIVED') {
-            await api.updateProject(projectId, { projectStatus: 'SITE_MEASUREMENT' }).catch(() => {});
-          }
-          toast.success(res?.message || 'Site visit scheduled, stage updated to Site Visit, and notification dispatched to WhatsApp group!');
+        // Confirming Site Visit pop-up only schedules Site Visit & notifies the group.
+        // Site Visit stays Active (NOT Done) until Technical Manager (Kishore) approves the QC Report.
+        const curStatus = res?.data?.projectStatus || projectData?.project?.projectStatus;
+        if (!curStatus || curStatus === 'PAYMENT_RECEIVED') {
+          await api.updateProject(projectId, { projectStatus: 'SITE_MEASUREMENT' }).catch(() => {});
         }
+        toast.success(
+          'Site Visit scheduled & WhatsApp notification sent! Site Visit will be marked Done once Technical Manager (Kishore) approves the QC Report.',
+          { duration: 5000 }
+        );
       }
 
-      // Auto-advance to next stage if executed date is provided
-      if (type === 'executedDate' && date) {
+      // Auto-advance to next stage if executed date is provided (except SITE_MEASUREMENT which requires Kishore QC approval)
+      if (type === 'executedDate' && date && stageKey !== 'SITE_MEASUREMENT') {
         await api.updateProjectStatus(projectId, stageKey, `Auto-advanced after completing ${stageKey}`);
       }
 

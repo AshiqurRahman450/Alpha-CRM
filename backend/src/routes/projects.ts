@@ -13,6 +13,7 @@ import {
   WhatsAppMessageLog,
   WhatsAppTemplate,
   User,
+  QCReport,
 } from '../models';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { logProjectActivity } from '../services/activity/activityService';
@@ -2018,6 +2019,26 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
 
     const prevStatus = project.projectStatus;
     const completedStage = status as ProjectStatus;
+
+    // Gate Site Visit (SITE_MEASUREMENT) completion strictly on Kishore (Technical Manager) QC Report approval
+    if (completedStage === 'SITE_MEASUREMENT') {
+      const approvedQc = await QCReport.findOne({
+        approvalStatus: 'APPROVED',
+        $or: [
+          { projectId: project._id },
+          ...(project.projectId ? [{ jobNo: new RegExp(`^${project.projectId.trim()}$`, 'i') }] : []),
+          ...(project.customerId ? [{ customerId: project.customerId }] : []),
+        ],
+      }).lean();
+
+      if (!approvedQc) {
+        return res.status(400).json({
+          success: false,
+          message: 'Site Visit cannot be marked Done yet. It will automatically be marked Done once Technical Manager (Kishore) approves the QC Site Inspection Report.',
+        });
+      }
+    }
+
     const shouldAdvance = req.body.advanceToNext !== false;
     const isDrawingApprovalCompletion = completedStage === 'CUSTOMER_APPROVAL';
     const effectiveStatus: ProjectStatus = (
@@ -2426,7 +2447,22 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
     }
 
     if (executedDate !== undefined) {
-      currentDates.executedDate = executedDate ? new Date(executedDate) : null;
+      if (stageKey === 'SITE_MEASUREMENT' && executedDate) {
+        // Only allow setting SITE_MEASUREMENT executedDate if Technical Manager (Kishore) has approved the QC Report
+        const approvedQc = await QCReport.findOne({
+          approvalStatus: 'APPROVED',
+          $or: [
+            { projectId: project._id },
+            ...(project.projectId ? [{ jobNo: new RegExp(`^${project.projectId.trim()}$`, 'i') }] : []),
+            ...(project.customerId ? [{ customerId: project.customerId }] : []),
+          ],
+        }).lean();
+        if (approvedQc) {
+          currentDates.executedDate = new Date(executedDate);
+        }
+      } else {
+        currentDates.executedDate = executedDate ? new Date(executedDate) : null;
+      }
     }
 
     if (time !== undefined) {
@@ -2435,20 +2471,11 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
 
     project.stageDates.set(stageKey, currentDates);
 
-    // If Schedule Site Visit (SITE_MEASUREMENT scheduleDate) is filled from the Schedule Site Visit popup (where time is provided),
-    // mark SITE_MEASUREMENT as Done (executedDate) and advance projectStatus to DESIGN (Drawing and Cabin).
+    // Scheduling Site Visit (from popup or date input) activates SITE_MEASUREMENT (Active, NOT Done).
+    // SITE_MEASUREMENT is ONLY marked Done and advanced to DESIGN when Technical Manager (Kishore) approves the QC Report.
     let autoMovedToSiteVisit = false;
     if (stageKey === 'SITE_MEASUREMENT' && scheduleDate) {
-      if (time !== undefined) {
-        if (!currentDates.executedDate) {
-          currentDates.executedDate = new Date(scheduleDate);
-        }
-        project.stageDates.set(stageKey, currentDates);
-        if (!project.projectStatus || project.projectStatus === 'PAYMENT_RECEIVED' || project.projectStatus === 'SITE_MEASUREMENT') {
-          project.projectStatus = 'DESIGN';
-          autoMovedToSiteVisit = true;
-        }
-      } else if (!project.projectStatus || project.projectStatus === 'PAYMENT_RECEIVED') {
+      if (!project.projectStatus || project.projectStatus === 'PAYMENT_RECEIVED') {
         project.projectStatus = 'SITE_MEASUREMENT';
         autoMovedToSiteVisit = true;
       }
@@ -2456,6 +2483,7 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
 
     autoFillExecutedDatesForCompletedStages(project);
     await project.save();
+    invalidateApiCache('projects:');
 
     if (autoMovedToSiteVisit) {
       await logProjectActivity({
@@ -2497,7 +2525,7 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
       await project.save();
     }
 
-    if (stageKey === 'SITE_MEASUREMENT' && executedDate) {
+    if (stageKey === 'SITE_MEASUREMENT' && executedDate && currentDates.executedDate) {
       await dispatchSiteVisitCompletedMessage(project, req.user);
     }
 
@@ -2561,7 +2589,21 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
       }
 
       if (executedDate !== undefined) {
-        currentDates.executedDate = executedDate ? new Date(executedDate) : null;
+        if (stageKey === 'SITE_MEASUREMENT' && executedDate) {
+          const approvedQc = await QCReport.findOne({
+            approvalStatus: 'APPROVED',
+            $or: [
+              { projectId: project._id },
+              ...(project.projectId ? [{ jobNo: new RegExp(`^${project.projectId.trim()}$`, 'i') }] : []),
+              ...(project.customerId ? [{ customerId: project.customerId }] : []),
+            ],
+          }).lean();
+          if (approvedQc) {
+            currentDates.executedDate = new Date(executedDate);
+          }
+        } else {
+          currentDates.executedDate = executedDate ? new Date(executedDate) : null;
+        }
       }
 
       project.stageDates.set(stageKey, currentDates);
@@ -2569,7 +2611,9 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
 
     const hasPaymentExecuted = updates.some((u: any) => u.stageKey === 'PAYMENT_RECEIVED' && u.executedDate);
     const hasSiteVisitScheduled = updates.some((u: any) => u.stageKey === 'SITE_MEASUREMENT' && u.scheduleDate);
-    const hasSiteVisitExecuted = updates.some((u: any) => u.stageKey === 'SITE_MEASUREMENT' && u.executedDate);
+    const hasSiteVisitExecuted =
+      updates.some((u: any) => u.stageKey === 'SITE_MEASUREMENT' && u.executedDate) &&
+      Boolean(project.stageDates.get('SITE_MEASUREMENT')?.executedDate);
 
     if (
       hasSiteVisitScheduled &&
@@ -2580,6 +2624,7 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
 
     autoFillExecutedDatesForCompletedStages(project);
     await project.save();
+    invalidateApiCache('projects:');
 
     if (hasPaymentExecuted) {
       await triggerAdvancePaymentReminderForCRM(project._id);

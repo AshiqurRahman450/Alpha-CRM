@@ -133,6 +133,25 @@ function setProjectStatusOverride(projectId: string, status: string, projectCode
   } catch {}
 }
 
+function clearProjectStatusOverride(projectId?: string, projectCode?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = getProjectStatusOverrides();
+    let changed = false;
+    if (projectId && Object.prototype.hasOwnProperty.call(map, String(projectId))) {
+      delete map[String(projectId)];
+      changed = true;
+    }
+    if (projectCode && Object.prototype.hasOwnProperty.call(map, String(projectCode))) {
+      delete map[String(projectCode)];
+      changed = true;
+    }
+    if (changed) {
+      localStorage.setItem(PROJECT_STATUS_OVERRIDES_KEY, JSON.stringify(map));
+    }
+  } catch {}
+}
+
 function applyProjectStatusOverride(project: any): any {
   if (!project || typeof window === 'undefined') return project;
   const map = getProjectStatusOverrides();
@@ -140,8 +159,29 @@ function applyProjectStatusOverride(project: any): any {
   const codeKey = String(project.projectId || project.projectCode || '');
   const overrideStatus = (idKey && map[idKey]) || (codeKey && map[codeKey]);
 
-  let resolvedStatus = overrideStatus || project.projectStatus;
-  if (!overrideStatus && project.stageDates) {
+  const siteVisitDone = Boolean(project.stageDates?.SITE_MEASUREMENT?.executedDate);
+  let effectiveOverride: string | undefined = overrideStatus || undefined;
+  if (
+    effectiveOverride === 'DESIGN' &&
+    (project.projectStatus === 'PAYMENT_RECEIVED' || project.projectStatus === 'SITE_MEASUREMENT') &&
+    !siteVisitDone
+  ) {
+    // Do not let a stale local DESIGN override mark Site Visit Done before Kishore approves QC Report
+    effectiveOverride = undefined;
+    clearProjectStatusOverride(idKey, codeKey);
+  } else if (
+    (effectiveOverride === 'PAYMENT_RECEIVED' || effectiveOverride === 'SITE_MEASUREMENT') &&
+    project.projectStatus &&
+    project.projectStatus !== 'PAYMENT_RECEIVED' &&
+    project.projectStatus !== 'SITE_MEASUREMENT'
+  ) {
+    // Backend moved ahead (e.g., Technical Manager Kishore approved QC Report -> DESIGN); honor backend status
+    effectiveOverride = undefined;
+    clearProjectStatusOverride(idKey, codeKey);
+  }
+
+  let resolvedStatus = effectiveOverride || project.projectStatus;
+  if (!effectiveOverride && project.stageDates) {
     if (project.projectStatus === 'DELIVERY' && project.stageDates?.MATERIAL_DELIVERY?.executedDate) {
       resolvedStatus = 'MATERIAL_DELIVERY';
     } else if (project.projectStatus === 'DISPATCH' && project.stageDates?.MATERIAL_IN_TRANSIT?.executedDate) {
@@ -1181,7 +1221,9 @@ export const api = {
       'COMPLETED',
     ];
     const targetEffectiveStatus = NEXT_STAGE_AFTER_CLICK[status] || status;
-    setProjectStatusOverride(id, targetEffectiveStatus);
+    if (status !== 'SITE_MEASUREMENT') {
+      setProjectStatusOverride(id, targetEffectiveStatus);
+    }
     setProjectTestingDone(id, status === 'TESTING' || status === 'COMPLETED');
     const nowIso = new Date().toISOString();
     const clickedIdx = ALL_ORDERED_STAGES.indexOf(status);
@@ -1276,15 +1318,14 @@ export const api = {
     return res;
   },
   updateProjectStageDates: async (id: string, stageKey: string, scheduleDate?: string | null, executedDate?: string | null, time?: string | null) => {
-    if (stageKey === 'SITE_MEASUREMENT' && scheduleDate && time) {
-      setProjectStatusOverride(id, 'DESIGN');
-    }
     const res = await fetchWithAuth(`/api/projects/${id}/stage-dates`, {
       method: 'PATCH',
       body: JSON.stringify({ stageKey, scheduleDate, executedDate, time }),
     });
-    if (res?.data && stageKey === 'SITE_MEASUREMENT' && scheduleDate && time) {
-      setProjectStatusOverride(res.data._id || id, 'DESIGN', res.data.projectId);
+    if (stageKey === 'SITE_MEASUREMENT') {
+      // Confirming Site Visit schedule must NOT locally force status to DESIGN;
+      // clear any stale override so the true backend status (SITE_MEASUREMENT until Kishore approves QC Report) is rendered.
+      clearProjectStatusOverride(res?.data?._id || id, res?.data?.projectId);
     }
     return res;
   },
@@ -1653,11 +1694,29 @@ export const api = {
     return res;
   },
   getQCReport: (id: string) => fetchWithAuth(`/api/qc/reports/${id}`),
-  approveQCReport: (id: string, notes?: string) =>
-    fetchWithAuth(`/api/qc/${id}/approve`, {
+  approveQCReport: async (id: string, notes?: string) => {
+    const res = await fetchWithAuth(`/api/qc/${id}/approve`, {
       method: 'POST',
       body: JSON.stringify({ notes }),
-    }),
+    });
+    const projId = res?.data?.projectId || res?.data?.report?.projectId;
+    const projCode = res?.data?.projectCode || res?.data?.report?.jobNo;
+    if (projId || projCode) {
+      if (res?.data?.projectStatus) {
+        setProjectStatusOverride(
+          String(projId || projCode),
+          res.data.projectStatus,
+          projCode ? String(projCode) : undefined
+        );
+      } else {
+        clearProjectStatusOverride(
+          projId ? String(projId) : undefined,
+          projCode ? String(projCode) : undefined
+        );
+      }
+    }
+    return res;
+  },
   rejectQCReport: (id: string, reason: string) =>
     fetchWithAuth(`/api/qc/${id}/reject`, {
       method: 'POST',
