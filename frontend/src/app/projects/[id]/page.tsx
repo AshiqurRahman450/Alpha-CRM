@@ -62,7 +62,10 @@ export default function ProjectDetailPage() {
   const [user, setUser] = useState<any>(null);
   const isCrm = user?.role === 'CRM';
   const isAccountant = user?.role === 'ACCOUNTANT';
-  const isLogisticsRole = user?.role === 'LOGISTICS' || user?.role === 'LOGISTICS_TL';
+  const isLogisticsRole =
+    user?.role === 'LOGISTICS' ||
+    user?.role === 'LOGISTICS_TL' ||
+    user?.role === 'SITE_INSPECTOR';
 
   // Modals
   const [isSendModalOpen, setIsSendModalOpen] = useState(false);
@@ -549,7 +552,12 @@ export default function ProjectDetailPage() {
           onHandoverDateChanged={async () => {
             await fetchProject(false);
           }}
-          initiallyOpenInstallation={user?.role === 'TECHNICAL_LEAD' || user?.role === 'TECHNICAL_MANAGER' || user?.role === 'LOGISTICS_TL'}
+          initiallyOpenInstallation={
+            user?.role === 'TECHNICAL_LEAD' ||
+            user?.role === 'TECHNICAL_MANAGER' ||
+            user?.role === 'LOGISTICS_TL' ||
+            user?.role === 'SITE_INSPECTOR'
+          }
         />
       )}
 

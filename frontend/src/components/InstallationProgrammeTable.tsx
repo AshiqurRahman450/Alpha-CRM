@@ -175,6 +175,7 @@ export default function InstallationProgrammeTable({
     effectiveRole === 'CRM' ||
     effectiveRole === 'MANAGER' ||
     effectiveRole === 'LOGISTICS_TL' ||
+    effectiveRole === 'SITE_INSPECTOR' ||
     effectiveRole === 'QC';
 
   const isKishoreOrAdmin =

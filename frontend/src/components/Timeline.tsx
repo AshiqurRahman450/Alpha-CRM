@@ -101,7 +101,7 @@ export default function Timeline({
   initiallyOpenInstallation,
 }: TimelineProps) {
   const isLogistics = currentUserRole === 'LOGISTICS';
-  const isLogisticsTL = currentUserRole === 'LOGISTICS_TL';
+  const isLogisticsTL = currentUserRole === 'LOGISTICS_TL' || currentUserRole === 'SITE_INSPECTOR';
   const isAnyLogistics = isLogistics || isLogisticsTL;
   const visibleStages = isLogistics
     ? STAGES_ORDER.slice(0, STAGES_ORDER.findIndex((s) => s.key === 'MATERIAL_DELIVERY') + 1)
@@ -570,7 +570,7 @@ export default function Timeline({
                     {stage.key !== 'PAYMENT_RECEIVED' && (
                     <div 
                       onClick={(e) => {
-                        if (stage.key === 'SITE_MEASUREMENT' && isEditable && currentUserRole !== 'BDM') {
+                        if (stage.key === 'SITE_MEASUREMENT' && isEditable && currentUserRole !== 'BDM' && !isAnyLogistics) {
                           e.stopPropagation();
                           const existingDate = dates?.scheduleDate ? new Date(dates.scheduleDate).toISOString().split('T')[0] : '';
                           setSiteVisitDateInput(existingDate || new Date().toISOString().split('T')[0]);

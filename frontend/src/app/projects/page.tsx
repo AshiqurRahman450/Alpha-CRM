@@ -66,6 +66,10 @@ export default function ProjectsPage() {
   }, []);
 
   const isCrm = currentUser?.role === 'CRM';
+  const isLogisticsOrInspector =
+    currentUser?.role === 'LOGISTICS' ||
+    currentUser?.role === 'LOGISTICS_TL' ||
+    currentUser?.role === 'SITE_INSPECTOR';
 
   // Edit Project Modal State
   const [editingProject, setEditingProject] = useState<any>(null);
@@ -343,7 +347,7 @@ export default function ProjectsPage() {
             <span>{exporting ? 'Exporting Excel...' : 'Export Excel'}</span>
           </button>
 
-          {!(currentUser?.role === 'LOGISTICS' || currentUser?.role === 'LOGISTICS_TL') && (
+          {!isLogisticsOrInspector && (
             <button
               onClick={() => setIsAddOpen(true)}
               className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-sky-950/20 active:scale-95 flex items-center gap-1.5"
@@ -450,7 +454,7 @@ export default function ProjectsPage() {
                   <th className="py-3 px-4 font-bold">Customer</th>
                   <th className="py-3 px-4 font-bold">Stage</th>
                   <th className="py-3 px-4 font-bold">Payment</th>
-                  {(currentUser?.role === 'LOGISTICS' || currentUser?.role === 'LOGISTICS_TL') ? (
+                  {isLogisticsOrInspector ? (
                     <th className="py-3 px-4 font-bold">VRL Tracking</th>
                   ) : (
                     <>
@@ -501,7 +505,7 @@ export default function ProjectsPage() {
                         )}
                       </td>
 
-                      {(currentUser?.role === 'LOGISTICS' || currentUser?.role === 'LOGISTICS_TL') ? (
+                      {isLogisticsOrInspector ? (
                         <td className="py-4 px-4">
                           {p.vrlLrNumber || p.trackingNumber ? (
                             <span className="font-mono text-xs font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
@@ -549,7 +553,7 @@ export default function ProjectsPage() {
 
                       <td className="py-4 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {!(currentUser?.role === 'LOGISTICS' || currentUser?.role === 'LOGISTICS_TL') && (
+                          {!isLogisticsOrInspector && (
                             <button
                               type="button"
                               onClick={() => {

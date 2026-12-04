@@ -1771,7 +1771,7 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
 /**
  * PUT /api/projects/:id
  */
-projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BDM', 'TECHNICAL_LEAD', 'LOGISTICS', 'LOGISTICS_TL'), async (req: AuthRequest, res: Response) => {
+projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BDM', 'TECHNICAL_LEAD', 'LOGISTICS', 'LOGISTICS_TL', 'SITE_INSPECTOR'), async (req: AuthRequest, res: Response) => {
   try {
     let project: any = null;
     if (Types.ObjectId.isValid(req.params.id)) {
@@ -1783,7 +1783,7 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       return res.status(404).json({ success: false, message: 'Project not found' });
     }
 
-    if (req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL') {
+    if (req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL' || req.user?.role === 'SITE_INSPECTOR') {
       const LOGISTICS_ALLOWED_STAGES = ['DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY', 'INSTALLATION'];
       if (req.body.projectStatus && !LOGISTICS_ALLOWED_STAGES.includes(req.body.projectStatus)) {
         return res.status(403).json({
@@ -1965,7 +1965,7 @@ projectRouter.patch('/:id/amc', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT
 /**
  * PATCH /api/projects/:id/status
  */
-projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'LOGISTICS', 'LOGISTICS_TL'), async (req: AuthRequest, res: Response) => {
+projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'LOGISTICS', 'LOGISTICS_TL', 'SITE_INSPECTOR'), async (req: AuthRequest, res: Response) => {
   try {
     const { status, notes, vrlLrNumber, trackingNumber, productionTimelineDays } = req.body;
     let project: any = null;
@@ -1988,7 +1988,7 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       }
     }
 
-    if (req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL') {
+    if (req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL' || req.user?.role === 'SITE_INSPECTOR') {
       const LOGISTICS_ALLOWED_STAGES = ['DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY', 'INSTALLATION'];
       if (!LOGISTICS_ALLOWED_STAGES.includes(status)) {
         return res.status(403).json({
@@ -2402,7 +2402,7 @@ projectRouter.post('/:id/drawing-approved', authorize('ADMIN', 'CRM', 'MANAGER',
 /**
  * PATCH /api/projects/:id/stage-dates
  */
-projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS', 'LOGISTICS_TL'), async (req: AuthRequest, res: Response) => {
+projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS', 'LOGISTICS_TL', 'SITE_INSPECTOR'), async (req: AuthRequest, res: Response) => {
   try {
     const { stageKey, scheduleDate, executedDate, time } = req.body;
     if (!stageKey) {
@@ -2413,7 +2413,7 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
       return res.status(403).json({ success: false, message: 'BDMs can only update dates for the Drawing and Cabin Design Approval stage' });
     }
 
-    if (req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL') {
+    if (req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL' || req.user?.role === 'SITE_INSPECTOR') {
       const LOGISTICS_ALLOWED_STAGES = ['DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY'];
       if (!LOGISTICS_ALLOWED_STAGES.includes(stageKey)) {
         return res.status(403).json({
@@ -2545,7 +2545,7 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
 /**
  * PATCH /api/projects/:id/stage-dates-bulk
  */
-projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS', 'LOGISTICS_TL'), async (req: AuthRequest, res: Response) => {
+projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS', 'LOGISTICS_TL', 'SITE_INSPECTOR'), async (req: AuthRequest, res: Response) => {
   try {
     const { updates } = req.body;
     if (!Array.isArray(updates)) {
@@ -2578,7 +2578,7 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
         continue;
       }
 
-      if ((req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL') && !LOGISTICS_ALLOWED_STAGES.includes(stageKey)) {
+      if ((req.user?.role === 'LOGISTICS' || req.user?.role === 'LOGISTICS_TL' || req.user?.role === 'SITE_INSPECTOR') && !LOGISTICS_ALLOWED_STAGES.includes(stageKey)) {
         continue;
       }
 
@@ -3305,7 +3305,7 @@ function hydrateStagesWithInlineImages(stages: any[], projectCodeOrId: string): 
  */
 projectRouter.get(
   '/installation-stages/pending-approvals',
-  authorize('TECHNICAL_MANAGER', 'ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'LOGISTICS_TL'),
+  authorize('TECHNICAL_MANAGER', 'ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'LOGISTICS_TL', 'SITE_INSPECTOR'),
   async (_req: AuthRequest, res: Response) => {
     try {
       const projects = await Project.find({
@@ -3393,7 +3393,7 @@ projectRouter.get('/:id/installation-stages', async (req: AuthRequest, res: Resp
  */
 projectRouter.post(
   '/:id/installation-stages/update-stage',
-  authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS_TL'),
+  authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS_TL', 'SITE_INSPECTOR'),
   async (req: AuthRequest, res: Response) => {
     try {
       const {
@@ -3987,7 +3987,7 @@ projectRouter.post(
  */
 projectRouter.post(
   '/:id/installation-stages/initialize',
-  authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS_TL'),
+  authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS_TL', 'SITE_INSPECTOR'),
   async (req: AuthRequest, res: Response) => {
     try {
       const { installationStartDate, stage1CompleteDate, customStages } = req.body;
