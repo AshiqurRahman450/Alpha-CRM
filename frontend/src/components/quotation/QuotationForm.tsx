@@ -625,6 +625,136 @@ export default function QuotationForm({
     specialElevatorPrice > 0 ||
     specialShaftPrice > 0;
 
+  const isDigitalSignatureEnabled =
+    data.enableDigitalSignature !== undefined
+      ? Boolean(data.enableDigitalSignature)
+      : Boolean(data.clientSignature);
+
+  const allBracketTotalsOn = isCircle
+    ? Boolean(data.showElevatorTotalInBracket && data.showSpecialElevatorTotalInBracket)
+    : Boolean(
+        data.showElevatorTotalInBracket &&
+        data.showSpecialElevatorTotalInBracket &&
+        (isCustomerScope || (data.showShaftTotalInBracket && data.showSpecialShaftTotalInBracket))
+      );
+
+  const toggleAllBracketTotals = () => {
+    const nextState = !allBracketTotalsOn;
+    onChange({
+      ...data,
+      showElevatorTotalInBracket: nextState,
+      showSpecialElevatorTotalInBracket: nextState,
+      ...(isCircle
+        ? {}
+        : {
+            showShaftTotalInBracket: nextState,
+            showSpecialShaftTotalInBracket: nextState,
+          }),
+    });
+  };
+
+  const renderBracketToggle = (
+    field:
+      | 'showElevatorTotalInBracket'
+      | 'showSpecialElevatorTotalInBracket'
+      | 'showShaftTotalInBracket'
+      | 'showSpecialShaftTotalInBracket',
+    previewTotal: number
+  ) => {
+    const isOn = Boolean(data[field]);
+    return (
+      <div className="mt-1.5 flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+        <div className="min-w-0">
+          <span className="block text-[10px] font-bold text-slate-700 leading-tight">
+            Show Total Price in Bracket
+          </span>
+          <span className="block text-[9.5px] text-slate-500 truncate">
+            {isOn
+              ? previewTotal > 0
+                ? `PDF shows: (Rs. ${previewTotal.toLocaleString('en-IN')})`
+                : 'ON — Total shown in bracket on PDF'
+              : 'OFF — Bracket total hidden on PDF'}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isOn}
+          onClick={() => updateField(field, !isOn)}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold transition-all cursor-pointer shrink-0 border ${
+            isOn
+              ? 'bg-teal-600 text-white border-teal-600 shadow-2xs hover:bg-teal-700'
+              : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+          }`}
+          title="Toggle showing GST-inclusive total price inside brackets on the Quotation PDF"
+        >
+          <span
+            className={`w-2 h-2 rounded-full transition-colors ${
+              isOn ? 'bg-emerald-300' : 'bg-slate-400'
+            }`}
+          />
+          <span>{isOn ? 'ON' : 'OFF'}</span>
+        </button>
+      </div>
+    );
+  };
+
+  const renderDigitalSignatureSection = () => (
+    <div className="pt-2.5 border-t border-slate-100 space-y-3">
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-3">
+        <div>
+          <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+            <span>Digital Signature:</span>
+          </label>
+          <p className="text-[10px] text-slate-500 mt-0.5">
+            Select Yes to show the client digital signature field and include it on the quotation.
+          </p>
+        </div>
+        <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs shrink-0">
+          <button
+            type="button"
+            onClick={() => updateField('enableDigitalSignature', true)}
+            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              isDigitalSignatureEnabled
+                ? 'bg-teal-600 text-white shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Yes
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...data,
+                enableDigitalSignature: false,
+                clientSignature: '',
+              })
+            }
+            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              !isDigitalSignatureEnabled
+                ? 'bg-slate-700 text-white shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            No
+          </button>
+        </div>
+      </div>
+
+      {isDigitalSignatureEnabled && (
+        <div className="animate-fade-in">
+          <DigitalSignaturePad
+            value={data.clientSignature || ''}
+            onChange={(sig) => updateField('clientSignature', sig)}
+            signerName={data.clientSignatoryName || data.clientName}
+          />
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-full overflow-hidden">
       {/* Top Presets & Quick Select Bar */}
@@ -990,10 +1120,21 @@ export default function QuotationForm({
                 <input
                   type="text"
                   value={data.offerDate}
-                  onChange={(e) => updateField('offerDate', e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    onChange({
+                      ...data,
+                      offerDate: nextDate,
+                      clientSignDate: nextDate,
+                      alphaSignDate: nextDate,
+                    });
+                  }}
                   placeholder="DD/MM/YYYY"
                   className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-medium"
                 />
+                <p className="text-[10px] text-teal-600 mt-1">
+                  Auto-reflects on Signatures&apos; Signing Date
+                </p>
               </div>
             </div>
 
@@ -2426,10 +2567,24 @@ export default function QuotationForm({
               </div>
 
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
-                <h4 className="text-xs font-bold text-slate-800 border-b border-slate-100 pb-2 flex items-center gap-1.5">
-                  <IndianRupee className="w-3.5 h-3.5 text-teal-600" />
-                  <span>Commercial Proposal Values</span>
-                </h4>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                  <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <IndianRupee className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Commercial Proposal Values</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={toggleAllBracketTotals}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold transition-all cursor-pointer border ${
+                      allBracketTotalsOn
+                        ? 'bg-teal-600 text-white border-teal-600 hover:bg-teal-700'
+                        : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${allBracketTotalsOn ? 'bg-emerald-300' : 'bg-slate-400'}`} />
+                    <span>All Bracket Totals: {allBracketTotalsOn ? 'ON' : 'OFF'}</span>
+                  </button>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
@@ -2445,6 +2600,7 @@ export default function QuotationForm({
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
                       Base / MRP Price (Not affected by discount)
                     </span>
+                    {renderBracketToggle('showElevatorTotalInBracket', elevatorMRPTotalWithGst)}
                   </div>
 
                   <div>
@@ -2490,6 +2646,12 @@ export default function QuotationForm({
                         ? `Stage 4 Special Total: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`
                         : `Total with GST: ₹${elevatorTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
+                    {renderBracketToggle(
+                      'showSpecialElevatorTotalInBracket',
+                      specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                        ? elevatorDiscountedTotalWithGst
+                        : elevatorTotalWithGst
+                    )}
                   </div>
 
                   {isStage3 && (
@@ -2632,7 +2794,7 @@ export default function QuotationForm({
             <div className="space-y-4 animate-fade-in">
               {/* Price Breakdown Banner */}
               <div className="bg-gradient-to-r from-teal-900 to-slate-900 text-white p-4 rounded-2xl shadow-sm space-y-2">
-                <div className="flex items-center justify-between text-xs text-teal-300 font-mono">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-teal-300 font-mono">
                   <span className="flex items-center gap-1.5 font-bold">
                     <span>COMMERCIAL SUMMARY</span>
                     {hasDiscounts && (
@@ -2641,7 +2803,22 @@ export default function QuotationForm({
                       </span>
                     )}
                   </span>
-                  <span>GST @ {data.gstRate || 18}%</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleAllBracketTotals}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-sans font-bold transition-all cursor-pointer border ${
+                        allBracketTotalsOn
+                          ? 'bg-teal-500 text-slate-950 border-teal-400 hover:bg-teal-400'
+                          : 'bg-slate-800 text-slate-300 border-slate-600 hover:bg-slate-700'
+                      }`}
+                      title="Switch all bracket totals ON or OFF together"
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${allBracketTotalsOn ? 'bg-slate-950' : 'bg-slate-400'}`} />
+                      <span>All Bracket Totals: {allBracketTotalsOn ? 'ON' : 'OFF'}</span>
+                    </button>
+                    <span>GST @ {data.gstRate || 18}%</span>
+                  </div>
                 </div>
                 <div className={`grid ${isCustomerScope ? 'grid-cols-2' : 'grid-cols-3'} gap-2 pt-1 border-t border-white/10 text-center`}>
                   <div>
@@ -2727,6 +2904,7 @@ export default function QuotationForm({
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
                       Standard MRP / Base Elevator Price (Page 5: Price — never discounted)
                     </span>
+                    {renderBracketToggle('showElevatorTotalInBracket', elevatorMRPTotalWithGst)}
                   </div>
 
                   <div>
@@ -2781,6 +2959,14 @@ export default function QuotationForm({
                         ? `Stage 4 Final Special Price: ₹${discountedSpecialElevatorPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')}) [Special ₹${specialElevatorPrice.toLocaleString('en-IN')} - Discount ₹${elevatorDiscountPrice.toLocaleString('en-IN')}]`
                         : `Special Price with GST: ₹${Math.round(specialElevatorPrice * gstMultiplier).toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
+                    {renderBracketToggle(
+                      'showSpecialElevatorTotalInBracket',
+                      (isStage3 || isStage4) && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                        ? elevatorDiscountedTotalWithGst
+                        : specialElevatorPrice > 0
+                        ? Math.round(specialElevatorPrice * gstMultiplier)
+                        : 0
+                    )}
                   </div>
 
                   {isStage3 && (
@@ -2929,6 +3115,7 @@ export default function QuotationForm({
                         ? 'Shaft Price is ₹0 — shown as None on PDF'
                         : 'Standard MRP / Base Shaft Price (Page 5: Shaft Price — never discounted)'}
                     </span>
+                    {renderBracketToggle('showShaftTotalInBracket', shaftMRPTotalWithGst)}
                   </div>
 
                   <div>
@@ -2983,6 +3170,14 @@ export default function QuotationForm({
                         ? `Stage 4 Final Special Shaft Price: ₹${discountedSpecialShaftPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')}) [Special Shaft ₹${specialShaftPrice.toLocaleString('en-IN')} - Discount ₹${shaftDiscountPrice.toLocaleString('en-IN')}]`
                         : `Special Shaft with GST: ₹${Math.round(specialShaftPrice * gstMultiplier).toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
+                    {renderBracketToggle(
+                      'showSpecialShaftTotalInBracket',
+                      (isStage3 || isStage4) && specialShaftPrice > 0 && shaftDiscountPrice > 0
+                        ? shaftDiscountedTotalWithGst
+                        : specialShaftPrice > 0
+                        ? Math.round(specialShaftPrice * gstMultiplier)
+                        : 0
+                    )}
                   </div>
 
                   {isStage3 && (
@@ -3429,8 +3624,11 @@ export default function QuotationForm({
                       type="text"
                       value={data.clientSignatoryName || data.clientName}
                       onChange={(e) => {
-                        updateField('clientSignatoryName', e.target.value);
-                        updateField('clientName', e.target.value);
+                        onChange({
+                          ...data,
+                          clientSignatoryName: e.target.value,
+                          clientName: e.target.value,
+                        });
                       }}
                       placeholder="e.g. Mr. Mohan George"
                       className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-medium"
@@ -3440,24 +3638,15 @@ export default function QuotationForm({
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">Acceptance Date:</label>
                     <input
                       type="text"
-                      value={data.clientSignDate || data.offerDate}
-                      onChange={(e) => {
-                        updateField('clientSignDate', e.target.value);
-                        updateField('offerDate', e.target.value);
-                      }}
+                      value={data.clientSignDate || data.offerDate || ''}
+                      onChange={(e) => updateField('clientSignDate', e.target.value)}
                       placeholder="e.g. 13/05/2026"
                       className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-medium"
                     />
                   </div>
 
-                  {/* Digital Client Signature Field */}
-                  <div className="pt-2.5 border-t border-slate-100">
-                    <DigitalSignaturePad
-                      value={data.clientSignature || ''}
-                      onChange={(sig) => updateField('clientSignature', sig)}
-                      signerName={data.clientSignatoryName || data.clientName}
-                    />
-                  </div>
+                  {/* Digital Client Signature Field (Yes / No) */}
+                  {renderDigitalSignatureSection()}
                 </div>
 
                 {/* Alpha Acceptance */}
@@ -3472,8 +3661,11 @@ export default function QuotationForm({
                       type="text"
                       value={data.alphaSignatoryName || data.representativeName}
                       onChange={(e) => {
-                        updateField('alphaSignatoryName', e.target.value);
-                        updateField('representativeName', e.target.value);
+                        onChange({
+                          ...data,
+                          alphaSignatoryName: e.target.value,
+                          representativeName: e.target.value,
+                        });
                       }}
                       placeholder="e.g. Thirunavukarasu"
                       className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-medium"
@@ -3483,11 +3675,8 @@ export default function QuotationForm({
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">Execution Date:</label>
                     <input
                       type="text"
-                      value={data.alphaSignDate || data.offerDate}
-                      onChange={(e) => {
-                        updateField('alphaSignDate', e.target.value);
-                        updateField('offerDate', e.target.value);
-                      }}
+                      value={data.alphaSignDate || data.offerDate || ''}
+                      onChange={(e) => updateField('alphaSignDate', e.target.value)}
                       placeholder="e.g. 13/05/2026"
                       className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-medium"
                     />
@@ -3571,7 +3760,7 @@ export default function QuotationForm({
                     <label className="block text-xs font-bold text-slate-700 mb-1">Signing Date:</label>
                     <input
                       type="text"
-                      value={data.clientSignDate}
+                      value={data.clientSignDate || data.offerDate || ''}
                       onChange={(e) => updateField('clientSignDate', e.target.value)}
                       placeholder="DD/MM/YYYY"
                       className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-medium"
@@ -3579,14 +3768,8 @@ export default function QuotationForm({
                   </div>
                 </div>
 
-                {/* Digital Client Signature Field */}
-                <div className="pt-2.5 border-t border-slate-100">
-                  <DigitalSignaturePad
-                    value={data.clientSignature || ''}
-                    onChange={(sig) => updateField('clientSignature', sig)}
-                    signerName={data.clientSignatoryName || data.clientName}
-                  />
-                </div>
+                {/* Digital Client Signature Field (Yes / No) */}
+                {renderDigitalSignatureSection()}
               </div>
 
               <div className="p-4 rounded-xl border border-slate-200 space-y-3 bg-slate-50/50">
@@ -3606,7 +3789,7 @@ export default function QuotationForm({
                     <label className="block text-xs font-bold text-slate-700 mb-1">Signing Date:</label>
                     <input
                       type="text"
-                      value={data.alphaSignDate}
+                      value={data.alphaSignDate || data.offerDate || ''}
                       onChange={(e) => updateField('alphaSignDate', e.target.value)}
                       placeholder="DD/MM/YYYY"
                       className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-medium"

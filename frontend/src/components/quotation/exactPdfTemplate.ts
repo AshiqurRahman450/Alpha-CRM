@@ -430,11 +430,30 @@ export function sanitizeProposalParagraphs(html: string, pageNum: number, data?:
     }
 
     // Page 9 client signature in Acceptance block
-    if (data?.clientSignature) {
-      const page9ClientSig = `<div class="page9-client-digital-sign" style="position:absolute;left:105px;top:920px;z-index:9500;pointer-events:none;"><img src="${data.clientSignature}" style="max-height:46px;max-width:150px;object-fit:contain;" alt="Client Signature" /></div>`;
+    const effectivePage9Sig = data?.enableDigitalSignature === false ? '' : data?.clientSignature;
+    if (effectivePage9Sig) {
+      const page9ClientSig = `<div class="page9-client-digital-sign" style="position:absolute;left:105px;top:920px;z-index:9500;pointer-events:none;"><img src="${effectivePage9Sig}" style="max-height:46px;max-width:150px;object-fit:contain;" alt="Client Signature" /></div>`;
       if (!updated.includes('page9-client-digital-sign')) {
         updated = updated.replace(/(<div class="t c32" style="z-index:5260;transform:matrix\(1,0,0,1,42\.66,946\.4\)">Signature:<\/div>)/, `$1\n${page9ClientSig}`);
       }
+    } else if (updated.includes('page9-client-digital-sign')) {
+      updated = updated.replace(/<div class="page9-client-digital-sign"[\s\S]*?<\/div>/g, '');
+    }
+
+    // Keep Page 9 Signing Dates synced with Offer Date / Signing Date
+    const resolvedClientSignDate = safeData.clientSignDate || safeData.offerDate;
+    if (resolvedClientSignDate) {
+      updated = updated.replace(
+        /(<div class="t c32" style="z-index:5251;transform:matrix\(1,0,0,1,42\.66,992\.09\)">)Date(?::[^<]*)?(<\/div>)/,
+        `$1Date: ${resolvedClientSignDate}$2`
+      );
+    }
+    const resolvedAlphaSignDate = safeData.alphaSignDate || safeData.offerDate;
+    if (resolvedAlphaSignDate) {
+      updated = updated.replace(
+        /(<div class="t c32" style="z-index:5288;transform:matrix\(1,0,0,1,410\.08,992\.09\)">)Date(?::[^<]*)?(<\/div>)/,
+        `$1Date: ${resolvedAlphaSignDate}$2`
+      );
     }
   }
 
@@ -1071,11 +1090,16 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
   const gstRate = safeData.gstRate !== undefined ? Number(safeData.gstRate) : 18;
   const gstMultiplier = 1 + gstRate / 100;
 
+  const showElvBracket = Boolean(safeData.showElevatorTotalInBracket);
+  const showSpecialElvBracket = Boolean(safeData.showSpecialElevatorTotalInBracket);
+  const showShaftBracket = Boolean(safeData.showShaftTotalInBracket);
+  const showSpecialShaftBracket = Boolean(safeData.showSpecialShaftTotalInBracket);
+
   const elvBasePrice = Math.max(0, Number(safeData.elevatorPrice || 0));
   const elvBaseTotalWithGst = Math.round(elvBasePrice * gstMultiplier);
   // Base Price row always displays the unaltered standard Elevator Price (discount applies ONLY to Special Price)
   const elvPriceDisplay = elvBasePrice > 0
-    ? `Rs. ${formatINR(elvBasePrice)} + ${gstRate}% GST (Rs. ${formatINR(elvBaseTotalWithGst)})`
+    ? `Rs. ${formatINR(elvBasePrice)} + ${gstRate}% GST${showElvBracket ? ` (Rs. ${formatINR(elvBaseTotalWithGst)})` : ''}`
     : 'None';
 
   const specialElvPrice = getEffectiveSpecialElevatorPrice(safeData);
@@ -1096,18 +1120,18 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
   const specialElvDisplay = showElvDiscountBreakdown
     ? `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Special Price: Rs. ${formatINR(specialElvPrice)}</div>` +
       `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Discount Price: - Rs. ${formatINR(elvDiscountAmount)}</div>` +
-      `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netSpecialElvAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(specialElvAfterDiscountWithGst)})</div>`
+      `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netSpecialElvAfterDiscount)} + ${gstRate}% GST${showSpecialElvBracket ? ` (Rs. ${formatINR(specialElvAfterDiscountWithGst)})` : ''}</div>`
     : isStage4 && hasElvDiscount
-    ? `Rs. ${formatINR(netSpecialElvAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(specialElvAfterDiscountWithGst)})`
+    ? `Rs. ${formatINR(netSpecialElvAfterDiscount)} + ${gstRate}% GST${showSpecialElvBracket ? ` (Rs. ${formatINR(specialElvAfterDiscountWithGst)})` : ''}`
     : specialElvPrice > 0
-    ? `Rs. ${formatINR(specialElvPrice)} + ${gstRate}% GST (Rs. ${formatINR(specialElvTotalWithGst)})`
+    ? `Rs. ${formatINR(specialElvPrice)} + ${gstRate}% GST${showSpecialElvBracket ? ` (Rs. ${formatINR(specialElvTotalWithGst)})` : ''}`
     : 'None';
 
   const shaftBasePrice = Math.max(0, Number(safeData.shaftPrice || 0));
   const shaftBaseTotalWithGst = Math.round(shaftBasePrice * gstMultiplier);
   // Base Shaft Price row always displays the unaltered standard Shaft Price (discount applies ONLY to Special Shaft Price)
   const shaftPriceDisplay = shaftBasePrice > 0
-    ? `Rs. ${formatINR(shaftBasePrice)} + ${gstRate}% GST (Rs. ${formatINR(shaftBaseTotalWithGst)})`
+    ? `Rs. ${formatINR(shaftBasePrice)} + ${gstRate}% GST${showShaftBracket ? ` (Rs. ${formatINR(shaftBaseTotalWithGst)})` : ''}`
     : 'None';
 
   const specialShaftPrice = getEffectiveSpecialShaftPrice(safeData);
@@ -1128,11 +1152,11 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
   const specialShaftDisplay = showShaftDiscountBreakdown
     ? `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Special Shaft Price: Rs. ${formatINR(specialShaftPrice)}</div>` +
       `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Discount Price: - Rs. ${formatINR(shaftDiscountAmount)}</div>` +
-      `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netSpecialShaftAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(specialShaftAfterDiscountWithGst)})</div>`
+      `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netSpecialShaftAfterDiscount)} + ${gstRate}% GST${showSpecialShaftBracket ? ` (Rs. ${formatINR(specialShaftAfterDiscountWithGst)})` : ''}</div>`
     : isStage4 && hasShaftDiscount
-    ? `Rs. ${formatINR(netSpecialShaftAfterDiscount)} + ${gstRate}% GST (Rs. ${formatINR(specialShaftAfterDiscountWithGst)})`
+    ? `Rs. ${formatINR(netSpecialShaftAfterDiscount)} + ${gstRate}% GST${showSpecialShaftBracket ? ` (Rs. ${formatINR(specialShaftAfterDiscountWithGst)})` : ''}`
     : specialShaftPrice > 0
-    ? `Rs. ${formatINR(specialShaftPrice)} + ${gstRate}% GST (Rs. ${formatINR(specialShaftTotalWithGst)})`
+    ? `Rs. ${formatINR(specialShaftPrice)} + ${gstRate}% GST${showSpecialShaftBracket ? ` (Rs. ${formatINR(specialShaftTotalWithGst)})` : ''}`
     : 'None';
 
   const cleanWarranty = (safeData.warranty && safeData.warranty.trim())
@@ -1253,7 +1277,8 @@ export function renderExactPdfPage(pageIdx: number, data?: QuotationData): strin
   const safeData = data || DEFAULT_QUOTATION_DATA;
   if (pageIdx === 9) {
     let html = buildPage10BillingShippingHtml(safeData);
-    const clientSignBlock = getClientSignatureHtml(safeData.clientSignature);
+    const effectiveClientSig = safeData.enableDigitalSignature === false ? '' : safeData.clientSignature;
+    const clientSignBlock = getClientSignatureHtml(effectiveClientSig);
     const clientBoxRegex = /<div class="client-signature-box"[\s\S]*?<\/span>\s*<\/div>/;
     if (clientBoxRegex.test(html)) {
       html = html.replace(clientBoxRegex, clientSignBlock);
@@ -1496,8 +1521,9 @@ export function renderExactPdfPage(pageIdx: number, data?: QuotationData): strin
     }
 
     // Client Signature on Page 9 in Acceptance block (centered inside the signature box)
-    if (safeData.clientSignature) {
-      const page9ClientSig = `<div class="page9-client-digital-sign" style="position:absolute;left:110px;top:923px;width:255px;height:48px;display:flex;align-items:center;justify-content:center;z-index:9500;pointer-events:none;"><img src="${safeData.clientSignature}" style="max-height:44px;max-width:240px;object-fit:contain;margin:auto;display:block;" alt="Client Signature" /></div>`;
+    const effectivePage9Sig = safeData.enableDigitalSignature === false ? '' : safeData.clientSignature;
+    if (effectivePage9Sig) {
+      const page9ClientSig = `<div class="page9-client-digital-sign" style="position:absolute;left:110px;top:923px;width:255px;height:48px;display:flex;align-items:center;justify-content:center;z-index:9500;pointer-events:none;"><img src="${effectivePage9Sig}" style="max-height:44px;max-width:240px;object-fit:contain;margin:auto;display:block;" alt="Client Signature" /></div>`;
       if (!html.includes('page9-client-digital-sign')) {
         html = html.replace(/(<div class="t c32" style="z-index:5260;transform:matrix\(1,0,0,1,42\.66,946\.4\)">Signature:<\/div>)/, `$1\n${page9ClientSig}`);
       }
@@ -1567,9 +1593,10 @@ export function renderExactPdfPage(pageIdx: number, data?: QuotationData): strin
   // Excluded from Page 1 (cover), Page 9 (acceptance), and Page 11 (back cover).
   if ((pageIdx >= 1 && pageIdx <= 7) || pageIdx === 9) {
     const page5SigStyle = 'position:absolute;right:50px;top:905px;z-index:9000;text-align:center;pointer-events:auto;';
+    const effectiveCornerSig = safeData.enableDigitalSignature === false ? '' : safeData.clientSignature;
     const clientSignBlock = pageIdx === 4
-      ? getClientSignatureHtml(safeData.clientSignature, page5SigStyle)
-      : getClientSignatureHtml(safeData.clientSignature);
+      ? getClientSignatureHtml(effectiveCornerSig, page5SigStyle)
+      : getClientSignatureHtml(effectiveCornerSig);
     const clientBoxRegex = /<div class="client-signature-box"[\s\S]*?<\/span>\s*<\/div>/;
     if (clientBoxRegex.test(html)) {
       html = html.replace(clientBoxRegex, clientSignBlock);

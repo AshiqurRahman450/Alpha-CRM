@@ -87,9 +87,22 @@ export function renderCirclePdfPage(pageIdx: number, data: QuotationData): strin
     const mrpPriceNum = elevatorPriceNum;
     const finalPriceNum = specialPriceNum > 0 ? netSpecialAfterDiscount : elevatorPriceNum;
     const gstPct = data.gstRate !== undefined ? data.gstRate : 18;
+    const gstMult = 1 + Number(gstPct) / 100;
+    const showMrpBracket = Boolean(data.showElevatorTotalInBracket);
+    const showFinalBracket = Boolean(data.showSpecialElevatorTotalInBracket);
+    const mrpTotalWithGst = Math.round(mrpPriceNum * gstMult);
+    const finalTotalWithGst = Math.round(finalPriceNum * gstMult);
 
-    html = replaceExactText(html, 'Rs. 13,00,000 + 18% GST', `Rs. ${formatINR(mrpPriceNum)} + ${gstPct}% GST`);
-    html = replaceExactText(html, 'Rs. 11,00,000 + 18% GST', `Rs. ${formatINR(finalPriceNum)} + ${gstPct}% GST`);
+    html = replaceExactText(
+      html,
+      'Rs. 13,00,000 + 18% GST',
+      `Rs. ${formatINR(mrpPriceNum)} + ${gstPct}% GST${showMrpBracket ? ` (Rs. ${formatINR(mrpTotalWithGst)})` : ''}`
+    );
+    html = replaceExactText(
+      html,
+      'Rs. 11,00,000 + 18% GST',
+      `Rs. ${formatINR(finalPriceNum)} + ${gstPct}% GST${showFinalBracket ? ` (Rs. ${formatINR(finalTotalWithGst)})` : ''}`
+    );
 
     if (data.deliveryTime) {
       html = replaceExactText(html, '120 days post confirmation on drawings and finishes', data.deliveryTime);

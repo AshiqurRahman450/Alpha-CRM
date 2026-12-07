@@ -522,7 +522,8 @@ export default function QuotationLivePdf({
     // Explicitly remove corner Client Signature block from Pages 1, 9, and 11
     if (pageNum && ((pageNum >= 2 && pageNum <= 8) || pageNum === 10) && updated) {
       const page5SigStyle = pageNum === 5 ? 'position:absolute;right:50px;top:905px;z-index:9000;text-align:center;pointer-events:auto;' : undefined;
-      const clientSignBlock = getClientSignatureHtml(data.clientSignature, page5SigStyle);
+      const effectiveClientSig = data.enableDigitalSignature === false ? '' : data.clientSignature;
+      const clientSignBlock = getClientSignatureHtml(effectiveClientSig, page5SigStyle);
       const clientBoxRegex = /<div class="client-signature-box"[\s\S]*?<\/span>\s*<\/div>/;
       if (clientBoxRegex.test(updated)) {
         updated = updated.replace(clientBoxRegex, clientSignBlock);
@@ -543,8 +544,9 @@ export default function QuotationLivePdf({
 
         // Page 9 main acceptance digital signature injection / cleanup (centered inside the signature cell)
     if (pageNum === 9 && updated) {
-      if (data.clientSignature) {
-        const page9ClientSig = `<div class="page9-client-digital-sign" style="position:absolute;left:110px;top:923px;width:255px;height:48px;display:flex;align-items:center;justify-content:center;z-index:9500;pointer-events:none;"><img src="${data.clientSignature}" style="max-height:44px;max-width:240px;object-fit:contain;margin:auto;display:block;" alt="Client Signature" /></div>`;
+      const effectivePage9Sig = data.enableDigitalSignature === false ? '' : data.clientSignature;
+      if (effectivePage9Sig) {
+        const page9ClientSig = `<div class="page9-client-digital-sign" style="position:absolute;left:110px;top:923px;width:255px;height:48px;display:flex;align-items:center;justify-content:center;z-index:9500;pointer-events:none;"><img src="${effectivePage9Sig}" style="max-height:44px;max-width:240px;object-fit:contain;margin:auto;display:block;" alt="Client Signature" /></div>`;
         if (!updated.includes('page9-client-digital-sign')) {
           updated = updated.replace(/(<div class="t c32" style="z-index:5260;transform:matrix\(1,0,0,1,42\.66,946\.4\)">Signature:<\/div>)/, `$1\n${page9ClientSig}`);
         } else {

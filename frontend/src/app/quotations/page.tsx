@@ -641,11 +641,29 @@ export default function QuotationCreatorPage() {
 
           if (!hasCountSeq || !parsed.offerNo || parsed.offerNo.includes('261026-131')) {
             const initCount = getCurrentQuotationCount();
+            const todayFormatted = getTodayDateParts().formattedDate;
             parsed.offerNo = formatAutomatedOfferNo(initCount, resolvedStage);
-            parsed.offerDate = getTodayDateParts().formattedDate;
+            parsed.offerDate = todayFormatted;
+            parsed.clientSignDate = todayFormatted;
+            parsed.alphaSignDate = todayFormatted;
             try {
               localStorage.setItem('alpha_quotation_draft', JSON.stringify(parsed));
             } catch {}
+          } else if (parsed.offerDate) {
+            let syncedDates = false;
+            if (!parsed.clientSignDate || parsed.clientSignDate === '26/10/2026') {
+              parsed.clientSignDate = parsed.offerDate;
+              syncedDates = true;
+            }
+            if (!parsed.alphaSignDate || parsed.alphaSignDate === '26/10/2026') {
+              parsed.alphaSignDate = parsed.offerDate;
+              syncedDates = true;
+            }
+            if (syncedDates) {
+              try {
+                localStorage.setItem('alpha_quotation_draft', JSON.stringify(parsed));
+              } catch {}
+            }
           }
 
           setData(parsed);
@@ -689,10 +707,13 @@ export default function QuotationCreatorPage() {
         // Default initial offer starting from count 1 with -1 stage suffix
         const initCount = getCurrentQuotationCount();
         const initialOffer = formatAutomatedOfferNo(initCount, 1);
+        const todayFormatted = getTodayDateParts().formattedDate;
         setData((prev) => ({
           ...prev,
           offerNo: initialOffer,
-          offerDate: getTodayDateParts().formattedDate,
+          offerDate: todayFormatted,
+          clientSignDate: todayFormatted,
+          alphaSignDate: todayFormatted,
           representativeName: user?.name || prev.representativeName,
           alphaSignatoryName: user?.name ? `For Alpha Elevators (${user.name})` : prev.alphaSignatoryName,
         }));

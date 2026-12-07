@@ -79,6 +79,10 @@ export interface QuotationData {
   specialShaftPrice?: number;
   shaftDiscountPrice?: number;
   shaftDiscountLocked?: boolean;
+  showElevatorTotalInBracket?: boolean;
+  showSpecialElevatorTotalInBracket?: boolean;
+  showShaftTotalInBracket?: boolean;
+  showSpecialShaftTotalInBracket?: boolean;
   gstRate: number; // percentage (e.g. 18)
   warranty: string;
   motorWarranty?: string;
@@ -108,6 +112,7 @@ export interface QuotationData {
   branch: string;
 
   // Signatures (Page 9)
+  enableDigitalSignature?: boolean;
   clientSignatoryName: string;
   clientSignDate: string;
   clientSignature?: string; // Digital signature image data URL / PNG
@@ -348,6 +353,10 @@ export const DEFAULT_QUOTATION_DATA: QuotationData = {
 
   elevatorPrice: 1600000,
   shaftPrice: 400000,
+  showElevatorTotalInBracket: false,
+  showSpecialElevatorTotalInBracket: false,
+  showShaftTotalInBracket: false,
+  showSpecialShaftTotalInBracket: false,
   gstRate: 18,
   warranty:
     'Lifetime- MOTOR WARRANTY, 5 years - manufacturing warranty + 1 Years Free Maintenance , 5 years Battery warranty ( 3 Years replaceable and 2 years service.',
@@ -369,11 +378,12 @@ export const DEFAULT_QUOTATION_DATA: QuotationData = {
   bankName: 'IDFC FIRST',
   branch: 'Anna Nagar Branch',
 
+  enableDigitalSignature: false,
   clientSignatoryName: 'Mr. Rathish Rajakumar',
-  clientSignDate: '26/10/2026',
+  clientSignDate: getTodayDateParts().formattedDate,
   clientSignature: '',
   alphaSignatoryName: 'For Alpha Elevators',
-  alphaSignDate: '26/10/2026',
+  alphaSignDate: getTodayDateParts().formattedDate,
   alphaSignature: '',
 };
 
