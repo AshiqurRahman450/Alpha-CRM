@@ -32,6 +32,7 @@ import {
   toWorkingDay,
   isWeekend,
   calculateCompleteDate,
+  countWorkingDays,
   DEFAULT_INSTALLATION_STAGES,
   generateInitialSchedule,
   cascadeScheduleUpdates,
@@ -222,19 +223,42 @@ export default function InstallationProgrammeTable({
     setInitStartDate(val);
     if (!val) return;
     const s = toWorkingDay(parseDateString(val));
-    const c = calculateCompleteDate(s, 2);
-    setInitCompleteDate(formatDateISO(c));
-    const generated = generateInitialSchedule(val);
-    setCustomPreviewStages(generated as any);
+    const sIso = formatDateISO(s);
+    const stage1 = customPreviewStages[0];
+    const stage1Duration =
+      stage1?.durationWorkingDays ||
+      (stage1?.startDate && stage1?.completeDate
+        ? countWorkingDays(parseDateString(stage1.startDate), parseDateString(stage1.completeDate))
+        : DEFAULT_INSTALLATION_STAGES[0].defaultWorkingDays) ||
+      2;
+    const c = calculateCompleteDate(s, stage1Duration);
+    const cIso = formatDateISO(c);
+    setInitCompleteDate(cIso);
+
+    if (customPreviewStages.length === 11) {
+      const cascaded = cascadeScheduleUpdates(
+        customPreviewStages as any,
+        customPreviewStages[0].stageKey || 'SHAFT_READINESS',
+        sIso,
+        cIso
+      );
+      setCustomPreviewStages(cascaded as any);
+    } else {
+      const generated = generateInitialSchedule(sIso);
+      setCustomPreviewStages(generated as any);
+    }
   };
 
   const handleInitCompleteDateChange = (val: string) => {
     setInitCompleteDate(val);
     if (!val || !initStartDate) return;
-    const base = generateInitialSchedule(initStartDate);
+    const base =
+      customPreviewStages.length === 11
+        ? customPreviewStages
+        : generateInitialSchedule(initStartDate);
     const cascaded = cascadeScheduleUpdates(
       base as any,
-      'SHAFT_READINESS',
+      base[0]?.stageKey || 'SHAFT_READINESS',
       initStartDate,
       val
     );
@@ -242,11 +266,49 @@ export default function InstallationProgrammeTable({
   };
 
   const handlePreviewStageDateChange = (index: number, field: 'startDate' | 'completeDate', val: string) => {
-    setCustomPreviewStages((prev) => {
-      const copy = [...prev];
-      copy[index] = { ...copy[index], [field]: val };
-      return copy;
-    });
+    if (!val || !customPreviewStages[index]) return;
+
+    const target = customPreviewStages[index];
+    const stageKey = target.stageKey || DEFAULT_INSTALLATION_STAGES[index]?.stageKey;
+    const defaultDuration = DEFAULT_INSTALLATION_STAGES[index]?.defaultWorkingDays || 1;
+    const existingDuration =
+      target.durationWorkingDays ||
+      (target.startDate && target.completeDate
+        ? countWorkingDays(parseDateString(target.startDate), parseDateString(target.completeDate))
+        : defaultDuration) ||
+      defaultDuration;
+
+    let nextStartStr = target.startDate;
+    let nextCompleteStr = target.completeDate;
+
+    if (field === 'startDate') {
+      const validStart = toWorkingDay(parseDateString(val));
+      const validComplete = calculateCompleteDate(validStart, existingDuration);
+      nextStartStr = formatDateISO(validStart);
+      nextCompleteStr = formatDateISO(validComplete);
+    } else {
+      const validStart = toWorkingDay(parseDateString(target.startDate || val));
+      let validComplete = toWorkingDay(parseDateString(val));
+      if (validComplete < validStart) {
+        validComplete = new Date(validStart);
+      }
+      nextStartStr = formatDateISO(validStart);
+      nextCompleteStr = formatDateISO(validComplete);
+    }
+
+    const cascaded = cascadeScheduleUpdates(
+      customPreviewStages as any,
+      stageKey,
+      nextStartStr,
+      nextCompleteStr
+    );
+
+    setCustomPreviewStages(cascaded as any);
+
+    if (index === 0 && cascaded[0]) {
+      setInitStartDate(cascaded[0].startDate);
+      setInitCompleteDate(cascaded[0].completeDate);
+    }
   };
 
   const handleInitializeSchedule = async () => {
@@ -262,7 +324,7 @@ export default function InstallationProgrammeTable({
       const res = await api.initializeInstallationStages(projectId, {
         installationStartDate: formatDateISO(safeStart),
         stage1CompleteDate: safeComplete ? formatDateISO(safeComplete) : undefined,
-        customStages: showCustomTable ? customPreviewStages : undefined,
+        customStages: customPreviewStages.length === 11 ? customPreviewStages : undefined,
       });
 
       if (res.data) {
@@ -1379,7 +1441,11 @@ export default function InstallationProgrammeTable({
                 </button>
 
                 {showCustomTable && (
-                  <div className="mt-3 border border-slate-200 rounded-2xl overflow-hidden text-xs">
+                  <div className="mt-3 space-y-2">
+                    <p className="text-[11px] text-sky-800 bg-sky-50/80 border border-sky-200/80 rounded-xl px-3 py-1.5">
+                      Changing any stage&apos;s Start or Complete date automatically updates all remaining stages to their next working dates (skipping Sat &amp; Sun).
+                    </p>
+                    <div className="border border-slate-200 rounded-2xl overflow-hidden text-xs">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-slate-100 text-slate-700 font-bold text-[11px] border-b border-slate-200">
@@ -1414,6 +1480,7 @@ export default function InstallationProgrammeTable({
                         ))}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 )}
               </div>

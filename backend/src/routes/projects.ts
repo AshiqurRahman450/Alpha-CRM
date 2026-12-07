@@ -35,6 +35,7 @@ import { dispatchWhatsAppGroupWelcomeMessage, resolveShouldSendWelcomeMessage } 
 import {
   generateInitialSchedule,
   cascadeScheduleUpdates,
+  countWorkingDays,
   formatDateDisplay,
   parseDateString,
   toWorkingDay,
@@ -4005,14 +4006,20 @@ projectRouter.post(
         stages = customStages.map((s: any, idx: number) => {
           const sKey = s.stageKey || DEFAULT_INSTALLATION_STAGES[idx]?.stageKey || `STAGE_${idx + 1}`;
           const prev = existingMap.get(sKey) || {};
+          const startDateObj = toWorkingDay(parseDateString(s.startDate));
+          let completeDateObj = toWorkingDay(parseDateString(s.completeDate));
+          if (completeDateObj < startDateObj) {
+            completeDateObj = new Date(startDateObj);
+          }
           return {
             ...prev,
             slNo: s.slNo || idx + 1,
             stageKey: sKey,
             stageName: s.stageName || DEFAULT_INSTALLATION_STAGES[idx]?.stageName || `Stage ${idx + 1}`,
-            startDate: formatDateISO(toWorkingDay(parseDateString(s.startDate))),
-            completeDate: formatDateISO(toWorkingDay(parseDateString(s.completeDate))),
-            status: s.status || prev.status || (idx === 0 ? 'IN_PROGRESS' : 'PENDING'),
+            startDate: formatDateISO(startDateObj),
+            completeDate: formatDateISO(completeDateObj),
+            durationWorkingDays: countWorkingDays(startDateObj, completeDateObj),
+            status: prev.status || s.status || (idx === 0 ? 'IN_PROGRESS' : 'PENDING'),
             delayReason: s.delayReason ?? prev.delayReason ?? null,
             delayNotes: s.delayNotes ?? prev.delayNotes ?? '',
           };
