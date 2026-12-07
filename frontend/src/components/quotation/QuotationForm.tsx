@@ -792,7 +792,16 @@ export default function QuotationForm({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onChange(DEFAULT_QUOTATION_DATA);
+                  const loggedInName = (currentUser?.name || '').trim();
+                  onChange({
+                    ...DEFAULT_QUOTATION_DATA,
+                    ...(loggedInName
+                      ? {
+                          representativeName: loggedInName,
+                          alphaSignatoryName: `For Alpha Elevators (${loggedInName})`,
+                        }
+                      : {}),
+                  });
                 }}
                 className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold flex items-center gap-1 transition-colors border border-slate-700 cursor-pointer"
                 title="Reset all fields to sample proposal defaults"
@@ -3659,7 +3668,10 @@ export default function QuotationForm({
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">Authorized Representative / BDM:</label>
                     <input
                       type="text"
-                      value={data.alphaSignatoryName || data.representativeName}
+                      value={
+                        data.alphaSignatoryName ||
+                        (currentUser?.name ? `For Alpha Elevators (${currentUser.name})` : data.representativeName)
+                      }
                       onChange={(e) => {
                         onChange({
                           ...data,
@@ -3667,9 +3679,14 @@ export default function QuotationForm({
                           representativeName: e.target.value,
                         });
                       }}
-                      placeholder="e.g. Thirunavukarasu"
+                      placeholder="For Alpha Elevators"
                       className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-medium"
                     />
+                    {currentUser?.name && (
+                      <p className="text-[10px] text-teal-600 mt-1">
+                        Auto-reflects logged-in user ({currentUser.name})
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">Execution Date:</label>
@@ -3779,11 +3796,19 @@ export default function QuotationForm({
                     <label className="block text-xs font-bold text-slate-700 mb-1">Alpha Representative Name:</label>
                     <input
                       type="text"
-                      value={data.alphaSignatoryName}
+                      value={
+                        data.alphaSignatoryName ||
+                        (currentUser?.name ? `For Alpha Elevators (${currentUser.name})` : '')
+                      }
                       onChange={(e) => updateField('alphaSignatoryName', e.target.value)}
                       placeholder="For Alpha Elevators"
                       className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-medium"
                     />
+                    {currentUser?.name && (
+                      <p className="text-[10px] text-teal-600 mt-1">
+                        Auto-reflects logged-in user ({currentUser.name})
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Signing Date:</label>

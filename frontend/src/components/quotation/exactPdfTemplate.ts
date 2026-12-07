@@ -440,6 +440,22 @@ export function sanitizeProposalParagraphs(html: string, pageNum: number, data?:
       updated = updated.replace(/<div class="page9-client-digital-sign"[\s\S]*?<\/div>/g, '');
     }
 
+    // Keep Page 9 Signatory Names synced with Client / Alpha Representative Name
+    const resolvedClientSignName = safeData.clientSignatoryName || safeData.clientName;
+    if (resolvedClientSignName) {
+      updated = updated.replace(
+        /(<div class="t c32" style="z-index:5255;transform:matrix\(1,0,0,1,42\.66,903\.38\)">)Name:[^<]*(<\/div>)/,
+        `$1Name: ${resolvedClientSignName}$2`
+      );
+    }
+    const resolvedAlphaSignName = safeData.alphaSignatoryName || safeData.representativeName;
+    if (resolvedAlphaSignName) {
+      updated = updated.replace(
+        /(<div class="t c32" style="z-index:5292;transform:matrix\(1,0,0,1,410\.08,903\.38\)">)Name:[^<]*(<\/div>)/,
+        `$1Name: ${resolvedAlphaSignName}$2`
+      );
+    }
+
     // Keep Page 9 Signing Dates synced with Offer Date / Signing Date
     const resolvedClientSignDate = safeData.clientSignDate || safeData.offerDate;
     if (resolvedClientSignDate) {

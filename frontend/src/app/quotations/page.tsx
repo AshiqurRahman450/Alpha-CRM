@@ -165,8 +165,12 @@ export default function QuotationCreatorPage() {
             const effSpecialShaft = Number(loaded.specialShaftPrice ?? prev.specialShaftPrice ?? 0);
             const effElvDisc = Number(loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice ?? 0);
             const effShaftDisc = Number(loaded.shaftDiscountPrice ?? prev.shaftDiscountPrice ?? 0);
+            const loggedInAlpha = currentUser?.name?.trim()
+              ? `For Alpha Elevators (${currentUser.name.trim()})`
+              : '';
             return {
               ...loaded,
+              ...(loggedInAlpha ? { alphaSignatoryName: loggedInAlpha } : {}),
               specialElevatorPrice: loaded.specialElevatorPrice ?? prev.specialElevatorPrice,
               specialShaftPrice: loaded.specialShaftPrice ?? prev.specialShaftPrice,
               elevatorDiscountPrice: loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice,
@@ -224,8 +228,12 @@ export default function QuotationCreatorPage() {
 
         if (match && match.data) {
           const newOfferNo = getSuffixedOfferNo(target, currentStage);
+          const loggedInAlpha = currentUser?.name?.trim()
+            ? `For Alpha Elevators (${currentUser.name.trim()})`
+            : '';
           setData({
             ...match.data,
+            ...(loggedInAlpha ? { alphaSignatoryName: loggedInAlpha } : {}),
             offerNo: newOfferNo,
           });
           if (match.customerPhone) {
@@ -242,8 +250,12 @@ export default function QuotationCreatorPage() {
       const res = await api.quotations.getByOfferNo(target);
       if (res?.success && res.data?.data) {
         const newOfferNo = getSuffixedOfferNo(target, currentStage);
+        const loggedInAlpha = currentUser?.name?.trim()
+          ? `For Alpha Elevators (${currentUser.name.trim()})`
+          : '';
         setData({
           ...res.data.data,
+          ...(loggedInAlpha ? { alphaSignatoryName: loggedInAlpha } : {}),
           offerNo: newOfferNo,
         });
         if (res.data.customerPhone) {
@@ -586,6 +598,36 @@ export default function QuotationCreatorPage() {
   useEffect(() => {
     const user = getStoredUser();
     setCurrentUser(user);
+    const getAlphaSignatoryForUser = (u: any) => {
+      const name = (u?.name || '').trim();
+      return name ? `For Alpha Elevators (${name})` : '';
+    };
+    const initialLoggedInName = (user?.name || '').trim();
+    const initialAlphaSignatory = getAlphaSignatoryForUser(user);
+
+    // Refresh authoritative logged-in user from backend and reflect login name in Alpha Representative Name
+    api
+      .getCurrentUser()
+      .then((res: any) => {
+        const freshUser = res?.user;
+        const freshName = (freshUser?.name || '').trim();
+        if (freshUser && freshName) {
+          setCurrentUser(freshUser);
+          const freshAlphaSignatory = `For Alpha Elevators (${freshName})`;
+          setData((prev) => {
+            if (prev.alphaSignatoryName === freshAlphaSignatory) return prev;
+            const updated = {
+              ...prev,
+              alphaSignatoryName: freshAlphaSignatory,
+            };
+            try {
+              localStorage.setItem('alpha_quotation_draft', JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+        }
+      })
+      .catch(() => {});
 
     // Check URL query parameters for direct loading from BDM Pipeline
     let loadedFromQuery = false;
@@ -604,8 +646,10 @@ export default function QuotationCreatorPage() {
               const loadedData = res.data.data;
               const resolvedStage = targetStage || res.data.stage || 1;
               const suffixedOffer = getSuffixedOfferNo(queryOfferNo, resolvedStage);
+              const latestAlpha = getAlphaSignatoryForUser(getStoredUser()) || initialAlphaSignatory;
               setData({
                 ...loadedData,
+                ...(latestAlpha ? { alphaSignatoryName: latestAlpha } : {}),
                 offerNo: suffixedOffer,
               });
               setCurrentStage(resolvedStage);
@@ -666,6 +710,13 @@ export default function QuotationCreatorPage() {
             }
           }
 
+          if (initialAlphaSignatory && parsed.alphaSignatoryName !== initialAlphaSignatory) {
+            parsed.alphaSignatoryName = initialAlphaSignatory;
+            try {
+              localStorage.setItem('alpha_quotation_draft', JSON.stringify(parsed));
+            } catch {}
+          }
+
           setData(parsed);
           if (parsed.customerPhone) {
             setWhatsAppPhone(parsed.customerPhone);
@@ -714,8 +765,8 @@ export default function QuotationCreatorPage() {
           offerDate: todayFormatted,
           clientSignDate: todayFormatted,
           alphaSignDate: todayFormatted,
-          representativeName: user?.name || prev.representativeName,
-          alphaSignatoryName: user?.name ? `For Alpha Elevators (${user.name})` : prev.alphaSignatoryName,
+          representativeName: initialLoggedInName || prev.representativeName,
+          alphaSignatoryName: initialAlphaSignatory || prev.alphaSignatoryName,
         }));
       }
     }
