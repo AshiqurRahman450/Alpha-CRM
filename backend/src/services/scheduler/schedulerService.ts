@@ -391,6 +391,40 @@ export function generateProjectUpdateText(
 
   let text = APPROVED_MILESTONE_TEMPLATES[templateKey] || APPROVED_MILESTONE_TEMPLATES.SITE_VISIT_COMPLETED;
 
+  // Individual Vehicle transport format for Material in Transit / Material Dispatched templates
+  if (
+    project?.transportMode === 'INDIVIDUAL_VEHICLE' &&
+    (templateKey === 'MATERIAL_IN_TRANSIT' || templateKey === 'MATERIAL_DISPATCHED_PM')
+  ) {
+    const vehicleNo = project?.vehicleNumber?.trim() || 'PENDING';
+    const transporterName = project?.transporterName?.trim() || 'Transporter';
+    const gstLine = project?.transporterGstNumber?.trim()
+      ? `\nGST Number: ${project.transporterGstNumber.trim()}`
+      : '';
+    const panLine = project?.transporterPanNumber?.trim()
+      ? `\nPAN Number: ${project.transporterPanNumber.trim()}`
+      : '';
+
+    if (templateKey === 'MATERIAL_IN_TRANSIT') {
+      text =
+        `Dear Sir/Madam,\n\n` +
+        `Your elevator material is currently in transit via Individual Vehicle.\n` +
+        `Vehicle Number: ${vehicleNo}\n` +
+        `Transporter Name: ${transporterName}${gstLine}${panLine}\n` +
+        `The consignment is on schedule. Our site team will contact you shortly to coordinate the site arrival and unloading.\n\n` +
+        `Regards,\nAlpha Elevators Team`;
+    } else {
+      text =
+        `Dear Sir/Madam,\n\n` +
+        `Your elevator material has been dispatched through Individual Vehicle.\n` +
+        `Vehicle Number: ${vehicleNo}\n` +
+        `Transporter Name: ${transporterName}${gstLine}${panLine}\n` +
+        `We will keep you updated on the delivery status.\n` +
+        `Note: Kindly ensure proper space and access for safe unloading and material storage.\n\n` +
+        `Regards,\nAlpha Elevators Team`;
+    }
+  }
+
   // Substitute interval days into production stage templates if interval is not 15 days
   const intervalDays = project?.whatsapp?.intervalDays || project?.updateFrequencyDays || 15;
   const intervalText =
@@ -1309,7 +1343,10 @@ export async function sendEscalationMatrixToProjectGroup(projectId: any): Promis
 
       // Immediately follow with "Customer Project Journey" message
       try {
-        const trackingNumber = project.trackingNumber || project.vrlLrNumber || '[Tracking Number]';
+        const trackingNumber =
+          project.transportMode === 'INDIVIDUAL_VEHICLE' && project.vehicleNumber
+            ? `${project.vehicleNumber}${project.transporterName ? ` (${project.transporterName})` : ''}`
+            : project.trackingNumber || project.vrlLrNumber || '[Tracking Number]';
 
         const journeyText =
           `Alpha Elevators – Customer Project Journey\n` +

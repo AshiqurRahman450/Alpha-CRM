@@ -217,7 +217,9 @@ export default function ProjectsPage() {
       const projectCode = String(p.projectId || '').toLowerCase();
       const siteAddress = String(p.siteAddress || customer.address || customer.city || '').toLowerCase();
       const liftModel = String(p.liftModel || '').toLowerCase();
-      const tracking = String(p.vrlLrNumber || p.trackingNumber || '').toLowerCase();
+      const tracking = String(
+        p.vrlLrNumber || p.trackingNumber || `${p.vehicleNumber || ''} ${p.transporterName || ''}`
+      ).toLowerCase();
       const whatsappGroup = String(p.whatsappGroupId || p.whatsappGroupName || '').toLowerCase();
 
       return (
@@ -507,7 +509,18 @@ export default function ProjectsPage() {
 
                       {isLogisticsOrInspector ? (
                         <td className="py-4 px-4">
-                          {p.vrlLrNumber || p.trackingNumber ? (
+                          {p.transportMode === 'INDIVIDUAL_VEHICLE' && (p.vehicleNumber || p.transporterName) ? (
+                            <div className="space-y-0.5">
+                              <span className="font-mono text-xs font-bold text-sky-800 bg-sky-50 px-2 py-0.5 rounded border border-sky-200 inline-block">
+                                {p.vehicleNumber || 'Individual Vehicle'}
+                              </span>
+                              {p.transporterName && (
+                                <div className="text-[10px] text-slate-500 font-medium truncate max-w-[160px]">
+                                  {p.transporterName}
+                                </div>
+                              )}
+                            </div>
+                          ) : p.vrlLrNumber || p.trackingNumber ? (
                             <span className="font-mono text-xs font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
                               {p.vrlLrNumber || p.trackingNumber}
                             </span>

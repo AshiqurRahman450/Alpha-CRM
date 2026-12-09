@@ -1793,8 +1793,15 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
         });
       }
       if (req.body.projectExecutive !== undefined) project.projectExecutive = req.body.projectExecutive;
+      if (req.body.transportMode === 'VRL' || req.body.transportMode === 'INDIVIDUAL_VEHICLE') {
+        project.transportMode = req.body.transportMode;
+      }
       if (req.body.vrlLrNumber !== undefined) project.vrlLrNumber = req.body.vrlLrNumber;
       if (req.body.trackingNumber !== undefined) project.trackingNumber = req.body.trackingNumber;
+      if (req.body.vehicleNumber !== undefined) project.vehicleNumber = req.body.vehicleNumber;
+      if (req.body.transporterName !== undefined) project.transporterName = req.body.transporterName;
+      if (req.body.transporterGstNumber !== undefined) project.transporterGstNumber = req.body.transporterGstNumber;
+      if (req.body.transporterPanNumber !== undefined) project.transporterPanNumber = req.body.transporterPanNumber;
       if (req.body.notes !== undefined) project.notes = req.body.notes;
       if (req.body.projectStatus && LOGISTICS_ALLOWED_STAGES.includes(req.body.projectStatus)) {
         project.projectStatus = req.body.projectStatus;
@@ -1968,7 +1975,18 @@ projectRouter.patch('/:id/amc', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT
  */
 projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'LOGISTICS', 'LOGISTICS_TL', 'SITE_INSPECTOR'), async (req: AuthRequest, res: Response) => {
   try {
-    const { status, notes, vrlLrNumber, trackingNumber, productionTimelineDays } = req.body;
+    const {
+      status,
+      notes,
+      vrlLrNumber,
+      trackingNumber,
+      transportMode,
+      vehicleNumber,
+      transporterName,
+      transporterGstNumber,
+      transporterPanNumber,
+      productionTimelineDays,
+    } = req.body;
     let project: any = null;
     if (Types.ObjectId.isValid(req.params.id)) {
       project = await Project.findById(req.params.id);
@@ -2049,10 +2067,23 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
     if (notes) {
       project.notes = notes;
     }
-    if (vrlLrNumber || trackingNumber) {
-      const tracking = String(vrlLrNumber || trackingNumber).trim();
-      project.vrlLrNumber = tracking;
-      project.trackingNumber = tracking;
+    if (transportMode === 'INDIVIDUAL_VEHICLE') {
+      project.transportMode = 'INDIVIDUAL_VEHICLE';
+      project.vehicleNumber = vehicleNumber ? String(vehicleNumber).trim().toUpperCase() : '';
+      project.transporterName = transporterName ? String(transporterName).trim() : '';
+      project.transporterGstNumber = transporterGstNumber ? String(transporterGstNumber).trim().toUpperCase() : '';
+      project.transporterPanNumber = transporterPanNumber ? String(transporterPanNumber).trim().toUpperCase() : '';
+      project.vrlLrNumber = '';
+      project.trackingNumber = '';
+    } else if (transportMode === 'VRL' || vrlLrNumber || trackingNumber) {
+      if (transportMode === 'VRL') {
+        project.transportMode = 'VRL';
+      }
+      if (vrlLrNumber || trackingNumber) {
+        const tracking = String(vrlLrNumber || trackingNumber).trim();
+        project.vrlLrNumber = tracking;
+        project.trackingNumber = tracking;
+      }
     }
 
     // Mark the clicked/completed stage as Done with executedDate
@@ -2136,14 +2167,30 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
           ? `Production in progress completed (Done) and project moved to Readiness Payment.`
           : completedStage === 'ENGINEERING'
             ? `Production Payment completed (Done) and project moved to Production in progress. Stage 1 Production Update scheduled in ${intervalDays <= 0.003 ? '2 minutes' : intervalDays <= 0.025 ? '30 minutes' : intervalDays < 0.1 ? '1 hour' : intervalDays >= 1.24 && intervalDays <= 1.26 ? '30 hours' : `${intervalDays} days`}.`
+            : completedStage === 'MATERIAL_IN_TRANSIT' && project.transportMode === 'INDIVIDUAL_VEHICLE' && project.vehicleNumber
+              ? `Material in transit completed (Done) and moved to Pre Site Visit. Individual Vehicle: ${project.vehicleNumber}${project.transporterName ? ` (${project.transporterName})` : ''}${project.transporterGstNumber ? `, GST: ${project.transporterGstNumber}` : ''}${project.transporterPanNumber ? `, PAN: ${project.transporterPanNumber}` : ''}. ${notes ? `Note: ${notes}` : ''}`
             : completedStage === 'MATERIAL_IN_TRANSIT' && project.vrlLrNumber
               ? `Material in transit completed (Done) and moved to Pre Site Visit. VRL Tracking No: ${project.vrlLrNumber}. ${notes ? `Note: ${notes}` : ''}`
+              : (completedStage === 'DISPATCH' || completedStage === 'MATERIAL_DISPATCHED') && project.transportMode === 'INDIVIDUAL_VEHICLE' && project.vehicleNumber
+                ? `Material ready to Dispatch completed (Done) and moved to Material in transit. Individual Vehicle: ${project.vehicleNumber}${project.transporterName ? ` (${project.transporterName})` : ''}. ${notes ? `Note: ${notes}` : ''}`
               : (completedStage === 'DISPATCH' || completedStage === 'MATERIAL_DISPATCHED') && project.vrlLrNumber
                 ? `Material ready to Dispatch completed (Done) and moved to Material in transit. VRL Tracking No: ${project.vrlLrNumber}. ${notes ? `Note: ${notes}` : ''}`
                 : `Stage ${completedStage} marked Done and project moved from ${prevStatus} to ${effectiveStatus}. ${notes ? `Note: ${notes}` : ''}`,
       userId: req.user?._id,
       userName: req.user?.name,
-      metadata: { previousStatus: prevStatus, completedStage, newStatus: effectiveStatus, intervalDays, vrlLrNumber: project.vrlLrNumber, productionTimelineDays: project.productionTimelineDays },
+      metadata: {
+        previousStatus: prevStatus,
+        completedStage,
+        newStatus: effectiveStatus,
+        intervalDays,
+        transportMode: project.transportMode,
+        vrlLrNumber: project.vrlLrNumber,
+        vehicleNumber: project.vehicleNumber,
+        transporterName: project.transporterName,
+        transporterGstNumber: project.transporterGstNumber,
+        transporterPanNumber: project.transporterPanNumber,
+        productionTimelineDays: project.productionTimelineDays,
+      },
     });
 
     // Milestone update messages directly inside WhatsApp group via Web Bot!
@@ -2313,6 +2360,10 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       resultMsg = `Drawing & Cabin Approved (Done)! Stage moved to Production Payment, 2 WhatsApp messages sent to group (${days} days delivery timeline), and follow-up scheduled for 2 days later.`;
     } else if (status === 'MANUFACTURING' || status === 'PRODUCTION_IN_PROGRESS') {
       resultMsg = `Stage updated to Production in progress. Automated Stage 1 Production Update scheduled in ${intervalDays <= 0.003 ? '2 minutes' : intervalDays <= 0.025 ? '30 minutes' : intervalDays < 0.1 ? '1 hour' : intervalDays >= 1.24 && intervalDays <= 1.26 ? '30 hours' : `${intervalDays} days`}.`;
+    } else if (status === 'MATERIAL_IN_TRANSIT' && project.transportMode === 'INDIVIDUAL_VEHICLE' && project.vehicleNumber && groupMessageDispatched) {
+      resultMsg = `Stage updated to Material in transit! Individual Vehicle (${project.vehicleNumber}${project.transporterName ? ` - ${project.transporterName}` : ''}) attached and template message posted directly inside WhatsApp group!`;
+    } else if (status === 'MATERIAL_IN_TRANSIT' && project.transportMode === 'INDIVIDUAL_VEHICLE' && project.vehicleNumber) {
+      resultMsg = `Stage updated to Material in transit with Individual Vehicle: ${project.vehicleNumber}${project.transporterName ? ` (${project.transporterName})` : ''}.`;
     } else if (status === 'MATERIAL_IN_TRANSIT' && project.vrlLrNumber && groupMessageDispatched) {
       resultMsg = `Stage updated to Material in transit! VRL Tracking No (${project.vrlLrNumber}) attached and template message posted directly inside WhatsApp group!`;
     } else if (status === 'MATERIAL_IN_TRANSIT' && project.vrlLrNumber) {

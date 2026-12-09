@@ -47,9 +47,19 @@ export function formatProjectStatus(status: string): string {
   return status.replace(/_/g, ' ');
 }
 
+export interface DispatchTransportData {
+  transportMode: 'VRL' | 'INDIVIDUAL_VEHICLE';
+  vrlLrNumber?: string;
+  trackingNumber?: string;
+  vehicleNumber?: string;
+  transporterName?: string;
+  transporterGstNumber?: string;
+  transporterPanNumber?: string;
+}
+
 interface TimelineProps {
   currentStatus: string;
-  onStatusChange?: (newStatus: string, trackingNumber?: string, productionTimelineDays?: number) => Promise<void> | void;
+  onStatusChange?: (newStatus: string, trackingData?: string | DispatchTransportData, productionTimelineDays?: number) => Promise<void> | void;
   isEditable?: boolean;
   stageDates?: Record<string, { scheduleDate?: string | null; executedDate?: string | null; scheduleTime?: string | null }>;
   onDateChange?: (stageKey: string, type: 'scheduleDate' | 'executedDate', date: string, time?: string) => Promise<void> | void;
@@ -64,6 +74,11 @@ interface TimelineProps {
   whatsappGroupName?: string;
   vrlLrNumber?: string;
   trackingNumber?: string;
+  transportMode?: 'VRL' | 'INDIVIDUAL_VEHICLE';
+  vehicleNumber?: string;
+  transporterName?: string;
+  transporterGstNumber?: string;
+  transporterPanNumber?: string;
   productionTimelineDays?: number;
   orderValue?: number;
   totalPaid?: number;
@@ -91,6 +106,11 @@ export default function Timeline({
   whatsappGroupName,
   vrlLrNumber,
   trackingNumber,
+  transportMode,
+  vehicleNumber,
+  transporterName,
+  transporterGstNumber,
+  transporterPanNumber,
   productionTimelineDays = 60,
   orderValue = 0,
   totalPaid = 0,
@@ -123,7 +143,12 @@ export default function Timeline({
     }
   }, [isLogistics, initiallyOpenInstallation, currentUserRole, isLogisticsTL]);
   const [showVrlAlertModal, setShowVrlAlertModal] = React.useState<boolean>(false);
+  const [dispatchMode, setDispatchMode] = React.useState<'VRL' | 'INDIVIDUAL_VEHICLE'>('VRL');
   const [vrlTrackingInput, setVrlTrackingInput] = React.useState<string>('');
+  const [vehicleNumberInput, setVehicleNumberInput] = React.useState<string>('');
+  const [transporterNameInput, setTransporterNameInput] = React.useState<string>('');
+  const [transporterGstInput, setTransporterGstInput] = React.useState<string>('');
+  const [transporterPanInput, setTransporterPanInput] = React.useState<string>('');
   const [vrlInputError, setVrlInputError] = React.useState<string>('');
   const [isSubmittingDispatch, setIsSubmittingDispatch] = React.useState<boolean>(false);
   const [vrlTargetStage, setVrlTargetStage] = React.useState<string>('MATERIAL_IN_TRANSIT');
@@ -245,17 +270,50 @@ export default function Timeline({
 
   const handleConfirmVrlDispatch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const trimmed = vrlTrackingInput.trim();
-    if (!trimmed) {
-      setVrlInputError('Please enter a valid VRL Tracking Number to proceed.');
-      return;
+
+    let payload: DispatchTransportData;
+    if (dispatchMode === 'INDIVIDUAL_VEHICLE') {
+      const cleanVehicle = vehicleNumberInput.trim().toUpperCase();
+      const cleanTransporter = transporterNameInput.trim();
+      const cleanGst = transporterGstInput.trim().toUpperCase();
+      const cleanPan = transporterPanInput.trim().toUpperCase();
+
+      if (!cleanVehicle) {
+        setVrlInputError('Please enter a valid Vehicle Number to proceed.');
+        return;
+      }
+      if (!cleanTransporter) {
+        setVrlInputError('Please enter the Transporter Name to proceed.');
+        return;
+      }
+
+      payload = {
+        transportMode: 'INDIVIDUAL_VEHICLE',
+        vehicleNumber: cleanVehicle,
+        transporterName: cleanTransporter,
+        transporterGstNumber: cleanGst || '',
+        transporterPanNumber: cleanPan || '',
+        vrlLrNumber: '',
+        trackingNumber: '',
+      };
+    } else {
+      const trimmed = vrlTrackingInput.trim();
+      if (!trimmed) {
+        setVrlInputError('Please enter a valid VRL Tracking Number to proceed.');
+        return;
+      }
+      payload = {
+        transportMode: 'VRL',
+        vrlLrNumber: trimmed,
+        trackingNumber: trimmed,
+      };
     }
 
     try {
       setIsSubmittingDispatch(true);
       setVrlInputError('');
       if (onStatusChange) {
-        await onStatusChange(vrlTargetStage || 'MATERIAL_IN_TRANSIT', trimmed);
+        await onStatusChange(vrlTargetStage || 'MATERIAL_IN_TRANSIT', payload);
       }
       setShowVrlAlertModal(false);
     } catch (err: any) {
@@ -446,9 +504,18 @@ export default function Timeline({
                     }
 
                     if (stage.key === 'MATERIAL_IN_TRANSIT') {
-                      // Material in transit stage: first get the VRL Tracking No through alert pop-up
+                      // Material in transit stage: get VRL Tracking No or Individual Vehicle details through alert pop-up
+                      const resolvedMode: 'VRL' | 'INDIVIDUAL_VEHICLE' =
+                        transportMode === 'INDIVIDUAL_VEHICLE' || (vehicleNumber && !vrlLrNumber && !trackingNumber)
+                          ? 'INDIVIDUAL_VEHICLE'
+                          : 'VRL';
                       setVrlTargetStage('MATERIAL_IN_TRANSIT');
+                      setDispatchMode(resolvedMode);
                       setVrlTrackingInput(vrlLrNumber || trackingNumber || '');
+                      setVehicleNumberInput(vehicleNumber || '');
+                      setTransporterNameInput(transporterName || '');
+                      setTransporterGstInput(transporterGstNumber || '');
+                      setTransporterPanInput(transporterPanNumber || '');
                       setVrlInputError('');
                       setShowVrlAlertModal(true);
                       return;
@@ -802,11 +869,11 @@ export default function Timeline({
           aria-labelledby="vrl-modal-title"
         >
           <div 
-            className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200/90 overflow-hidden transform transition-all animate-in zoom-in-95 duration-200"
+            className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200/90 overflow-hidden transform transition-all animate-in zoom-in-95 duration-200 max-h-[92vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header with High-Visibility Alert Gradient */}
-            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 p-5 text-white relative">
+            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 p-5 text-white relative shrink-0">
               <div className="flex items-center justify-between">
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/20 backdrop-blur-md text-[11px] font-black tracking-wider uppercase">
                   <AlertTriangle className="w-3.5 h-3.5" />
@@ -829,17 +896,19 @@ export default function Timeline({
                 </div>
                 <div>
                   <h3 id="vrl-modal-title" className="text-base font-extrabold text-white leading-snug">
-                    Enter VRL Tracking Number
+                    {dispatchMode === 'INDIVIDUAL_VEHICLE'
+                      ? 'Enter Individual Vehicle Details'
+                      : 'Enter VRL Tracking Number'}
                   </h3>
                   <p className="text-xs text-amber-100 font-medium">
-                    Material in Transit & Official WhatsApp Template Message
+                    Material in Transit &amp; Official WhatsApp Template Message
                   </p>
                 </div>
               </div>
             </div>
 
             {/* Modal Body */}
-            <form onSubmit={handleConfirmVrlDispatch} className="p-5 md:p-6 space-y-4">
+            <form onSubmit={handleConfirmVrlDispatch} className="p-5 md:p-6 space-y-4 overflow-y-auto">
               {/* Project & Group metadata strip */}
               <div className="bg-slate-50 rounded-2xl p-3 border border-slate-200/80 flex items-center justify-between text-xs">
                 <div>
@@ -855,47 +924,180 @@ export default function Timeline({
                 </div>
               </div>
 
-              {/* Informational context */}
-              <p className="text-xs text-slate-600 leading-relaxed">
-                When advancing to <strong className="text-slate-900">Material in transit</strong>, elevator materials are en route via <strong className="text-slate-900">VRL Logistics</strong>. Please enter the tracking number below to attach it to this project and dispatch the approved WhatsApp template to the group.
-              </p>
-
-              {/* Input Field */}
+              {/* Transport Mode Selector: VRL vs Individual Vehicle */}
               <div className="space-y-1.5">
-                <label htmlFor="vrl-tracking-input" className="block text-xs font-bold text-slate-800">
-                  VRL Tracking / LR Number <span className="text-rose-500">*</span>
+                <label className="block text-xs font-bold text-slate-800">
+                  Select Dispatch Transport Mode:
                 </label>
-                <div className="relative">
-                  <input
-                    id="vrl-tracking-input"
-                    type="text"
-                    autoFocus
-                    value={vrlTrackingInput}
-                    onChange={(e) => {
-                      setVrlTrackingInput(e.target.value);
-                      if (vrlInputError) setVrlInputError('');
-                    }}
-                    placeholder="e.g. VRL-BLR-987654 or 123456789"
-                    className="w-full px-4 py-3 bg-white border border-slate-300 rounded-2xl text-slate-900 font-mono text-sm tracking-wide focus:outline-none focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 transition-all placeholder:text-slate-400 shadow-2xs"
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl border border-slate-200">
+                  <button
+                    type="button"
                     disabled={isSubmittingDispatch}
-                  />
-                  {vrlTrackingInput && !isSubmittingDispatch && (
-                    <button
-                      type="button"
-                      onClick={() => setVrlTrackingInput('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1.5 py-0.5 rounded-md hover:bg-slate-100"
-                    >
-                      Clear
-                    </button>
-                  )}
+                    onClick={() => {
+                      setDispatchMode('VRL');
+                      setVrlInputError('');
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                      dispatchMode === 'VRL'
+                        ? 'bg-amber-500 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <Truck className="w-4 h-4 shrink-0" />
+                    <span>VRL</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmittingDispatch}
+                    onClick={() => {
+                      setDispatchMode('INDIVIDUAL_VEHICLE');
+                      setVrlInputError('');
+                    }}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                      dispatchMode === 'INDIVIDUAL_VEHICLE'
+                        ? 'bg-sky-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                    }`}
+                  >
+                    <PackageCheck className="w-4 h-4 shrink-0" />
+                    <span>Individual Vehicle</span>
+                  </button>
                 </div>
-                {vrlInputError && (
-                  <p className="text-xs text-rose-600 font-semibold flex items-center gap-1.5 mt-1 bg-rose-50 border border-rose-200/80 px-3 py-1.5 rounded-xl">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{vrlInputError}</span>
-                  </p>
-                )}
               </div>
+
+              {dispatchMode === 'VRL' ? (
+                <>
+                  {/* Informational context */}
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    When advancing to <strong className="text-slate-900">Material in transit</strong>, elevator materials are en route via <strong className="text-slate-900">VRL Logistics</strong>. Please enter the tracking number below to attach it to this project and dispatch the approved WhatsApp template to the group.
+                  </p>
+
+                  {/* Normal VRL Input Field */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="vrl-tracking-input" className="block text-xs font-bold text-slate-800">
+                      VRL Tracking / LR Number <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="vrl-tracking-input"
+                        type="text"
+                        autoFocus
+                        value={vrlTrackingInput}
+                        onChange={(e) => {
+                          setVrlTrackingInput(e.target.value);
+                          if (vrlInputError) setVrlInputError('');
+                        }}
+                        placeholder="e.g. VRL-BLR-987654 or 123456789"
+                        className="w-full px-4 py-3 bg-white border border-slate-300 rounded-2xl text-slate-900 font-mono text-sm tracking-wide focus:outline-none focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 transition-all placeholder:text-slate-400 shadow-2xs"
+                        disabled={isSubmittingDispatch}
+                      />
+                      {vrlTrackingInput && !isSubmittingDispatch && (
+                        <button
+                          type="button"
+                          onClick={() => setVrlTrackingInput('')}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1.5 py-0.5 rounded-md hover:bg-slate-100"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Individual Vehicle Informational context */}
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Enter the <strong className="text-slate-900">Individual Vehicle</strong> dispatch details below (GST Number and PAN Number are optional if available). These details will be attached to the project and included in the WhatsApp transit update.
+                  </p>
+
+                  {/* 4 Individual Fields */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-sky-50/50 border border-sky-200/80 rounded-2xl p-3.5">
+                    <div className="space-y-1">
+                      <label htmlFor="vehicle-number-input" className="block text-xs font-bold text-slate-800">
+                        Vehicle Number <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        id="vehicle-number-input"
+                        type="text"
+                        autoFocus
+                        value={vehicleNumberInput}
+                        onChange={(e) => {
+                          setVehicleNumberInput(e.target.value.toUpperCase());
+                          if (vrlInputError) setVrlInputError('');
+                        }}
+                        placeholder="e.g. TN 01 AB 1234"
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 font-mono text-xs uppercase tracking-wide focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-all placeholder:text-slate-400 placeholder:normal-case"
+                        disabled={isSubmittingDispatch}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="transporter-name-input" className="block text-xs font-bold text-slate-800">
+                        Transporter Name <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        id="transporter-name-input"
+                        type="text"
+                        value={transporterNameInput}
+                        onChange={(e) => {
+                          setTransporterNameInput(e.target.value);
+                          if (vrlInputError) setVrlInputError('');
+                        }}
+                        placeholder="e.g. Sri Murugan Transports"
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-all placeholder:text-slate-400"
+                        disabled={isSubmittingDispatch}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="transporter-gst-input" className="flex items-center justify-between text-xs font-bold text-slate-800">
+                        <span>GST Number</span>
+                        <span className="text-[10px] font-semibold text-slate-400">If available</span>
+                      </label>
+                      <input
+                        id="transporter-gst-input"
+                        type="text"
+                        value={transporterGstInput}
+                        onChange={(e) => {
+                          setTransporterGstInput(e.target.value.toUpperCase());
+                          if (vrlInputError) setVrlInputError('');
+                        }}
+                        placeholder="e.g. 33AABCU9603R1ZM"
+                        maxLength={15}
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 font-mono text-xs uppercase tracking-wide focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-all placeholder:text-slate-400 placeholder:normal-case"
+                        disabled={isSubmittingDispatch}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="transporter-pan-input" className="flex items-center justify-between text-xs font-bold text-slate-800">
+                        <span>PAN Number</span>
+                        <span className="text-[10px] font-semibold text-slate-400">If available</span>
+                      </label>
+                      <input
+                        id="transporter-pan-input"
+                        type="text"
+                        value={transporterPanInput}
+                        onChange={(e) => {
+                          setTransporterPanInput(e.target.value.toUpperCase());
+                          if (vrlInputError) setVrlInputError('');
+                        }}
+                        placeholder="e.g. AABCU9603R"
+                        maxLength={10}
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-slate-900 font-mono text-xs uppercase tracking-wide focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500 transition-all placeholder:text-slate-400 placeholder:normal-case"
+                        disabled={isSubmittingDispatch}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {vrlInputError && (
+                <p className="text-xs text-rose-600 font-semibold flex items-center gap-1.5 bg-rose-50 border border-rose-200/80 px-3 py-1.5 rounded-xl">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{vrlInputError}</span>
+                </p>
+              )}
 
               {/* WhatsApp Template Message Live Preview */}
               <div className="space-y-1.5 pt-1">
@@ -907,16 +1109,49 @@ export default function Timeline({
                   <span className="text-[10px] text-slate-400 font-mono">MATERIAL_IN_TRANSIT</span>
                 </div>
                 <div className="bg-emerald-50/70 border border-emerald-200/90 rounded-2xl p-3.5 text-xs text-slate-800 space-y-2 relative shadow-2xs font-sans">
-                  <div className="text-emerald-950 leading-relaxed whitespace-pre-line">
-                    Dear Sir/Madam,
-                    {'\n\n'}Your elevator material is currently in transit via VRL Logistics.
-                    {'\n'}VRL Tracking No.:{' '}
-                    <span className="font-mono font-bold bg-amber-200/80 text-amber-950 px-1.5 py-0.5 rounded border border-amber-300 inline-block">
-                      {vrlTrackingInput.trim() || '[Tracking Number]'}
-                    </span>
-                    {'\n'}The consignment is on schedule. Our site team will contact you shortly to coordinate the site arrival and unloading.
-                    {'\n\n'}Regards,{'\n'}Alpha Elevators Team
-                  </div>
+                  {dispatchMode === 'VRL' ? (
+                    <div className="text-emerald-950 leading-relaxed whitespace-pre-line">
+                      Dear Sir/Madam,
+                      {'\n\n'}Your elevator material is currently in transit via VRL Logistics.
+                      {'\n'}VRL Tracking No.:{' '}
+                      <span className="font-mono font-bold bg-amber-200/80 text-amber-950 px-1.5 py-0.5 rounded border border-amber-300 inline-block">
+                        {vrlTrackingInput.trim() || '[Tracking Number]'}
+                      </span>
+                      {'\n'}The consignment is on schedule. Our site team will contact you shortly to coordinate the site arrival and unloading.
+                      {'\n\n'}Regards,{'\n'}Alpha Elevators Team
+                    </div>
+                  ) : (
+                    <div className="text-emerald-950 leading-relaxed whitespace-pre-line">
+                      Dear Sir/Madam,
+                      {'\n\n'}Your elevator material is currently in transit via Individual Vehicle.
+                      {'\n'}Vehicle Number:{' '}
+                      <span className="font-mono font-bold bg-sky-200/80 text-sky-950 px-1.5 py-0.5 rounded border border-sky-300 inline-block">
+                        {vehicleNumberInput.trim() || '[Vehicle Number]'}
+                      </span>
+                      {'\n'}Transporter Name:{' '}
+                      <span className="font-bold bg-sky-100 text-sky-950 px-1.5 py-0.5 rounded border border-sky-200 inline-block">
+                        {transporterNameInput.trim() || '[Transporter Name]'}
+                      </span>
+                      {transporterGstInput.trim() && (
+                        <>
+                          {'\n'}GST Number:{' '}
+                          <span className="font-mono font-bold bg-slate-200/80 text-slate-900 px-1.5 py-0.5 rounded inline-block">
+                            {transporterGstInput.trim()}
+                          </span>
+                        </>
+                      )}
+                      {transporterPanInput.trim() && (
+                        <>
+                          {'\n'}PAN Number:{' '}
+                          <span className="font-mono font-bold bg-slate-200/80 text-slate-900 px-1.5 py-0.5 rounded inline-block">
+                            {transporterPanInput.trim()}
+                          </span>
+                        </>
+                      )}
+                      {'\n'}The consignment is on schedule. Our site team will contact you shortly to coordinate the site arrival and unloading.
+                      {'\n\n'}Regards,{'\n'}Alpha Elevators Team
+                    </div>
+                  )}
                   <div className="text-[10px] text-emerald-700/80 text-right font-medium">
                     ✓✓ Automated Group Delivery
                   </div>

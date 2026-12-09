@@ -1194,7 +1194,17 @@ export const api = {
     id: string,
     status: string,
     notes?: string,
-    trackingData?: { vrlLrNumber?: string; trackingNumber?: string } | string,
+    trackingData?:
+      | {
+          transportMode?: 'VRL' | 'INDIVIDUAL_VEHICLE';
+          vrlLrNumber?: string;
+          trackingNumber?: string;
+          vehicleNumber?: string;
+          transporterName?: string;
+          transporterGstNumber?: string;
+          transporterPanNumber?: string;
+        }
+      | string,
     productionTimelineDays?: number
   ) => {
     const NEXT_STAGE_AFTER_CLICK: Record<string, string> = {
@@ -1217,11 +1227,17 @@ export const api = {
     };
     const payload: any = { status, notes };
     if (typeof trackingData === 'string') {
+      payload.transportMode = 'VRL';
       payload.vrlLrNumber = trackingData;
       payload.trackingNumber = trackingData;
     } else if (trackingData) {
-      if (trackingData.vrlLrNumber) payload.vrlLrNumber = trackingData.vrlLrNumber;
-      if (trackingData.trackingNumber) payload.trackingNumber = trackingData.trackingNumber;
+      if (trackingData.transportMode) payload.transportMode = trackingData.transportMode;
+      if (trackingData.vrlLrNumber !== undefined) payload.vrlLrNumber = trackingData.vrlLrNumber;
+      if (trackingData.trackingNumber !== undefined) payload.trackingNumber = trackingData.trackingNumber;
+      if (trackingData.vehicleNumber !== undefined) payload.vehicleNumber = trackingData.vehicleNumber;
+      if (trackingData.transporterName !== undefined) payload.transporterName = trackingData.transporterName;
+      if (trackingData.transporterGstNumber !== undefined) payload.transporterGstNumber = trackingData.transporterGstNumber;
+      if (trackingData.transporterPanNumber !== undefined) payload.transporterPanNumber = trackingData.transporterPanNumber;
     }
     if (productionTimelineDays !== undefined) {
       payload.productionTimelineDays = productionTimelineDays;

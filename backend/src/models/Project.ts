@@ -68,6 +68,11 @@ export interface IProject extends Document {
   drawingOriginalName?: string;
   vrlLrNumber?: string;
   trackingNumber?: string;
+  transportMode?: 'VRL' | 'INDIVIDUAL_VEHICLE';
+  vehicleNumber?: string;
+  transporterName?: string;
+  transporterGstNumber?: string;
+  transporterPanNumber?: string;
 
   // AMC / Warranty Fields (from approved quotation or manual entry at Handover Customers)
   amcWarranty?: string;
@@ -401,6 +406,27 @@ const ProjectSchema = new Schema<IProject>(
       trim: true,
     },
     trackingNumber: {
+      type: String,
+      trim: true,
+    },
+    transportMode: {
+      type: String,
+      enum: ['VRL', 'INDIVIDUAL_VEHICLE'],
+      default: 'VRL',
+    },
+    vehicleNumber: {
+      type: String,
+      trim: true,
+    },
+    transporterName: {
+      type: String,
+      trim: true,
+    },
+    transporterGstNumber: {
+      type: String,
+      trim: true,
+    },
+    transporterPanNumber: {
       type: String,
       trim: true,
     },

@@ -160,9 +160,23 @@ export default function ProjectDetailPage() {
     }
   }, [projectId]);
 
-  const handleStatusChange = async (newStatus: string, trackingNumber?: string, productionTimelineDays?: number) => {
+  const handleStatusChange = async (
+    newStatus: string,
+    trackingData?:
+      | string
+      | {
+          transportMode: 'VRL' | 'INDIVIDUAL_VEHICLE';
+          vrlLrNumber?: string;
+          trackingNumber?: string;
+          vehicleNumber?: string;
+          transporterName?: string;
+          transporterGstNumber?: string;
+          transporterPanNumber?: string;
+        },
+    productionTimelineDays?: number
+  ) => {
     try {
-      const res = await api.updateProjectStatus(projectId, newStatus, undefined, trackingNumber, productionTimelineDays);
+      const res = await api.updateProjectStatus(projectId, newStatus, undefined, trackingData, productionTimelineDays);
       const completedIdx = STAGES_ORDER.findIndex((s) => s.key === newStatus);
       const nextStageLabel =
         newStatus !== 'TESTING' && completedIdx !== -1 && completedIdx + 1 < STAGES_ORDER.length
@@ -170,13 +184,24 @@ export default function ProjectDetailPage() {
           : formatProjectStatus(newStatus);
       const completedLabel = formatProjectStatus(newStatus);
 
+      const transportSummary =
+        typeof trackingData === 'string'
+          ? trackingData
+            ? `VRL Tracking No (${trackingData})`
+            : ''
+          : trackingData?.transportMode === 'INDIVIDUAL_VEHICLE' && trackingData.vehicleNumber
+          ? `Individual Vehicle (${trackingData.vehicleNumber}${trackingData.transporterName ? ` - ${trackingData.transporterName}` : ''})`
+          : trackingData?.vrlLrNumber || trackingData?.trackingNumber
+          ? `VRL Tracking No (${trackingData.vrlLrNumber || trackingData.trackingNumber})`
+          : '';
+
       if (newStatus === 'CUSTOMER_APPROVAL') {
         const days = productionTimelineDays || projectData?.project?.productionTimelineDays || 60;
         toast.success(`Drawing and Cabin Approved (Done)! Stage moved to ${nextStageLabel} & 2 WhatsApp messages dispatched to group (${days} days delivery timeline).`, { duration: 6000 });
       } else if (res && res.groupMessageDispatched) {
         toast.success(
-          trackingNumber
-            ? `${completedLabel} marked Done & moved to ${nextStageLabel}! VRL Tracking No (${trackingNumber}) attached and WhatsApp update dispatched.`
+          transportSummary
+            ? `${completedLabel} marked Done & moved to ${nextStageLabel}! ${transportSummary} attached and WhatsApp update dispatched.`
             : `${completedLabel} marked Done & moved to ${nextStageLabel}! Automated WhatsApp update dispatched inside group.`
         );
       } else if (res && res.groupMessageError) {
@@ -458,13 +483,33 @@ export default function ProjectDetailPage() {
               DELIVERY: {new Date(project.expectedDeliveryDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
             </div>
 
-            {/* VRL Tracking Badge if available */}
-            {(project.vrlLrNumber || project.trackingNumber) && (
+            {/* Dispatch / Logistics Tracking Badge if available */}
+            {project.transportMode === 'INDIVIDUAL_VEHICLE' && (project.vehicleNumber || project.transporterName) ? (
+              <div className="px-4 py-2 bg-sky-50 text-sky-900 border border-sky-200 rounded-2xl text-xs font-bold flex flex-wrap items-center gap-x-2 gap-y-0.5 shadow-2xs">
+                <Truck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                <span>
+                  Vehicle: <strong className="font-mono">{project.vehicleNumber || '-'}</strong>
+                </span>
+                {project.transporterName && (
+                  <span className="text-sky-700 font-semibold">• {project.transporterName}</span>
+                )}
+                {project.transporterGstNumber && (
+                  <span className="text-[10px] bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono">
+                    GST: {project.transporterGstNumber}
+                  </span>
+                )}
+                {project.transporterPanNumber && (
+                  <span className="text-[10px] bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono">
+                    PAN: {project.transporterPanNumber}
+                  </span>
+                )}
+              </div>
+            ) : (project.vrlLrNumber || project.trackingNumber) ? (
               <div className="px-4 py-2 bg-sky-50 text-sky-800 border border-sky-200 rounded-2xl text-xs font-bold flex items-center gap-1.5 shadow-2xs">
                 <Truck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                 <span>VRL: <strong className="font-mono">{project.vrlLrNumber || project.trackingNumber}</strong></span>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -543,6 +588,11 @@ export default function ProjectDetailPage() {
           customerPhone={customer?.phone}
           whatsappGroupName={project.whatsappGroupName || project.whatsapp?.groupName}
           vrlLrNumber={project.vrlLrNumber || project.trackingNumber}
+          transportMode={project.transportMode}
+          vehicleNumber={project.vehicleNumber}
+          transporterName={project.transporterName}
+          transporterGstNumber={project.transporterGstNumber}
+          transporterPanNumber={project.transporterPanNumber}
           productionTimelineDays={project.productionTimelineDays || 60}
           orderValue={project.orderValue}
           totalPaid={project.totalPaid}

@@ -59,8 +59,13 @@ export default function EditProjectModal({
     afterInstallationPercent: '0',
     projectStatus: 'PAYMENT_RECEIVED',
     projectExecutive: '',
+    transportMode: 'VRL' as 'VRL' | 'INDIVIDUAL_VEHICLE',
     vrlLrNumber: '',
     trackingNumber: '',
+    vehicleNumber: '',
+    transporterName: '',
+    transporterGstNumber: '',
+    transporterPanNumber: '',
     updateFrequencyDays: '20',
     whatsappGroupId: '',
     sendWelcomeMessage: true,
@@ -118,8 +123,16 @@ export default function EditProjectModal({
         afterInstallationPercent: project.afterInstallationPercent !== undefined ? String(project.afterInstallationPercent) : '0',
         projectStatus: project.projectStatus || 'PAYMENT_RECEIVED',
         projectExecutive: project.projectExecutive || '',
+        transportMode:
+          project.transportMode === 'INDIVIDUAL_VEHICLE' || (project.vehicleNumber && !project.vrlLrNumber && !project.trackingNumber)
+            ? 'INDIVIDUAL_VEHICLE'
+            : 'VRL',
         vrlLrNumber: project.vrlLrNumber || project.trackingNumber || '',
         trackingNumber: project.trackingNumber || project.vrlLrNumber || '',
+        vehicleNumber: project.vehicleNumber || '',
+        transporterName: project.transporterName || '',
+        transporterGstNumber: project.transporterGstNumber || '',
+        transporterPanNumber: project.transporterPanNumber || '',
         updateFrequencyDays: String(project.updateFrequencyDays || 20),
         whatsappGroupId: project.whatsappGroupId || '',
         sendWelcomeMessage: project.whatsapp?.autoWelcomeEnabled !== undefined ? Boolean(project.whatsapp.autoWelcomeEnabled) : true,
@@ -175,11 +188,17 @@ export default function EditProjectModal({
     if (currentUser?.role === 'LOGISTICS' || currentUser?.role === 'LOGISTICS_TL') {
       try {
         setSubmitting(true);
+        const isIndVehicle = formData.transportMode === 'INDIVIDUAL_VEHICLE';
         const logisticsPayload = {
           projectStatus: formData.projectStatus,
           projectExecutive: formData.projectExecutive ? formData.projectExecutive.trim() : '',
-          vrlLrNumber: formData.vrlLrNumber ? formData.vrlLrNumber.trim() : '',
-          trackingNumber: formData.vrlLrNumber ? formData.vrlLrNumber.trim() : '',
+          transportMode: formData.transportMode,
+          vrlLrNumber: isIndVehicle ? '' : (formData.vrlLrNumber ? formData.vrlLrNumber.trim() : ''),
+          trackingNumber: isIndVehicle ? '' : (formData.vrlLrNumber ? formData.vrlLrNumber.trim() : ''),
+          vehicleNumber: isIndVehicle ? formData.vehicleNumber.trim().toUpperCase() : '',
+          transporterName: isIndVehicle ? formData.transporterName.trim() : '',
+          transporterGstNumber: isIndVehicle ? formData.transporterGstNumber.trim().toUpperCase() : '',
+          transporterPanNumber: isIndVehicle ? formData.transporterPanNumber.trim().toUpperCase() : '',
           notes: formData.notes ? formData.notes.trim() : '',
         };
         const res = await api.updateProject(project._id, logisticsPayload);
@@ -233,8 +252,35 @@ export default function EditProjectModal({
         afterInstallationPercent: Number(formData.afterInstallationPercent || 0),
         projectStatus: formData.projectStatus,
         projectExecutive: formData.projectExecutive ? formData.projectExecutive.trim() : undefined,
-        vrlLrNumber: formData.vrlLrNumber ? formData.vrlLrNumber.trim() : undefined,
-        trackingNumber: formData.vrlLrNumber ? formData.vrlLrNumber.trim() : undefined,
+        transportMode: formData.transportMode,
+        vrlLrNumber:
+          formData.transportMode === 'INDIVIDUAL_VEHICLE'
+            ? ''
+            : formData.vrlLrNumber
+            ? formData.vrlLrNumber.trim()
+            : undefined,
+        trackingNumber:
+          formData.transportMode === 'INDIVIDUAL_VEHICLE'
+            ? ''
+            : formData.vrlLrNumber
+            ? formData.vrlLrNumber.trim()
+            : undefined,
+        vehicleNumber:
+          formData.transportMode === 'INDIVIDUAL_VEHICLE'
+            ? formData.vehicleNumber.trim().toUpperCase()
+            : '',
+        transporterName:
+          formData.transportMode === 'INDIVIDUAL_VEHICLE'
+            ? formData.transporterName.trim()
+            : '',
+        transporterGstNumber:
+          formData.transportMode === 'INDIVIDUAL_VEHICLE'
+            ? formData.transporterGstNumber.trim().toUpperCase()
+            : '',
+        transporterPanNumber:
+          formData.transportMode === 'INDIVIDUAL_VEHICLE'
+            ? formData.transporterPanNumber.trim().toUpperCase()
+            : '',
         updateFrequencyDays: Number(formData.updateFrequencyDays || 20),
         whatsappGroupId: formData.whatsappGroupId ? formData.whatsappGroupId.trim() : undefined,
         sendWelcomeMessage: Boolean(formData.sendWelcomeMessage),
@@ -337,19 +383,106 @@ export default function EditProjectModal({
               </p>
             </div>
 
-            {/* VRL Tracking No */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <Truck className="w-4 h-4 text-sky-600" />
-                <span>VRL LR / Logistics Tracking Number</span>
-              </label>
-              <input
-                type="text"
-                value={formData.vrlLrNumber}
-                onChange={(e) => updateField('vrlLrNumber', e.target.value)}
-                placeholder="e.g. VRL-9823412"
-                className="w-full p-3 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono"
-              />
+            {/* Transport Mode & Tracking Details */}
+            <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <Truck className="w-4 h-4 text-sky-600" />
+                  <span>Transport Mode</span>
+                </label>
+                <div className="inline-flex bg-white p-0.5 rounded-xl border border-slate-200 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateField('transportMode', 'VRL')}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      formData.transportMode === 'VRL'
+                        ? 'bg-amber-500 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    VRL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateField('transportMode', 'INDIVIDUAL_VEHICLE')}
+                    className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      formData.transportMode === 'INDIVIDUAL_VEHICLE'
+                        ? 'bg-sky-600 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Individual Vehicle
+                  </button>
+                </div>
+              </div>
+
+              {formData.transportMode === 'VRL' ? (
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    VRL LR / Logistics Tracking Number
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.vrlLrNumber}
+                    onChange={(e) => updateField('vrlLrNumber', e.target.value)}
+                    placeholder="e.g. VRL-9823412"
+                    className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Vehicle Number
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.vehicleNumber}
+                      onChange={(e) => updateField('vehicleNumber', e.target.value.toUpperCase())}
+                      placeholder="e.g. TN 01 AB 1234"
+                      className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Transporter Name
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.transporterName}
+                      onChange={(e) => updateField('transporterName', e.target.value)}
+                      placeholder="e.g. Sri Murugan Transports"
+                      className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      GST Number <span className="text-[10px] font-normal text-slate-400">(If available)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.transporterGstNumber}
+                      onChange={(e) => updateField('transporterGstNumber', e.target.value.toUpperCase())}
+                      placeholder="e.g. 33AABCU9603R1ZM"
+                      maxLength={15}
+                      className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      PAN Number <span className="text-[10px] font-normal text-slate-400">(If available)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.transporterPanNumber}
+                      onChange={(e) => updateField('transporterPanNumber', e.target.value.toUpperCase())}
+                      placeholder="e.g. AABCU9603R"
+                      maxLength={10}
+                      className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono uppercase"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Notes */}
@@ -761,18 +894,105 @@ export default function EditProjectModal({
               />
             </div>
 
-            <div>
-              <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center gap-1">
-                <Truck className="w-3.5 h-3.5 text-sky-600" />
-                <span>VRL LR / Tracking No:</span>
-              </label>
-              <input
-                type="text"
-                value={formData.vrlLrNumber}
-                onChange={(e) => updateField('vrlLrNumber', e.target.value)}
-                placeholder="e.g. VRL-9823412"
-                className="w-full p-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono"
-              />
+            <div className="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                  <Truck className="w-3.5 h-3.5 text-sky-600" />
+                  <span>Transport Mode:</span>
+                </label>
+                <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateField('transportMode', 'VRL')}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      formData.transportMode === 'VRL'
+                        ? 'bg-amber-500 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    VRL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateField('transportMode', 'INDIVIDUAL_VEHICLE')}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                      formData.transportMode === 'INDIVIDUAL_VEHICLE'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Individual Vehicle
+                  </button>
+                </div>
+              </div>
+
+              {formData.transportMode === 'VRL' ? (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    VRL LR / Tracking No:
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.vrlLrNumber}
+                    onChange={(e) => updateField('vrlLrNumber', e.target.value)}
+                    placeholder="e.g. VRL-9823412"
+                    className="w-full p-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Vehicle Number:
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.vehicleNumber}
+                      onChange={(e) => updateField('vehicleNumber', e.target.value.toUpperCase())}
+                      placeholder="e.g. TN 01 AB 1234"
+                      className="w-full p-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Transporter Name:
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.transporterName}
+                      onChange={(e) => updateField('transporterName', e.target.value)}
+                      placeholder="e.g. Sri Murugan Transports"
+                      className="w-full p-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      GST Number <span className="text-[10px] font-normal text-slate-400">(If available)</span>:
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.transporterGstNumber}
+                      onChange={(e) => updateField('transporterGstNumber', e.target.value.toUpperCase())}
+                      placeholder="e.g. 33AABCU9603R1ZM"
+                      maxLength={15}
+                      className="w-full p-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      PAN Number <span className="text-[10px] font-normal text-slate-400">(If available)</span>:
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.transporterPanNumber}
+                      onChange={(e) => updateField('transporterPanNumber', e.target.value.toUpperCase())}
+                      placeholder="e.g. AABCU9603R"
+                      maxLength={10}
+                      className="w-full p-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 font-mono uppercase"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
