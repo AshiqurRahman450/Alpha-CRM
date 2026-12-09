@@ -24,6 +24,8 @@ interface QuotationLivePdfProps {
   onSaveContent?: () => void;
   onResetContent?: () => void;
   savedPages?: { [pageNum: number]: string };
+  onPageEdited?: (pageNum: number) => void;
+  renderVersion?: number;
 }
 
 export default function QuotationLivePdf({
@@ -35,6 +37,8 @@ export default function QuotationLivePdf({
   onSaveContent: externalOnSaveContent,
   onResetContent: externalOnResetContent,
   savedPages: externalSavedPages,
+  onPageEdited,
+  renderVersion = 0,
 }: QuotationLivePdfProps) {
   const isCircle = data.templateType === 'circle';
   const pages = isCircle ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -973,20 +977,26 @@ export default function QuotationLivePdf({
           ` }} />
           {pagesToRender.map((pageNum) => {
             const pageIdx = pageNum - 1;
-            let baseHtml = savedPages[pageNum];
+            const savedPageHtml = savedPages[pageNum];
+            const hasSavedPage = typeof savedPageHtml === 'string' && savedPageHtml.trim().length > 0;
 
             if (isCircle) {
-              if (!baseHtml) {
-                baseHtml = renderCirclePdfPage(pageIdx, data);
-              }
-              const renderedHtml = sanitizeCircleParagraphs(baseHtml, pageNum, data) || baseHtml;
+              const renderedHtml = hasSavedPage
+                ? savedPageHtml
+                : (() => {
+                    const freshHtml = renderCirclePdfPage(pageIdx, data);
+                    return sanitizeCircleParagraphs(freshHtml, pageNum, data) || freshHtml;
+                  })();
 
               return (
                 <div
-                  key={pageNum}
+                  key={`${pageNum}-${renderVersion}`}
                   id={`quotation-page-${pageNum}`}
                   contentEditable={isEditing}
                   suppressContentEditableWarning={true}
+                  onInput={() => {
+                    if (isEditing && onPageEdited) onPageEdited(pageNum);
+                  }}
                   className={`proposal-page-wrapper select-text shadow-2xl my-3 transition-all flex justify-center ${isEditing
                       ? 'ring-4 ring-amber-400 cursor-text hover:ring-amber-300'
                       : ''
@@ -1008,32 +1018,25 @@ export default function QuotationLivePdf({
               );
             }
 
-            // Standard 11-page template
-            if (pageNum === 1 && (!isEditing || !baseHtml || !baseHtml.includes('CLIENT NAME') || !baseHtml.includes('MODEL') || baseHtml.includes('-3.33,641.44') || !baseHtml.includes('page1-dot-remover'))) {
-              baseHtml = renderExactPdfPage(0, data);
-            } else if (pageNum === 2 && (!isEditing || !baseHtml || /(?:Sub\s*:\s*){2,}/i.test(baseHtml) || baseHtml.includes('NK Group of Companies') || !baseHtml.includes('Where Vertical Mobility Meets Sophistication') || baseHtml.includes('top:490px') || baseHtml.includes('top:555px') || baseHtml.includes('40.63,555') || baseHtml.includes('40.63,697.85') || baseHtml.includes('Our Bangalore Manufacturing Facility'))) {
-              baseHtml = renderExactPdfPage(1, data);
-            } else if (pageNum === 3 && (!isEditing || !baseHtml || !baseHtml.includes('page3-civil-spec-table') || baseHtml.includes('page3-compact-civil-cabin-wrapper') || baseHtml.includes('490.24,806.2') || !baseHtml.includes('color:#000000'))) {
-              baseHtml = renderExactPdfPage(2, data);
-            } else if (pageNum === 5 && (!isEditing || !baseHtml || !baseHtml.includes('page5-terms-spec-table'))) {
-              baseHtml = renderExactPdfPage(4, data);
-            } else if (pageNum === 6 && !isEditing) {
-              baseHtml = renderExactPdfPage(5, data);
-            } else if (pageNum === 10 && (!isEditing || !baseHtml || baseHtml.includes('PAGE 10 - DISPATCH RECORD') || baseHtml.includes('Our Presence in INDIA') || !baseHtml.includes('Segoe UI'))) {
-              baseHtml = renderExactPdfPage(pageIdx, data);
-            } else if (pageNum === 11 && (!isEditing || !baseHtml || baseHtml.includes('www.alphaelevators.com') || baseHtml.includes('Bangalore') || !baseHtml.includes('alphaelevators.in') || !baseHtml.includes('page11-elevator-photo') || baseHtml.includes("'f1'") || baseHtml.includes('"f1"') || baseHtml.includes("'f2'") || baseHtml.includes('"f2"') || baseHtml.includes('Aarnataka') || baseHtml.includes('Tamilnadu B') || !baseHtml.includes('PoppinsBold'))) {
-              baseHtml = renderExactPdfPage(10, data);
-            } else if (!baseHtml) {
-              baseHtml = renderExactPdfPage(pageIdx, data);
-            }
-            const renderedHtml = sanitizeOldBrokenParagraph(baseHtml, pageNum) || baseHtml;
+            // Standard 11-page template:
+            // If the user explicitly saved manual PDF edits for this page, render the saved HTML verbatim
+            // so Save Content and Download PDF never reset or overwrite their edits.
+            const renderedHtml = hasSavedPage
+              ? savedPageHtml
+              : (() => {
+                  const freshHtml = renderExactPdfPage(pageIdx, data);
+                  return sanitizeOldBrokenParagraph(freshHtml, pageNum) || freshHtml;
+                })();
 
             return (
               <div
-                key={pageNum}
+                key={`${pageNum}-${renderVersion}`}
                 id={`quotation-page-${pageNum}`}
                 contentEditable={isEditing}
                 suppressContentEditableWarning={true}
+                onInput={() => {
+                  if (isEditing && onPageEdited) onPageEdited(pageNum);
+                }}
                 className={`proposal-page-wrapper select-text shadow-2xl my-3 transition-all flex justify-center ${isEditing
                     ? 'ring-4 ring-amber-400 cursor-text hover:ring-amber-300'
                     : ''

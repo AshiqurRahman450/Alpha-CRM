@@ -80,6 +80,9 @@ export default function QuotationCreatorPage() {
   // In-place live PDF editing state & persistent overrides
   const [isPdfEditing, setIsPdfEditing] = useState(false);
   const [savedCustomPages, setSavedCustomPages] = useState<{ [pageNum: number]: string }>({});
+  const [pdfRenderVersion, setPdfRenderVersion] = useState<number>(0);
+  const dirtyEditedPagesRef = useRef<Set<number>>(new Set());
+  const editBaselineHtmlRef = useRef<{ [pageNum: number]: string }>({});
 
   // 4-Stage Quotation Lifecycle State (Stage 1: Initial, Stage 2: Negotiation, Stage 3: Negotiation 2, Stage 4: Final)
   const [currentStage, setCurrentStage] = useState<1 | 2 | 3 | 4>(1);
@@ -376,6 +379,10 @@ export default function QuotationCreatorPage() {
       const previousActivePage = activePage;
 
       try {
+        if (isPdfEditing) {
+          captureAndPersistEditedPages(true);
+          await new Promise((r) => setTimeout(r, 100));
+        }
         if (activePage !== null) setActivePage(null);
         setScale(1.0);
         await new Promise((r) => setTimeout(r, 200));
@@ -547,7 +554,25 @@ export default function QuotationCreatorPage() {
         setSavedCustomPages({});
       }
     } catch (e) {}
+    dirtyEditedPagesRef.current.clear();
+    editBaselineHtmlRef.current = {};
   }, [data.offerNo, data.templateType]);
+
+  // Snapshot baseline HTML for each rendered page while Direct PDF Editing is active
+  useEffect(() => {
+    if (!isPdfEditing) return;
+    const totalPages = previewSource === 'uploaded' && uploadedPageImages.length > 0
+      ? uploadedPageImages.length
+      : (data.templateType === 'circle' ? 5 : 11);
+    for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+      if (editBaselineHtmlRef.current[pageNum] === undefined) {
+        const pageEl = document.getElementById(`quotation-page-${pageNum}`);
+        if (pageEl) {
+          editBaselineHtmlRef.current[pageNum] = pageEl.innerHTML;
+        }
+      }
+    }
+  }, [isPdfEditing, activePage, data.templateType, previewSource, uploadedPageImages.length]);
 
   // Clamp activePage if switching between 11-page and 5-page formats
   useEffect(() => {
@@ -556,40 +581,108 @@ export default function QuotationCreatorPage() {
     }
   }, [data.templateType, activePage]);
 
-  const handleSavePdfContent = () => {
+  const persistCustomPagesToStorage = (pagesMap: { [pageNum: number]: string }) => {
+    const key = data.templateType === 'circle'
+      ? `alpha_pdf_edits_circle_${data.offerNo || 'default'}`
+      : `alpha_pdf_edits_${data.offerNo || 'default'}`;
+    try {
+      if (Object.keys(pagesMap).length === 0) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, JSON.stringify(pagesMap));
+      }
+    } catch (e) {
+      // Evict older alpha_pdf_edits_* keys from other quotations if localStorage quota is full, then retry
+      try {
+        const staleKeys: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('alpha_pdf_edits_') && k !== key) {
+            staleKeys.push(k);
+          }
+        }
+        staleKeys.forEach((k) => localStorage.removeItem(k));
+        localStorage.setItem(key, JSON.stringify(pagesMap));
+      } catch (retryErr) {
+        console.warn('Could not persist custom PDF pages to localStorage (kept in memory):', retryErr);
+      }
+    }
+  };
+
+  const captureAndPersistEditedPages = (exitEditMode: boolean): { [pageNum: number]: string } => {
+    if (typeof document !== 'undefined') {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && activeEl.isContentEditable) {
+        activeEl.blur();
+      }
+    }
+
     const totalPages = previewSource === 'uploaded' && uploadedPageImages.length > 0
       ? uploadedPageImages.length
       : (data.templateType === 'circle' ? 5 : 11);
     const updated: { [pageNum: number]: string } = { ...savedCustomPages };
+    let capturedCount = 0;
+
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       const pageEl = document.getElementById(`quotation-page-${pageNum}`);
-      if (pageEl) {
-        updated[pageNum] = pageEl.innerHTML;
+      if (!pageEl) continue;
+      const currentHtml = pageEl.innerHTML;
+      const baselineHtml = editBaselineHtmlRef.current[pageNum];
+      const wasMarkedDirty = dirtyEditedPagesRef.current.has(pageNum);
+      const changedFromBaseline = baselineHtml !== undefined && currentHtml !== baselineHtml;
+
+      if (wasMarkedDirty || changedFromBaseline) {
+        updated[pageNum] = currentHtml;
+        editBaselineHtmlRef.current[pageNum] = currentHtml;
+        capturedCount++;
       }
     }
-    setSavedCustomPages(updated);
-    try {
-      const key = data.templateType === 'circle'
-        ? `alpha_pdf_edits_circle_${data.offerNo || 'default'}`
-        : `alpha_pdf_edits_${data.offerNo || 'default'}`;
-      localStorage.setItem(key, JSON.stringify(updated));
-    } catch (e) {
-      console.warn('Could not save custom PDF pages:', e);
+
+    dirtyEditedPagesRef.current.clear();
+    if (exitEditMode) {
+      editBaselineHtmlRef.current = {};
+      setIsPdfEditing(false);
     }
+
+    if (capturedCount > 0) {
+      setSavedCustomPages(updated);
+      persistCustomPagesToStorage(updated);
+    }
+    return updated;
+  };
+
+  const handleSavePdfContent = () => {
+    const updated = captureAndPersistEditedPages(true);
+    const editedPagesCount = Object.keys(updated).length;
+    toast.success(
+      editedPagesCount > 0
+        ? `Live preview edits saved (${editedPagesCount} edited ${editedPagesCount === 1 ? 'page' : 'pages'})! Ready to download.`
+        : 'Live preview edits saved successfully!'
+    );
+  };
+
+  const handleCancelPdfEditing = () => {
+    dirtyEditedPagesRef.current.clear();
+    editBaselineHtmlRef.current = {};
     setIsPdfEditing(false);
-    toast.success('Live preview edits saved successfully!');
+    setPdfRenderVersion((v) => v + 1);
+  };
+
+  const handleSelectActivePage = (nextPage: number | null) => {
+    if (isPdfEditing) {
+      captureAndPersistEditedPages(false);
+    }
+    setActivePage(nextPage);
   };
 
   const handleResetPdfContent = () => {
     if (confirm('Reset live preview back to default template? Any manual in-preview text edits will be removed.')) {
+      dirtyEditedPagesRef.current.clear();
+      editBaselineHtmlRef.current = {};
       setSavedCustomPages({});
-      try {
-        const key = data.templateType === 'circle'
-          ? `alpha_pdf_edits_circle_${data.offerNo || 'default'}`
-          : `alpha_pdf_edits_${data.offerNo || 'default'}`;
-        localStorage.removeItem(key);
-      } catch (e) {}
+      persistCustomPagesToStorage({});
       setIsPdfEditing(false);
+      setPdfRenderVersion((v) => v + 1);
       toast.success('Reset live preview to default template.');
     }
   };
@@ -956,6 +1049,12 @@ export default function QuotationCreatorPage() {
     const previousScale = scale;
 
     try {
+      // 0. If user is still in Edit on PDF mode, automatically capture and save their edited content before downloading
+      if (isPdfEditing) {
+        captureAndPersistEditedPages(true);
+        await new Promise((r) => setTimeout(r, 120));
+      }
+
       // 1. Switch to all pages if viewing single page
       if (activePage !== null) {
         setActivePage(null);
@@ -1193,12 +1292,19 @@ export default function QuotationCreatorPage() {
   };
 
   const handlePrint = () => {
+    if (isPdfEditing) {
+      captureAndPersistEditedPages(true);
+    }
     // If a single page is active, switch to all pages before printing
     if (activePage !== null) {
       setActivePage(null);
       setTimeout(() => {
         window.print();
       }, 250);
+    } else if (isPdfEditing) {
+      setTimeout(() => {
+        window.print();
+      }, 150);
     } else {
       window.print();
     }
@@ -1394,7 +1500,7 @@ export default function QuotationCreatorPage() {
           <div className="flex items-center bg-slate-900/90 rounded-xl p-1 border border-slate-700/60 text-xs">
             <button
               type="button"
-              onClick={() => setActivePage(null)}
+              onClick={() => handleSelectActivePage(null)}
               className={`px-2 py-1 rounded-lg font-semibold transition-all ${
                 activePage === null
                   ? 'bg-teal-600 text-white shadow-xs'
@@ -1405,19 +1511,23 @@ export default function QuotationCreatorPage() {
             </button>
             {Array.from({ length: totalPageCount }).map((_, idx) => {
               const num = idx + 1;
+              const isPageEdited = Boolean(savedCustomPages[num]);
               return (
                 <button
                   key={num}
                   type="button"
-                  onClick={() => setActivePage(num)}
-                  className={`w-6 h-6 rounded-lg font-semibold text-[11px] transition-all flex items-center justify-center ${
+                  onClick={() => handleSelectActivePage(num)}
+                  className={`relative w-6 h-6 rounded-lg font-semibold text-[11px] transition-all flex items-center justify-center ${
                     activePage === num
                       ? 'bg-teal-600 text-white shadow-xs'
                       : 'text-slate-400 hover:text-white hover:bg-slate-800'
                   }`}
-                  title={`Jump to Page ${num}`}
+                  title={isPageEdited ? `Jump to Page ${num} (Custom edits saved)` : `Jump to Page ${num}`}
                 >
                   {num}
+                  {isPageEdited && (
+                    <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  )}
                 </button>
               );
             })}
@@ -1496,7 +1606,7 @@ export default function QuotationCreatorPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setIsPdfEditing(false)}
+                onClick={handleCancelPdfEditing}
                 className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
                 title="Cancel without saving"
               >
@@ -1519,11 +1629,11 @@ export default function QuotationCreatorPage() {
                 <button
                   type="button"
                   onClick={handleResetPdfContent}
-                  className="px-2 py-1.5 bg-slate-850 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-700/80 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                  title="Reset preview back to original template"
+                  className="px-2 py-1.5 bg-slate-850 hover:bg-rose-950 text-amber-300 hover:text-rose-300 border border-amber-500/40 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Reset edited PDF pages back to original template"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span className="hidden sm:inline">Reset</span>
+                  <span className="hidden sm:inline">Reset ({Object.keys(savedCustomPages).length})</span>
                 </button>
               )}
             </div>
@@ -1637,7 +1747,7 @@ export default function QuotationCreatorPage() {
               {activePage !== null && (
                 <button
                   type="button"
-                  onClick={() => setActivePage(null)}
+                  onClick={() => handleSelectActivePage(null)}
                   className="text-teal-400 hover:underline font-bold text-[10px] ml-1"
                 >
                   (View All)
@@ -1802,7 +1912,7 @@ export default function QuotationCreatorPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsPdfEditing(false)}
+                  onClick={handleCancelPdfEditing}
                   className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
                 >
                   Cancel
@@ -1831,6 +1941,8 @@ export default function QuotationCreatorPage() {
                 onSaveContent={handleSavePdfContent}
                 onResetContent={handleResetPdfContent}
                 savedPages={savedCustomPages}
+                onPageEdited={(pNum) => dirtyEditedPagesRef.current.add(pNum)}
+                renderVersion={pdfRenderVersion}
               />
             )}
           </div>
