@@ -1163,7 +1163,7 @@ export default function QuotationForm({
                   />
                   <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                 </div>
-                <p className="text-[10px] text-slate-400 mt-1">Reflects on Page 10 (Billing & Shipping Record)</p>
+                <p className="text-[10px] text-slate-400 mt-1">Reflects on Page 10 (Shows &quot;None&quot; on PDF if left empty)</p>
               </div>
 
               <div>
@@ -3855,6 +3855,7 @@ export default function QuotationForm({
                   />
                   <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                 </div>
+                <p className="text-[10px] text-slate-400 mt-1">Optional — shows &quot;None&quot; on PDF if left empty</p>
               </div>
 
               <div>

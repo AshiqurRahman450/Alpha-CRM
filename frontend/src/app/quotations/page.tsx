@@ -803,6 +803,13 @@ export default function QuotationCreatorPage() {
             }
           }
 
+          if (parsed.clientEmail === 'info@rathishelevators.com') {
+            parsed.clientEmail = '';
+            try {
+              localStorage.setItem('alpha_quotation_draft', JSON.stringify(parsed));
+            } catch {}
+          }
+
           if (initialAlphaSignatory && parsed.alphaSignatoryName !== initialAlphaSignatory) {
             parsed.alphaSignatoryName = initialAlphaSignatory;
             try {
@@ -858,6 +865,7 @@ export default function QuotationCreatorPage() {
           offerDate: todayFormatted,
           clientSignDate: todayFormatted,
           alphaSignDate: todayFormatted,
+          clientEmail: '',
           representativeName: initialLoggedInName || prev.representativeName,
           alphaSignatoryName: initialAlphaSignatory || prev.alphaSignatoryName,
         }));
@@ -942,6 +950,7 @@ export default function QuotationCreatorPage() {
         offerNo: nextOfferNo,
         projectCity: customer.city || prev.projectCity,
         customerPhone: phone || prev.customerPhone,
+        clientEmail: customer.email ? String(customer.email).trim() : (isDifferentCustomer ? '' : prev.clientEmail || ''),
         siteAddress: customer.address || prev.siteAddress,
         googleMapsLink:
           customer.googleMapsLink ||

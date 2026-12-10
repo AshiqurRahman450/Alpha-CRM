@@ -590,7 +590,7 @@ export function buildPage10BillingShippingHtml(data?: QuotationData): string {
   const offerDate = safeData.offerDate || '26/10/2026';
   const projectCity = safeData.projectCity || 'Chennai';
   const model = safeData.model || 'AE 03 Gearless Belt Home series EV';
-  const clientEmail = safeData.clientEmail || 'info@rathishelevators.com';
+  const clientEmail = (safeData.clientEmail || '').trim() || 'None';
   const customerPhone = safeData.customerPhone || '+91 98200 11101';
 
   const hasGst = Boolean(safeData.hasGst && safeData.gstNumber && safeData.gstNumber.trim() !== '');
