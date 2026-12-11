@@ -589,6 +589,20 @@ export default function EditProjectModal({
               placeholder="e.g. Plot 42, Palm Meadows, Whitefield, Bengaluru or Google Maps link"
               className="w-full p-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:outline-none"
             />
+            {(project?.billingAddress || project?.shippingAddress) && (
+              <div className="mt-1.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[10.5px] text-slate-600 space-y-1">
+                {project.billingAddress && (
+                  <div>
+                    <span className="font-bold text-slate-700">Billing Address:</span> {project.billingAddress}
+                  </div>
+                )}
+                {project.shippingAddress && (
+                  <div>
+                    <span className="font-bold text-slate-700">Shipping Address:</span> {project.shippingAddress}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Lift & Shaft Info */}

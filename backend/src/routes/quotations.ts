@@ -40,6 +40,19 @@ async function optionalAuth(req: any, res: Response, next: NextFunction) {
 
 quotationRouter.use(optionalAuth);
 
+function isAshiqurRahmanUser(user?: { email?: string; name?: string } | null): boolean {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase().trim();
+  const name = String(user.name || '').toLowerCase().trim();
+  return (
+    email === 'admin@alphaelevators.com' ||
+    email === 'admin@alphaelevators.in' ||
+    email === 'ashiqur@alphaelevators.com' ||
+    email === 'ashiqur@alphaelevators.in' ||
+    name.includes('ashiqur')
+  );
+}
+
 /**
  * Extracts baseOfferNo and stage from any offer number format
  * e.g. "AE/QTN/AE-261026-131-2" -> base: "AE/QTN/AE-261026-131", stage: 2
@@ -1075,22 +1088,61 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
     const fullName = qData.clientName || quotation.customerName || 'New Client';
     const phone = quotation.customerPhone || qData.customerPhone || qData.representativePhone || '9800000000';
     const city = qData.projectCity || quotation.customerCity || 'Mumbai';
-    const siteAddress = (qData.siteAddress || qData.shippingAddress || qData.billingAddress || `${city}, Site Location`).trim();
 
-    // Resolve Google Maps link from current quotation or any earlier stage of the same baseOfferNo
+    // Resolve Billing Address, Shipping Address, and Google Maps link from current quotation or sibling stages
+    let billingAddr = String(qData.billingAddress || '').trim();
+    let shippingAddr =
+      qData.sameAsBilling !== false && billingAddr
+        ? billingAddr
+        : String(qData.shippingAddress || '').trim();
     let googleMapsLink = String(qData.googleMapsLink || quotation.customerGoogleMapsLink || '').trim();
-    if (!googleMapsLink && quotation.baseOfferNo) {
+
+    if ((!billingAddr || !shippingAddr || !googleMapsLink) && quotation.baseOfferNo) {
       const siblingQuotes = await Quotation.find({ baseOfferNo: quotation.baseOfferNo })
-        .select('customerGoogleMapsLink data.googleMapsLink stage')
+        .select('customerGoogleMapsLink data.googleMapsLink data.billingAddress data.shippingAddress data.sameAsBilling stage')
         .sort({ stage: -1 })
         .lean();
       for (const sq of siblingQuotes) {
-        const candidate = String((sq as any).data?.googleMapsLink || (sq as any).customerGoogleMapsLink || '').trim();
-        if (candidate) {
-          googleMapsLink = candidate;
-          break;
+        const sqData = (sq as any).data || {};
+        if (!billingAddr && sqData.billingAddress && String(sqData.billingAddress).trim()) {
+          billingAddr = String(sqData.billingAddress).trim();
+        }
+        if (!shippingAddr) {
+          const candidateShip =
+            sqData.sameAsBilling !== false && sqData.billingAddress
+              ? String(sqData.billingAddress).trim()
+              : String(sqData.shippingAddress || '').trim();
+          if (candidateShip) {
+            shippingAddr = candidateShip;
+          }
+        }
+        if (!googleMapsLink) {
+          const candidateMap = String(sqData.googleMapsLink || (sq as any).customerGoogleMapsLink || '').trim();
+          if (candidateMap) {
+            googleMapsLink = candidateMap;
+          }
         }
       }
+    }
+
+    if (!shippingAddr && billingAddr) shippingAddr = billingAddr;
+    if (!billingAddr && shippingAddr) billingAddr = shippingAddr;
+
+    const rawSiteAddress = String(qData.siteAddress || '').trim();
+    const isDefaultDummySiteAddr = rawSiteAddress === '124 Anna Nagar Main Rd, Chennai';
+
+    let siteAddress = '';
+    if (billingAddr && shippingAddr) {
+      siteAddress =
+        billingAddr.toLowerCase() === shippingAddr.toLowerCase()
+          ? billingAddr
+          : `Billing: ${billingAddr} | Shipping: ${shippingAddr}`;
+    } else if (billingAddr || shippingAddr) {
+      siteAddress = billingAddr || shippingAddr;
+    } else if (rawSiteAddress && !isDefaultDummySiteAddr) {
+      siteAddress = rawSiteAddress;
+    } else {
+      siteAddress = googleMapsLink || `${city}, Site Location`;
     }
 
     // If requester is BDM: Do NOT create Customer + Project immediately. Send request to CRM & Admin reminders!
@@ -1253,7 +1305,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         phoneNumber: phone.trim(),
         whatsappNumber: phone.trim(),
         email: qData.clientEmail ? String(qData.clientEmail).trim() : undefined,
-        address: googleMapsLink || siteAddress,
+        address: siteAddress || googleMapsLink || `${city}, Site Location`,
         googleMapsLink: googleMapsLink || undefined,
         city: city.trim(),
         state: 'Maharashtra',
@@ -1281,9 +1333,15 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       }
       if (googleMapsLink && customer.googleMapsLink !== googleMapsLink) {
         customer.googleMapsLink = googleMapsLink;
-        if (!customer.address || /Site Location$/i.test(customer.address)) {
-          customer.address = googleMapsLink;
-        }
+        changed = true;
+      }
+      if (
+        siteAddress &&
+        (!customer.address ||
+          /Site Location$/i.test(customer.address) ||
+          customer.address === '124 Anna Nagar Main Rd, Chennai')
+      ) {
+        customer.address = siteAddress;
         changed = true;
       }
       if (qData.clientEmail && !customer.email) {
@@ -1323,6 +1381,8 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         customerCode: customer.customerId,
         projectName: `${fullName.replace(/^Dear\s*/i, '').trim()} Residence`,
         siteAddress: siteAddress || googleMapsLink || `${city}, Site Location`,
+        billingAddress: billingAddr || undefined,
+        shippingAddress: shippingAddr || undefined,
         googleMapsLink: googleMapsLink || undefined,
         liftModel: qData.model || 'AE 03 Gearless Belt Home series EV',
         liftType: 'Home Lift',
@@ -1378,6 +1438,23 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       }
       if (googleMapsLink && !newProject.googleMapsLink) {
         newProject.googleMapsLink = googleMapsLink;
+        projectUpdated = true;
+      }
+      if (billingAddr && !newProject.billingAddress) {
+        newProject.billingAddress = billingAddr;
+        projectUpdated = true;
+      }
+      if (shippingAddr && !newProject.shippingAddress) {
+        newProject.shippingAddress = shippingAddr;
+        projectUpdated = true;
+      }
+      if (
+        siteAddress &&
+        (!newProject.siteAddress ||
+          /Site Location$/i.test(newProject.siteAddress) ||
+          newProject.siteAddress === '124 Anna Nagar Main Rd, Chennai')
+      ) {
+        newProject.siteAddress = siteAddress;
         projectUpdated = true;
       }
       if (projectUpdated) {
@@ -1742,6 +1819,109 @@ quotationRouter.get('/export-excel/:offerNo', async (req: Request, res: Response
     return res.send(buffer);
   } catch (err: any) {
     console.error('[QuotationExportExcel] Error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * DELETE /api/quotations/base/:baseOfferNo
+ * Deletes all stages for a quotation group (STRICTLY restricted to Ashiqur Rahman)
+ */
+quotationRouter.delete('/base/:baseOfferNo', async (req: any, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    if (!isAshiqurRahmanUser(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only Ashiqur Rahman is authorized to delete BDM quotations.',
+      });
+    }
+
+    const rawOffer = decodeURIComponent(req.params.baseOfferNo || '').trim();
+    if (!rawOffer) {
+      return res.status(400).json({ success: false, message: 'Base offer number is required' });
+    }
+
+    const { baseOfferNo } = extractBaseOfferNo(rawOffer);
+    const matches = await Quotation.find({
+      $or: [{ baseOfferNo }, { offerNo: rawOffer }],
+    })
+      .select('_id offerNo baseOfferNo')
+      .lean();
+
+    if (matches.length === 0) {
+      return res.status(404).json({ success: false, message: `No quotation found for ${baseOfferNo}` });
+    }
+
+    const ids = matches.map((m) => m._id);
+    const offerNos = matches.map((m) => m.offerNo).filter(Boolean);
+
+    const delRes = await Quotation.deleteMany({ _id: { $in: ids } });
+
+    await Reminder.deleteMany({
+      $or: [
+        { relatedQuotationId: { $in: ids } },
+        { relatedQuotationOfferNo: { $in: [...offerNos, baseOfferNo, rawOffer] } },
+      ],
+    }).catch(() => {});
+
+    invalidateApiCache();
+
+    return res.json({
+      success: true,
+      deletedCount: delRes.deletedCount || ids.length,
+      baseOfferNo,
+      message: `Deleted quotation ${baseOfferNo} (${delRes.deletedCount || ids.length} stage record${(delRes.deletedCount || ids.length) === 1 ? '' : 's'})`,
+    });
+  } catch (err: any) {
+    console.error('[DeleteQuotationByBase] Error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * DELETE /api/quotations/stage/:id
+ * Deletes a single stage quotation record (STRICTLY restricted to Ashiqur Rahman)
+ */
+quotationRouter.delete('/stage/:id', async (req: any, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    if (!isAshiqurRahmanUser(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only Ashiqur Rahman is authorized to delete BDM quotations.',
+      });
+    }
+
+    const { id } = req.params;
+    const quotation = await Quotation.findById(id);
+    if (!quotation) {
+      return res.status(404).json({ success: false, message: 'Quotation stage not found' });
+    }
+
+    await Quotation.deleteOne({ _id: quotation._id });
+
+    await Reminder.deleteMany({
+      $or: [
+        { relatedQuotationId: quotation._id },
+        { relatedQuotationOfferNo: quotation.offerNo },
+      ],
+    }).catch(() => {});
+
+    invalidateApiCache();
+
+    return res.json({
+      success: true,
+      id: quotation._id,
+      offerNo: quotation.offerNo,
+      message: `Deleted ${quotation.offerNo} (Stage ${quotation.stage})`,
+    });
+  } catch (err: any) {
+    console.error('[DeleteQuotationStage] Error:', err);
     return res.status(500).json({ success: false, message: err.message });
   }
 });

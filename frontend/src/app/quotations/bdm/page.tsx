@@ -38,8 +38,9 @@ import {
   Eye,
   Calendar,
   X,
+  Trash2,
 } from 'lucide-react';
-import { api, getStoredUser } from '../../../lib/api';
+import { api, getStoredUser, isAshiqurRahmanUser } from '../../../lib/api';
 import toast from 'react-hot-toast';
 
 export default function BdmQuotationsPage() {
@@ -87,6 +88,10 @@ export default function BdmQuotationsPage() {
 
   // CRM Approve State
   const [approvingOfferNo, setApprovingOfferNo] = useState<string | null>(null);
+
+  // Delete Quotation State (Ashiqur Rahman only)
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const canDeleteQuotation = isAshiqurRahmanUser(currentUser);
 
   // Date helper variables for calendar & month filters
   const MONTH_NAMES = [
@@ -321,6 +326,14 @@ export default function BdmQuotationsPage() {
       setViewMyOnly(true);
       setSelectedBdm(user.name || 'ALL');
     }
+    api
+      .getCurrentUser()
+      .then((res: any) => {
+        if (res?.user) {
+          setCurrentUser(res.user);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Fetch quotations list
@@ -431,6 +444,54 @@ export default function BdmQuotationsPage() {
       toast.error(err.message || 'Error processing approval');
     } finally {
       setApprovingOfferNo(null);
+    }
+  };
+
+  // Delete entire quotation group (all stages) — strictly Ashiqur Rahman only
+  const handleDeleteQuotationGroup = async (baseOfferNo: string, customerName: string) => {
+    if (!canDeleteQuotation) return;
+    if (
+      !confirm(
+        `Delete quotation ${baseOfferNo} (${customerName}) and all of its stages? This action cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setDeletingKey(`base:${baseOfferNo}`);
+    try {
+      const res = await api.quotations.deleteByBaseOfferNo(baseOfferNo);
+      if (res?.success) {
+        toast.success(res.message || `Deleted quotation ${baseOfferNo}`);
+        fetchQuotations();
+      } else {
+        toast.error(res?.message || 'Failed to delete quotation');
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete quotation');
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
+  // Delete a single quotation stage — strictly Ashiqur Rahman only
+  const handleDeleteQuotationStage = async (stageId: string, offerNo: string, stageNum: number) => {
+    if (!canDeleteQuotation || !stageId) return;
+    if (!confirm(`Delete Stage ${stageNum} (${offerNo})? This action cannot be undone.`)) {
+      return;
+    }
+    setDeletingKey(`stage:${stageId}`);
+    try {
+      const res = await api.quotations.deleteStage(stageId);
+      if (res?.success) {
+        toast.success(res.message || `Deleted Stage ${stageNum} (${offerNo})`);
+        fetchQuotations();
+      } else {
+        toast.error(res?.message || 'Failed to delete quotation stage');
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete quotation stage');
+    } finally {
+      setDeletingKey(null);
     }
   };
 
@@ -1255,6 +1316,23 @@ export default function BdmQuotationsPage() {
                       >
                         <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
                       </a>
+
+                      {/* Delete Quotation Group Button (Ashiqur Rahman only) */}
+                      {canDeleteQuotation && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteQuotationGroup(item.baseOfferNo, item.customerName)}
+                          disabled={deletingKey === `base:${item.baseOfferNo}`}
+                          className="p-2 bg-rose-950/70 hover:bg-rose-900/90 text-rose-300 border border-rose-800/80 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                          title="Delete this quotation and all its stages (Ashiqur Rahman only)"
+                        >
+                          {deletingKey === `base:${item.baseOfferNo}` ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-rose-300" />
+                          ) : (
+                            <Trash2 className="w-4 h-4 text-rose-400" />
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1326,6 +1404,21 @@ export default function BdmQuotationsPage() {
                             >
                               <Send className="w-3 h-3" />
                             </button>
+                            {canDeleteQuotation && s1._id && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteQuotationStage(s1._id, s1.offerNo, 1)}
+                                disabled={deletingKey === `stage:${s1._id}`}
+                                className="p-1 px-2 bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800/70 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                                title="Delete Stage 1 (Ashiqur Rahman only)"
+                              >
+                                {deletingKey === `stage:${s1._id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -1423,6 +1516,21 @@ export default function BdmQuotationsPage() {
                             >
                               <Send className="w-3 h-3" />
                             </button>
+                            {canDeleteQuotation && s2._id && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteQuotationStage(s2._id, s2.offerNo, 2)}
+                                disabled={deletingKey === `stage:${s2._id}`}
+                                className="p-1 px-2 bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800/70 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                                title="Delete Stage 2 (Ashiqur Rahman only)"
+                              >
+                                {deletingKey === `stage:${s2._id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -1525,6 +1633,21 @@ export default function BdmQuotationsPage() {
                             >
                               <Send className="w-3 h-3" />
                             </button>
+                            {canDeleteQuotation && s3._id && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteQuotationStage(s3._id, s3.offerNo, 3)}
+                                disabled={deletingKey === `stage:${s3._id}`}
+                                className="p-1 px-2 bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800/70 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                                title="Delete Stage 3 (Ashiqur Rahman only)"
+                              >
+                                {deletingKey === `stage:${s3._id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -1658,6 +1781,21 @@ export default function BdmQuotationsPage() {
                                   <span>{currentUser?.role === 'BDM' ? 'Request Approval' : 'Approve'}</span>
                                 </button>
                               )
+                            )}
+                            {canDeleteQuotation && s4._id && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteQuotationStage(s4._id, s4.offerNo, 4)}
+                                disabled={deletingKey === `stage:${s4._id}`}
+                                className="p-1 px-2 bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800/70 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                                title="Delete Stage 4 (Ashiqur Rahman only)"
+                              >
+                                {deletingKey === `stage:${s4._id}` ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )}
+                              </button>
                             )}
                           </div>
                         </div>

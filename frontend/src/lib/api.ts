@@ -60,6 +60,19 @@ export function isNitheshBabuUser(user: any): boolean {
   );
 }
 
+export function isAshiqurRahmanUser(user: any): boolean {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase().trim();
+  const name = String(user.name || '').toLowerCase().trim();
+  return (
+    email === 'admin@alphaelevators.com' ||
+    email === 'admin@alphaelevators.in' ||
+    email === 'ashiqur@alphaelevators.com' ||
+    email === 'ashiqur@alphaelevators.in' ||
+    name.includes('ashiqur')
+  );
+}
+
 const TL_OVERRIDES_STORAGE_KEY = 'alpha_customer_tl_overrides_v1';
 const PROJECT_STATUS_OVERRIDES_KEY = 'alpha_project_status_overrides_v1';
 const PROJECT_TESTING_DONE_KEY = 'alpha_project_testing_done_v1';
@@ -1893,6 +1906,16 @@ export const api = {
       fetchWithAuth('/api/quotations/crm-approve', {
         method: 'POST',
         body: JSON.stringify(payload),
+      }),
+
+    deleteByBaseOfferNo: (baseOfferNo: string) =>
+      fetchWithAuth(`/api/quotations/base/${encodeURIComponent(baseOfferNo)}`, {
+        method: 'DELETE',
+      }),
+
+    deleteStage: (id: string) =>
+      fetchWithAuth(`/api/quotations/stage/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
       }),
 
     getExportExcelUrl: (offerNo: string) =>

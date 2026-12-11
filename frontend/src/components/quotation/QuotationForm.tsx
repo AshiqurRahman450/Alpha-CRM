@@ -1308,10 +1308,18 @@ export default function QuotationForm({
                   value={data.billingAddress || ''}
                   onChange={(e) => {
                     const newBilling = e.target.value;
+                    const nextShipping = data.sameAsBilling !== false ? newBilling : (data.shippingAddress || '');
+                    const bTrim = newBilling.trim();
+                    const sTrim = nextShipping.trim();
+                    const syncedSite =
+                      bTrim && sTrim && bTrim.toLowerCase() !== sTrim.toLowerCase()
+                        ? `Billing: ${bTrim} | Shipping: ${sTrim}`
+                        : sTrim || bTrim;
                     onChange({
                       ...data,
                       billingAddress: newBilling,
-                      shippingAddress: data.sameAsBilling !== false ? newBilling : data.shippingAddress,
+                      shippingAddress: nextShipping,
+                      siteAddress: syncedSite,
                     });
                   }}
                   placeholder="Enter complete billing address with Door/Plot No, Street, Locality, City, State, and Pincode"
@@ -1331,10 +1339,18 @@ export default function QuotationForm({
                       checked={data.sameAsBilling !== false}
                       onChange={(e) => {
                         const checked = e.target.checked;
+                        const nextShipping = checked ? (data.billingAddress || '') : (data.shippingAddress || '');
+                        const bTrim = (data.billingAddress || '').trim();
+                        const sTrim = nextShipping.trim();
+                        const syncedSite =
+                          bTrim && sTrim && bTrim.toLowerCase() !== sTrim.toLowerCase()
+                            ? `Billing: ${bTrim} | Shipping: ${sTrim}`
+                            : sTrim || bTrim;
                         onChange({
                           ...data,
                           sameAsBilling: checked,
-                          shippingAddress: checked ? (data.billingAddress || '') : data.shippingAddress,
+                          shippingAddress: nextShipping,
+                          siteAddress: syncedSite,
                         });
                       }}
                       className="w-3.5 h-3.5 text-teal-600 rounded border-slate-300 focus:ring-teal-500"
@@ -1346,7 +1362,20 @@ export default function QuotationForm({
                   rows={2}
                   value={data.sameAsBilling !== false ? (data.billingAddress || '') : (data.shippingAddress || '')}
                   disabled={data.sameAsBilling !== false}
-                  onChange={(e) => updateField('shippingAddress', e.target.value)}
+                  onChange={(e) => {
+                    const newShipping = e.target.value;
+                    const bTrim = (data.billingAddress || '').trim();
+                    const sTrim = newShipping.trim();
+                    const syncedSite =
+                      bTrim && sTrim && bTrim.toLowerCase() !== sTrim.toLowerCase()
+                        ? `Billing: ${bTrim} | Shipping: ${sTrim}`
+                        : sTrim || bTrim;
+                    onChange({
+                      ...data,
+                      shippingAddress: newShipping,
+                      siteAddress: syncedSite,
+                    });
+                  }}
                   placeholder="Enter complete site shipping / delivery address"
                   className={`w-full text-xs px-3 py-2 border rounded-xl font-medium transition-colors ${data.sameAsBilling !== false
                       ? 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed'
@@ -3883,10 +3912,18 @@ export default function QuotationForm({
                   value={data.billingAddress || ''}
                   onChange={(e) => {
                     const newBilling = e.target.value;
+                    const nextShipping = data.sameAsBilling !== false ? newBilling : (data.shippingAddress || '');
+                    const bTrim = newBilling.trim();
+                    const sTrim = nextShipping.trim();
+                    const syncedSite =
+                      bTrim && sTrim && bTrim.toLowerCase() !== sTrim.toLowerCase()
+                        ? `Billing: ${bTrim} | Shipping: ${sTrim}`
+                        : sTrim || bTrim;
                     onChange({
                       ...data,
                       billingAddress: newBilling,
-                      shippingAddress: data.sameAsBilling !== false ? newBilling : data.shippingAddress,
+                      shippingAddress: nextShipping,
+                      siteAddress: syncedSite,
                     });
                   }}
                   placeholder="Enter complete billing address with Door/Plot No, Street, Locality, City, State, and Pincode"
@@ -3906,10 +3943,18 @@ export default function QuotationForm({
                       checked={data.sameAsBilling !== false}
                       onChange={(e) => {
                         const checked = e.target.checked;
+                        const nextShipping = checked ? (data.billingAddress || '') : (data.shippingAddress || '');
+                        const bTrim = (data.billingAddress || '').trim();
+                        const sTrim = nextShipping.trim();
+                        const syncedSite =
+                          bTrim && sTrim && bTrim.toLowerCase() !== sTrim.toLowerCase()
+                            ? `Billing: ${bTrim} | Shipping: ${sTrim}`
+                            : sTrim || bTrim;
                         onChange({
                           ...data,
                           sameAsBilling: checked,
-                          shippingAddress: checked ? (data.billingAddress || '') : data.shippingAddress,
+                          shippingAddress: nextShipping,
+                          siteAddress: syncedSite,
                         });
                       }}
                       className="w-3.5 h-3.5 text-teal-600 rounded border-slate-300 focus:ring-teal-500"
@@ -3921,7 +3966,20 @@ export default function QuotationForm({
                   rows={3}
                   value={data.sameAsBilling !== false ? (data.billingAddress || '') : (data.shippingAddress || '')}
                   disabled={data.sameAsBilling !== false}
-                  onChange={(e) => updateField('shippingAddress', e.target.value)}
+                  onChange={(e) => {
+                    const newShipping = e.target.value;
+                    const bTrim = (data.billingAddress || '').trim();
+                    const sTrim = newShipping.trim();
+                    const syncedSite =
+                      bTrim && sTrim && bTrim.toLowerCase() !== sTrim.toLowerCase()
+                        ? `Billing: ${bTrim} | Shipping: ${sTrim}`
+                        : sTrim || bTrim;
+                    onChange({
+                      ...data,
+                      shippingAddress: newShipping,
+                      siteAddress: syncedSite,
+                    });
+                  }}
                   placeholder="Enter complete site shipping / delivery address"
                   className={`w-full text-xs px-3 py-2 border rounded-xl font-medium transition-colors ${data.sameAsBilling !== false
                       ? 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed'

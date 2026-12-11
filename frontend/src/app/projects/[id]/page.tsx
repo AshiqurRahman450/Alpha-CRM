@@ -450,9 +450,23 @@ export default function ProjectDetailPage() {
               <h1 className="text-2xl font-black text-slate-900 tracking-tight">{project.projectName}</h1>
             </div>
             <p className="text-xs text-slate-500 mt-1 flex items-center gap-2">
-              <MapPin className="w-3.5 h-3.5 text-slate-400" />
+              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span>{project.siteAddress}</span>
             </p>
+            {(project.billingAddress || project.shippingAddress) && (
+              <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-slate-600">
+                {project.billingAddress && (
+                  <span className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-0.5">
+                    <strong className="text-slate-700">Billing:</strong> {project.billingAddress}
+                  </span>
+                )}
+                {project.shippingAddress && (
+                  <span className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-0.5">
+                    <strong className="text-slate-700">Shipping:</strong> {project.shippingAddress}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
