@@ -33,6 +33,7 @@ import {
 import { api, getStoredUser } from '../../../lib/api';
 import { formatProjectStatus } from '../../../components/Timeline';
 import SendUpdateModal from '../../../components/SendUpdateModal';
+import { ProjectPricingBreakdown } from '../../../components/ProjectPricingBreakdown';
 import PostponeModal from '../../../components/PostponeModal';
 import RecordPaymentModal from '../../../components/RecordPaymentModal';
 
@@ -731,6 +732,7 @@ function DashboardListContent() {
                           <div className="text-[11px] text-rose-600 font-bold">
                             Bal: ₹{Number(p.balanceAmount).toLocaleString('en-IN')}
                           </div>
+                          <ProjectPricingBreakdown project={p} variant="compact" className="mt-1" />
                           {isRequested && (
                             <span className="px-1.5 py-0.2 rounded text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 inline-block mt-0.5">
                               CRM Req: ₹{Number(p.paymentRequest.requestedAmount).toLocaleString('en-IN')}

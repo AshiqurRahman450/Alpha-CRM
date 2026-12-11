@@ -2,6 +2,7 @@
 
 import React, { useRef } from 'react';
 import { X, Printer, Download, Building2 } from 'lucide-react';
+import { ProjectPricingBreakdown } from './ProjectPricingBreakdown';
 
 interface InvoiceModalProps {
   isOpen: boolean;
@@ -114,7 +115,8 @@ export default function InvoiceModal({ isOpen, onClose, project, payment }: Invo
               <tr>
                 <td className="px-4 py-4 text-slate-800">
                   <p className="font-bold">Total Order Value</p>
-                  <p className="text-xs text-slate-500">Base Price + 18% GST for Lift & Shaft</p>
+                  <p className="text-xs text-slate-500">Base Price + {project.gstRate ?? 18}% GST for Lift &amp; Shaft</p>
+                  <ProjectPricingBreakdown project={project} variant="compact" className="mt-1.5 inline-block" />
                 </td>
                 <td className="px-4 py-4 text-right font-bold text-slate-900">
                   ₹{project.orderValue?.toLocaleString('en-IN')}

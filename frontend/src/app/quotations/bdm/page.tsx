@@ -1587,6 +1587,19 @@ export default function BdmQuotationsPage() {
                               (Contract Value)
                             </span>
                           </div>
+                          {Number((s4 as any).totalDiscount || 0) > 0 && Number((s4 as any).totalSpecial || 0) > 0 && (
+                            <div className="rounded-lg bg-slate-950/60 border border-teal-500/30 px-2.5 py-1.5 text-[10.5px] leading-snug space-y-0.5">
+                              <div className="text-slate-200">
+                                Special Price: Rs. {Number((s4 as any).totalSpecial).toLocaleString('en-IN')}
+                              </div>
+                              <div className="text-rose-300">
+                                Discount Price: - Rs. {Number((s4 as any).totalDiscount).toLocaleString('en-IN')}
+                              </div>
+                              <div className="font-bold text-amber-300">
+                                Total: Rs. {Number((s4 as any).subtotal || Math.max(0, Number((s4 as any).totalSpecial) - Number((s4 as any).totalDiscount))).toLocaleString('en-IN')} + {Number((s4 as any).gstRate ?? 18)}% GST
+                              </div>
+                            </div>
+                          )}
 
                           {/* Linked Customer & Project IDs if approved */}
                           {item.createdCustomerCode || item.createdProjectCode ? (

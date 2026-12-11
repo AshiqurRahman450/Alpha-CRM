@@ -39,6 +39,7 @@ export interface IProject extends Document {
   shaftAmount: number;
   shaftBaseAmount?: number;
   shaftDiscountAmount?: number;
+  gstRate?: number;
   orderValue: number; // total amount
   advancePercentage: number; // e.g. 30
   productionPaymentPercent?: number; // e.g. 40
@@ -278,6 +279,11 @@ const ProjectSchema = new Schema<IProject>(
     },
     shaftDiscountAmount: {
       type: Number,
+      min: 0,
+    },
+    gstRate: {
+      type: Number,
+      default: 18,
       min: 0,
     },
     orderValue: {

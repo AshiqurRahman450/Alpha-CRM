@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { api, getApiBaseUrl } from '../../../lib/api';
+import { ProjectPricingBreakdown } from '../../../components/ProjectPricingBreakdown';
 
 const resolveUploadUrl = (url?: string) => {
   if (!url) return '#';
@@ -653,6 +654,7 @@ export default function CustomerDetailPage() {
                       Paid: ₹{p.totalPaid?.toLocaleString('en-IN')}
                     </span>
                   </div>
+                  <ProjectPricingBreakdown project={p} variant="compact" />
 
                   <div className="flex items-center justify-between pt-1">
                     {currentUser?.role !== 'LOGISTICS' ? (

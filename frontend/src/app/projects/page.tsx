@@ -27,6 +27,7 @@ import { formatProjectStatus, STAGES_ORDER } from '../../components/Timeline';
 import EditProjectModal from '../../components/EditProjectModal';
 import { getTlNameForUser, isProjectAssignedToTlUser, isCustomerAssignedToTlUser } from '../../lib/constants';
 import ExcelImportModal from '../../components/ExcelImportModal';
+import { ProjectPricingBreakdown } from '../../components/ProjectPricingBreakdown';
 
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<any[]>([]);
@@ -499,6 +500,7 @@ export default function ProjectsPage() {
                         <div className="text-[10px] text-slate-400">
                           of ₹{p.orderValue?.toLocaleString('en-IN')}
                         </div>
+                        <ProjectPricingBreakdown project={p} variant="compact" className="mt-1" />
                         {p.paymentRequest?.status === 'REQUESTED' && (
                           <span className="mt-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1">
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
@@ -1018,7 +1020,7 @@ export default function ProjectsPage() {
                 </div>
 
                 {/* Financial Summary */}
-                <div>
+                <div className="space-y-2">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     Total Amount (Inc. GST) (₹):
                   </label>
@@ -1027,6 +1029,16 @@ export default function ProjectsPage() {
                     readOnly
                     value={calcTotalAmount(newProject.liftNonCashAmount, newProject.shaftNonCashAmount, newProject.shaftModel)}
                     className="w-full p-2.5 text-xs border border-slate-300 rounded-xl bg-slate-50 text-slate-500 font-bold cursor-not-allowed"
+                  />
+                  <ProjectPricingBreakdown
+                    project={{
+                      liftBaseAmount: Number(newProject.liftBaseAmount || 0),
+                      liftDiscountAmount: Number(newProject.liftDiscountAmount || 0),
+                      shaftBaseAmount: newProject.shaftModel === 'Customer Scope' ? 0 : Number(newProject.shaftBaseAmount || 0),
+                      shaftDiscountAmount: newProject.shaftModel === 'Customer Scope' ? 0 : Number(newProject.shaftDiscountAmount || 0),
+                      gstRate: 18,
+                    }}
+                    variant="card"
                   />
                 </div>
               </div>

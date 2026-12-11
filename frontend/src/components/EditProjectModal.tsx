@@ -17,6 +17,7 @@ import {
 import { toast } from 'react-hot-toast';
 import { api } from '../lib/api';
 import { formatProjectStatus, STAGES_ORDER } from './Timeline';
+import { ProjectPricingBreakdown } from './ProjectPricingBreakdown';
 
 interface EditProjectModalProps {
   isOpen: boolean;
@@ -852,11 +853,23 @@ export default function EditProjectModal({
             </div>
 
             {/* Total Value Banner */}
-            <div className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200">
-              <span className="text-[11px] font-bold text-slate-700">Total Project Value (Inc. GST):</span>
-              <strong className="text-sm font-extrabold text-sky-700">
-                ₹{totalCalculated.toLocaleString('en-IN')}
-              </strong>
+            <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-700">Total Project Value (Inc. GST):</span>
+                <strong className="text-sm font-extrabold text-sky-700">
+                  ₹{totalCalculated.toLocaleString('en-IN')}
+                </strong>
+              </div>
+              <ProjectPricingBreakdown
+                project={{
+                  liftBaseAmount: Number(formData.liftBaseAmount || 0),
+                  liftDiscountAmount: Number(formData.liftDiscountAmount || 0),
+                  shaftBaseAmount: formData.shaftModel === 'Customer Scope' ? 0 : Number(formData.shaftBaseAmount || 0),
+                  shaftDiscountAmount: formData.shaftModel === 'Customer Scope' ? 0 : Number(formData.shaftDiscountAmount || 0),
+                  gstRate: Number(project?.gstRate ?? 18),
+                }}
+                variant="card"
+              />
             </div>
           </div>
 

@@ -224,11 +224,12 @@ export function getEffectiveSpecialElevatorPrice(data?: Partial<QuotationData>):
   return 0;
 }
 
-export function getEffectiveElevatorPrice(data?: Partial<QuotationData>): number {
+export function getEffectiveElevatorPrice(data?: Partial<QuotationData>, applyDiscount = true): number {
   if (!data) return 0;
   const base = Math.max(0, Number(data.elevatorPrice || 0));
   const special = getEffectiveSpecialElevatorPrice(data);
   const discount =
+    applyDiscount &&
     data.elevatorDiscountPrice !== undefined &&
     data.elevatorDiscountPrice !== null &&
     Number(data.elevatorDiscountPrice) > 0
@@ -256,11 +257,12 @@ export function getEffectiveSpecialShaftPrice(data?: Partial<QuotationData>): nu
   return 0;
 }
 
-export function getEffectiveShaftPrice(data?: Partial<QuotationData>): number {
+export function getEffectiveShaftPrice(data?: Partial<QuotationData>, applyDiscount = true): number {
   if (!data || isCustomerScopeShaft(data)) return 0;
   const base = Math.max(0, Number(data.shaftPrice || 0));
   const special = getEffectiveSpecialShaftPrice(data);
   const discount =
+    applyDiscount &&
     data.shaftDiscountPrice !== undefined &&
     data.shaftDiscountPrice !== null &&
     Number(data.shaftDiscountPrice) > 0

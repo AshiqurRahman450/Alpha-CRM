@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { api, getStoredUser, getApiBaseUrl } from '../../../lib/api';
+import { ProjectPricingBreakdown } from '../../../components/ProjectPricingBreakdown';
 
 const resolveUploadUrl = (url?: string) => {
   if (!url) return '#';
@@ -527,6 +528,7 @@ export default function ProjectDetailPage() {
             <span className="text-[10px] text-emerald-600 font-semibold block mt-0.5">
               Collected: ₹{(project.totalPaid || 0).toLocaleString('en-IN')} ({payments.length} {payments.length === 1 ? 'Payment' : 'Payments'})
             </span>
+            <ProjectPricingBreakdown project={project} variant="compact" className="mt-1.5" />
           </div>
 
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
@@ -924,6 +926,7 @@ export default function ProjectDetailPage() {
 
         {/* Visual Payment Progress Bar */}
         <div className="space-y-2 pt-1">
+          <ProjectPricingBreakdown project={project} variant="card" />
           <div className="flex justify-between text-xs font-semibold">
             <span className="text-slate-600">Total Collected: ₹{project.totalPaid?.toLocaleString('en-IN')}</span>
             <span className="text-rose-600">Remaining Balance: ₹{project.balanceAmount?.toLocaleString('en-IN')}</span>

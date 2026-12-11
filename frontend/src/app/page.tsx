@@ -33,6 +33,7 @@ import { formatProjectStatus } from '../components/Timeline';
 import SendUpdateModal from '../components/SendUpdateModal';
 import PostponeModal from '../components/PostponeModal';
 import RecordPaymentModal from '../components/RecordPaymentModal';
+import { ProjectPricingBreakdown } from '../components/ProjectPricingBreakdown';
 import QCPage from './qc/page';
 import SiteProblemsView from '../components/SiteProblemsView';
 import { isSundaramUser, getTlNameForUser } from '../lib/constants';
@@ -407,6 +408,7 @@ export default function DashboardPage() {
                         </td>
                         <td className="py-3 font-extrabold text-amber-900 text-sm font-mono">
                           ₹{(proj.paymentRequest?.requestedAmount || 0).toLocaleString('en-IN')}
+                          <ProjectPricingBreakdown project={proj} variant="compact" className="mt-1" />
                         </td>
                         <td className="py-3">
                           <span className="font-bold text-slate-800 block">
@@ -510,6 +512,7 @@ export default function DashboardPage() {
                           </td>
                           <td className="py-3 font-semibold text-slate-800">
                             ₹{proj.orderValue?.toLocaleString('en-IN')}
+                            <ProjectPricingBreakdown project={proj} variant="compact" className="mt-1" />
                           </td>
                           <td className="py-3 font-medium text-amber-700">
                             ₹{(proj.advanceAmount || 0).toLocaleString('en-IN')}

@@ -79,9 +79,10 @@ export function renderCirclePdfPage(pageIdx: number, data: QuotationData): strin
     if (data.battery) html = replaceExactText(html, 'Automatic descent to ground level at safety speed', data.battery);
     if (data.manufacturingWarranty) html = replaceExactText(html, '60-month limited warranty from installation', data.manufacturingWarranty + ' warranty from installation');
 
+    const isStage4 = String(data.offerNo || '').trim().endsWith('-4');
     const elevatorPriceNum = Number(data.elevatorPrice) || 1100000;
     const specialPriceNum = Math.max(0, Number(data.specialElevatorPrice || 0));
-    const discountNum = specialPriceNum > 0 ? Math.max(0, Number(data.elevatorDiscountPrice || 0)) : 0;
+    const discountNum = isStage4 && specialPriceNum > 0 ? Math.max(0, Number(data.elevatorDiscountPrice || 0)) : 0;
     const netSpecialAfterDiscount = Math.max(0, specialPriceNum - discountNum);
     // MRP / Base Price stays untouched; Discount applies ONLY to Special Price
     const mrpPriceNum = elevatorPriceNum;

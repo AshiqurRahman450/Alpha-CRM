@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { api } from '../../../../../lib/api';
 import { Building2, Printer, ChevronLeft } from 'lucide-react';
 import Link from 'next/link';
+import { ProjectPricingBreakdown } from '../../../../../components/ProjectPricingBreakdown';
 
 export default function InvoicePage() {
   const params = useParams();
@@ -145,7 +146,8 @@ export default function InvoicePage() {
               <tr>
                 <td className="px-5 py-6 text-slate-800">
                   <p className="font-bold text-lg">Total Order Value</p>
-                  <p className="text-sm text-slate-500 mt-1">Base Price + 18% GST for Lift & Shaft</p>
+                  <p className="text-sm text-slate-500 mt-1">Base Price + {project.gstRate ?? 18}% GST for Lift &amp; Shaft</p>
+                  <ProjectPricingBreakdown project={project} variant="card" className="mt-2 inline-block" />
                 </td>
                 <td className="px-5 py-6 text-right font-bold text-slate-900 text-xl">
                   ₹{project.orderValue?.toLocaleString('en-IN')}

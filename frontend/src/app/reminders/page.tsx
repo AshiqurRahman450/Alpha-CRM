@@ -639,7 +639,11 @@ export default function RemindersPage() {
                   </div>
 
                   {reminder.notes && (
-                    <p className="text-xs text-slate-600 line-clamp-3 bg-slate-50 p-3 rounded-xl border border-slate-100 leading-relaxed">
+                    <p
+                      className={`text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-100 leading-relaxed ${
+                        reminder.type === 'QUOTATION_APPROVAL' ? 'whitespace-pre-line' : 'line-clamp-3'
+                      }`}
+                    >
                       {reminder.notes}
                     </p>
                   )}
@@ -687,7 +691,9 @@ export default function RemindersPage() {
                   ) : reminder.type === 'QUOTATION_APPROVAL' ? (
                     <div className="flex items-center gap-2 w-full justify-between">
                       <Link
-                        href={`/quotations?offerNo=${encodeURIComponent(reminder.relatedQuotationOfferNo || reminder.relatedQuotationId?.offerNo || '')}&stage=3`}
+                        href={`/quotations?offerNo=${encodeURIComponent(reminder.relatedQuotationOfferNo || reminder.relatedQuotationId?.offerNo || '')}&stage=${
+                          String(reminder.relatedQuotationOfferNo || reminder.relatedQuotationId?.offerNo || '').trim().endsWith('-3') ? 3 : 4
+                        }`}
                         className="text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-lg transition-colors inline-flex items-center gap-1"
                       >
                         <FileText className="w-3.5 h-3.5 text-slate-500" />
@@ -707,7 +713,7 @@ export default function RemindersPage() {
                             (reminder.relatedQuotationId?._id || reminder.relatedQuotationOfferNo)
                           }
                           className="flex items-center gap-1.5 text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 px-3.5 py-1.5 rounded-xl transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-50"
-                          title="Approve Stage 3 Quotation & Auto-create Customer + Project in CRM"
+                          title="Approve Quotation & Auto-create Customer + Project in CRM"
                         >
                           {approvingQuotationId ===
                           (reminder.relatedQuotationId?._id || reminder.relatedQuotationOfferNo) ? (

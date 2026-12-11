@@ -1127,18 +1127,16 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
       ? Number(safeData.elevatorDiscountPrice)
       : 0;
   const hasElvDiscount = Boolean(elvDiscountAmount > 0 && specialElvPrice > 0);
-  const showElvDiscountBreakdown = Boolean(isStage3 && hasElvDiscount);
+  const showElvDiscountBreakdown = Boolean(isStage4 && hasElvDiscount);
   const netSpecialElvAfterDiscount = Math.max(0, specialElvPrice - elvDiscountAmount);
   const specialElvAfterDiscountWithGst = Math.round(netSpecialElvAfterDiscount * gstMultiplier);
   const specialElvTotalWithGst = Math.round(specialElvPrice * gstMultiplier);
 
-  // Stage 3 shows the 3-line Discount Price breakdown on Special Price; Stage 4 shows that discounted Total directly on Special Price
+  // Stage 4 shows the 3-line Discount Price breakdown on Special Price; Stages 1-3 show normal Special Price
   const specialElvDisplay = showElvDiscountBreakdown
     ? `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Special Price: Rs. ${formatINR(specialElvPrice)}</div>` +
       `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Discount Price: - Rs. ${formatINR(elvDiscountAmount)}</div>` +
       `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netSpecialElvAfterDiscount)} + ${gstRate}% GST${showSpecialElvBracket ? ` (Rs. ${formatINR(specialElvAfterDiscountWithGst)})` : ''}</div>`
-    : isStage4 && hasElvDiscount
-    ? `Rs. ${formatINR(netSpecialElvAfterDiscount)} + ${gstRate}% GST${showSpecialElvBracket ? ` (Rs. ${formatINR(specialElvAfterDiscountWithGst)})` : ''}`
     : specialElvPrice > 0
     ? `Rs. ${formatINR(specialElvPrice)} + ${gstRate}% GST${showSpecialElvBracket ? ` (Rs. ${formatINR(specialElvTotalWithGst)})` : ''}`
     : 'None';
@@ -1159,18 +1157,16 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
       ? Number(safeData.shaftDiscountPrice)
       : 0;
   const hasShaftDiscount = Boolean(shaftDiscountAmount > 0 && specialShaftPrice > 0);
-  const showShaftDiscountBreakdown = Boolean(isStage3 && hasShaftDiscount);
+  const showShaftDiscountBreakdown = Boolean(isStage4 && hasShaftDiscount);
   const netSpecialShaftAfterDiscount = Math.max(0, specialShaftPrice - shaftDiscountAmount);
   const specialShaftAfterDiscountWithGst = Math.round(netSpecialShaftAfterDiscount * gstMultiplier);
   const specialShaftTotalWithGst = Math.round(specialShaftPrice * gstMultiplier);
 
-  // Stage 3 shows the 3-line Discount Price breakdown on Special Shaft Price; Stage 4 shows that discounted Total directly on Special Shaft Price
+  // Stage 4 shows the 3-line Discount Price breakdown on Special Shaft Price; Stages 1-3 show normal Special Shaft Price
   const specialShaftDisplay = showShaftDiscountBreakdown
     ? `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Special Shaft Price: Rs. ${formatINR(specialShaftPrice)}</div>` +
       `<div style="font-size:10.5px;line-height:13px;font-weight:normal;color:#000000;">Discount Price: - Rs. ${formatINR(shaftDiscountAmount)}</div>` +
       `<div style="font-size:11px;line-height:29.5px;font-weight:bold;color:#000000;">Total: Rs. ${formatINR(netSpecialShaftAfterDiscount)} + ${gstRate}% GST${showSpecialShaftBracket ? ` (Rs. ${formatINR(specialShaftAfterDiscountWithGst)})` : ''}</div>`
-    : isStage4 && hasShaftDiscount
-    ? `Rs. ${formatINR(netSpecialShaftAfterDiscount)} + ${gstRate}% GST${showSpecialShaftBracket ? ` (Rs. ${formatINR(specialShaftAfterDiscountWithGst)})` : ''}`
     : specialShaftPrice > 0
     ? `Rs. ${formatINR(specialShaftPrice)} + ${gstRate}% GST${showSpecialShaftBracket ? ` (Rs. ${formatINR(specialShaftTotalWithGst)})` : ''}`
     : 'None';

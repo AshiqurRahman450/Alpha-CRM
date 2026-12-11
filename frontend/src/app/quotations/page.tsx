@@ -715,7 +715,7 @@ export default function QuotationCreatorPage() {
 
       if (queryOfferNo) {
         loadedFromQuery = true;
-        const targetStage = queryStage ? (Number(queryStage) as 1 | 2 | 3) : undefined;
+        const targetStage = queryStage ? (Number(queryStage) as 1 | 2 | 3 | 4) : undefined;
         api.quotations
           .getByOfferNo(queryOfferNo, targetStage)
           .then((res: any) => {
@@ -1031,8 +1031,8 @@ export default function QuotationCreatorPage() {
 
   // Multi-page PDF Download using jsPDF and html2canvas with full text visibility and exact live preview alignment
   const handleDownloadPdf = async () => {
-    if (currentStage === 3) {
-      toast.error('Download option is disabled for Stage 3 Quotation.');
+    if (currentStage === 4) {
+      toast.error('Download option is disabled for Stage 4 Quotation.');
       return;
     }
     setIsDownloading(true);
@@ -1683,8 +1683,8 @@ export default function QuotationCreatorPage() {
             <span className="hidden md:inline">BDM Pipeline</span>
           </Link>
 
-          {/* Download PDF Button - Shown in Stages 1, 2 & 4; Hidden in Stage 3 */}
-          {currentStage !== 3 && (
+          {/* Download PDF Button - Shown in Stages 1, 2 & 3; Hidden in Stage 4 */}
+          {currentStage !== 4 && (
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -1998,7 +1998,7 @@ export default function QuotationCreatorPage() {
                       : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   }`}
                 >
-                  Stage {currentStage} ({currentStage === 1 ? 'Initial: -1' : currentStage === 2 ? 'Negotiation: -2' : 'Final Commercial: -3'})
+                  Stage {currentStage} ({currentStage === 1 ? 'Initial: -1' : currentStage === 2 ? 'Negotiation: -2' : currentStage === 3 ? 'Negotiation 2: -3' : 'Final CRM: -4'})
                 </span>
 
                 {/* Dropdown toggle button */}
@@ -2325,7 +2325,7 @@ export default function QuotationCreatorPage() {
               <span>Save</span>
             </button>
 
-            {currentStage !== 3 && (
+            {currentStage !== 4 && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
@@ -2361,7 +2361,7 @@ export default function QuotationCreatorPage() {
               <span>WhatsApp</span>
             </button>
 
-            {currentStage !== 3 && (
+            {currentStage !== 4 && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
@@ -2390,7 +2390,7 @@ export default function QuotationCreatorPage() {
                     Send Quotation PDF to Customer
                   </h3>
                   <p className="text-[11px] text-emerald-700 font-semibold">
-                    Stage {currentStage} ({currentStage === 1 ? 'Initial Proposal' : currentStage === 2 ? 'Negotiation Revision' : 'Final Commercial'})
+                    Stage {currentStage} ({currentStage === 1 ? 'Initial Proposal' : currentStage === 2 ? 'Negotiation Revision' : currentStage === 3 ? 'Negotiation 2 Revision' : 'Final Commercial'})
                   </p>
                 </div>
               </div>
@@ -2454,9 +2454,30 @@ export default function QuotationCreatorPage() {
                 <div className="flex justify-between text-[11px]">
                   <span>Total Order Value:</span>
                   <span className="font-bold text-slate-900">
-                    ₹{Math.round((getEffectiveElevatorPrice(data) + getEffectiveShaftPrice(data)) * (1 + Number(data.gstRate ?? 18) / 100)).toLocaleString('en-IN')}
+                    ₹{Math.round((getEffectiveElevatorPrice(data, currentStage === 4) + getEffectiveShaftPrice(data, currentStage === 4)) * (1 + Number(data.gstRate ?? 18) / 100)).toLocaleString('en-IN')}
                   </span>
                 </div>
+                {(() => {
+                  if (currentStage !== 4) return null;
+                  const elvSpecial = Number(data.specialElevatorPrice || 0);
+                  const elvDisc = elvSpecial > 0 ? Math.max(0, Number(data.elevatorDiscountPrice || 0)) : 0;
+                  const shaftSpecial = Number(data.specialShaftPrice || 0);
+                  const shaftDisc = shaftSpecial > 0 ? Math.max(0, Number(data.shaftDiscountPrice || 0)) : 0;
+                  const totalDisc = elvDisc + shaftDisc;
+                  if (totalDisc <= 0) return null;
+                  const netSub = getEffectiveElevatorPrice(data, true) + getEffectiveShaftPrice(data, true);
+                  const specialTotal = netSub + totalDisc;
+                  const gstPct = data.gstRate !== undefined ? Number(data.gstRate) : 18;
+                  return (
+                    <div className="mt-1.5 pt-1.5 border-t border-slate-200 text-[11px] leading-snug space-y-0.5 text-slate-700">
+                      <div>Special Price: Rs. {specialTotal.toLocaleString('en-IN')}</div>
+                      <div className="text-rose-600">Discount Price: - Rs. {totalDisc.toLocaleString('en-IN')}</div>
+                      <div className="font-bold text-slate-900">
+                        Total: Rs. {netSub.toLocaleString('en-IN')} + {gstPct}% GST
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -2601,6 +2622,28 @@ export default function QuotationCreatorPage() {
                 <div className="text-[11px] font-bold text-slate-900">
                   💰 Order: ₹{(crmApproveResult.project?.orderValue || 0).toLocaleString('en-IN')}
                 </div>
+                {(() => {
+                  const pb = crmApproveResult.pricingBreakdown;
+                  const proj = crmApproveResult.project;
+                  const totalDiscount =
+                    pb?.totalDiscount ??
+                    (Number(proj?.liftDiscountAmount || 0) + Number(proj?.shaftDiscountAmount || 0));
+                  if (!totalDiscount || totalDiscount <= 0) return null;
+                  const totalSpecial =
+                    pb?.totalSpecial ??
+                    (Number(proj?.liftBaseAmount || 0) + Number(proj?.shaftBaseAmount || 0));
+                  const netSub = pb?.subtotal ?? Math.max(0, totalSpecial - totalDiscount);
+                  const gstPct = pb?.gstRate ?? proj?.gstRate ?? 18;
+                  return (
+                    <div className="mt-1.5 p-2 rounded-lg bg-white/80 border border-teal-200 text-[10.5px] leading-snug space-y-0.5 text-slate-700">
+                      <div>Special Price: Rs. {Number(totalSpecial).toLocaleString('en-IN')}</div>
+                      <div className="text-rose-700">Discount Price: - Rs. {Number(totalDiscount).toLocaleString('en-IN')}</div>
+                      <div className="font-black text-teal-950">
+                        Total: Rs. {Number(netSub).toLocaleString('en-IN')} + {gstPct}% GST
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

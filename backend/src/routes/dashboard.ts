@@ -109,7 +109,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
         ...bdmFilter,
         paymentStatus: { $in: ['PENDING', 'PARTIAL_PAID'] },
       })
-        .select('projectId projectName customerId orderValue advanceAmount totalPaid balanceAmount paymentStatus paymentRequest createdAt')
+        .select('projectId projectName customerId orderValue liftBaseAmount liftDiscountAmount shaftBaseAmount shaftDiscountAmount gstRate advanceAmount totalPaid balanceAmount paymentStatus paymentRequest createdAt')
         .populate('customerId', 'fullName phoneNumber email')
         .sort({ createdAt: -1 })
         .limit(10)
@@ -118,7 +118,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
         ...bdmFilter,
         'paymentRequest.status': 'REQUESTED',
       })
-        .select('projectId projectName customerId orderValue advanceAmount totalPaid balanceAmount paymentStatus paymentRequest')
+        .select('projectId projectName customerId orderValue liftBaseAmount liftDiscountAmount shaftBaseAmount shaftDiscountAmount gstRate advanceAmount totalPaid balanceAmount paymentStatus paymentRequest')
         .populate('customerId', 'fullName phoneNumber email')
         .sort({ 'paymentRequest.requestedAt': -1 })
         .limit(25)
@@ -271,6 +271,11 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
           customerPhone: (p.customerId as any)?.phoneNumber,
           customerEmail: (p.customerId as any)?.email,
           orderValue: p.orderValue,
+          liftBaseAmount: p.liftBaseAmount,
+          liftDiscountAmount: p.liftDiscountAmount,
+          shaftBaseAmount: p.shaftBaseAmount,
+          shaftDiscountAmount: p.shaftDiscountAmount,
+          gstRate: p.gstRate,
           advanceAmount: p.advanceAmount,
           totalPaid: p.totalPaid || 0,
           balanceAmount: p.balanceAmount,
@@ -284,6 +289,11 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
           customerName: (p.customerId as any)?.fullName || 'Customer',
           customerPhone: (p.customerId as any)?.phoneNumber,
           orderValue: p.orderValue,
+          liftBaseAmount: p.liftBaseAmount,
+          liftDiscountAmount: p.liftDiscountAmount,
+          shaftBaseAmount: p.shaftBaseAmount,
+          shaftDiscountAmount: p.shaftDiscountAmount,
+          gstRate: p.gstRate,
           advanceAmount: p.advanceAmount,
           totalPaid: p.totalPaid || 0,
           balanceAmount: p.balanceAmount,
@@ -423,6 +433,11 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
       advanceAmount: p.advanceAmount || 0,
       totalPaid: p.totalPaid || 0,
       balanceAmount: p.balanceAmount || 0,
+      liftBaseAmount: p.liftBaseAmount,
+      liftDiscountAmount: p.liftDiscountAmount,
+      shaftBaseAmount: p.shaftBaseAmount,
+      shaftDiscountAmount: p.shaftDiscountAmount,
+      gstRate: p.gstRate,
       liftModel: p.liftModel,
       siteAddress: p.siteAddress,
       googleMapsLink: p.googleMapsLink || (p.customerId as any)?.googleMapsLink,
@@ -441,7 +456,7 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
     const findCardProjects = (filter: any, sort: any = { createdAt: -1 }) =>
       Project.find(filter)
         .select(
-          'projectId projectName projectStatus paymentStatus orderValue advanceAmount totalPaid balanceAmount liftModel siteAddress googleMapsLink customerId whatsappGroupId nextUpdateAt paymentRequest advancePercentage createdAt'
+          'projectId projectName projectStatus paymentStatus orderValue liftBaseAmount liftDiscountAmount shaftBaseAmount shaftDiscountAmount gstRate advanceAmount totalPaid balanceAmount liftModel siteAddress googleMapsLink customerId whatsappGroupId nextUpdateAt paymentRequest advancePercentage createdAt'
         )
         .populate('customerId', 'fullName phoneNumber whatsappNumber email googleMapsLink whatsappOptIn')
         .sort(sort)

@@ -125,10 +125,10 @@ async function resolveBdmData(
 /**
  * Effective Elevator Price: Discount applies ONLY to Special Price, never to Base Price.
  */
-function resolveEffectiveQuotationElevatorPrice(qData: any): number {
+function resolveEffectiveQuotationElevatorPrice(qData: any, applyDiscount = true): number {
   const base = Math.max(0, Number(qData?.elevatorPrice || 0));
   const special = Math.max(0, Number(qData?.specialElevatorPrice || 0));
-  const discount = Math.max(0, Number(qData?.elevatorDiscountPrice || 0));
+  const discount = applyDiscount ? Math.max(0, Number(qData?.elevatorDiscountPrice || 0)) : 0;
   if (special > 0) {
     return Math.max(0, special - discount);
   }
@@ -138,7 +138,7 @@ function resolveEffectiveQuotationElevatorPrice(qData: any): number {
 /**
  * Effective Shaft Price: Discount applies ONLY to Special Shaft Price, never to Base Shaft Price.
  */
-function resolveEffectiveQuotationShaftPrice(qData: any): number {
+function resolveEffectiveQuotationShaftPrice(qData: any, applyDiscount = true): number {
   const scope = String(qData?.shaftScope || '').trim();
   const type = String(qData?.shaftType || '').trim();
   if (/^customer\s*scope/i.test(scope) || /^customer\s*scope/i.test(type)) {
@@ -146,11 +146,68 @@ function resolveEffectiveQuotationShaftPrice(qData: any): number {
   }
   const base = Math.max(0, Number(qData?.shaftPrice || 0));
   const special = Math.max(0, Number(qData?.specialShaftPrice || 0));
-  const discount = Math.max(0, Number(qData?.shaftDiscountPrice || 0));
+  const discount = applyDiscount ? Math.max(0, Number(qData?.shaftDiscountPrice || 0)) : 0;
   if (special > 0) {
     return Math.max(0, special - discount);
   }
   return base;
+}
+
+/**
+ * Computes full Special Price / Discount Price / Net Total + GST breakdown for Stage 4 & CRM approvals
+ */
+function buildQuotationPricingBreakdown(qData: any, applyDiscount = true) {
+  const gstRate = qData?.gstRate !== undefined && qData?.gstRate !== null ? Number(qData.gstRate) : 18;
+  const gstMult = 1 + gstRate / 100;
+  const scope = String(qData?.shaftScope || '').trim();
+  const type = String(qData?.shaftType || '').trim();
+  const isCustomerScope = /^customer\s*scope/i.test(scope) || /^customer\s*scope/i.test(type);
+
+  const elvBase = Math.max(0, Number(qData?.elevatorPrice || 0));
+  const elvSpecial = Math.max(0, Number(qData?.specialElevatorPrice || 0));
+  const elvDiscount = applyDiscount && elvSpecial > 0 ? Math.max(0, Number(qData?.elevatorDiscountPrice || 0)) : 0;
+  const elvNet = elvSpecial > 0 ? Math.max(0, elvSpecial - elvDiscount) : elvBase;
+  const elvTotalWithGst = Math.round(elvNet * gstMult);
+
+  const shaftBase = isCustomerScope ? 0 : Math.max(0, Number(qData?.shaftPrice || 0));
+  const shaftSpecial = isCustomerScope ? 0 : Math.max(0, Number(qData?.specialShaftPrice || 0));
+  const shaftDiscount = applyDiscount && shaftSpecial > 0 ? Math.max(0, Number(qData?.shaftDiscountPrice || 0)) : 0;
+  const shaftNet = shaftSpecial > 0 ? Math.max(0, shaftSpecial - shaftDiscount) : shaftBase;
+  const shaftTotalWithGst = Math.round(shaftNet * gstMult);
+
+  const totalSpecial =
+    (elvSpecial > 0 ? elvSpecial : elvBase) + (shaftSpecial > 0 ? shaftSpecial : shaftBase);
+  const totalDiscount = elvDiscount + shaftDiscount;
+  const subtotal = elvNet + shaftNet;
+  const gstAmount = Math.round((subtotal * gstRate) / 100);
+  const orderValue = subtotal + gstAmount;
+  const hasDiscount = totalDiscount > 0;
+
+  const fmt = (n: number) => Math.round(n).toLocaleString('en-IN');
+  const breakdownText = hasDiscount
+    ? `Special Price: Rs. ${fmt(totalSpecial)}\nDiscount Price: - Rs. ${fmt(totalDiscount)}\nTotal: Rs. ${fmt(subtotal)} + ${gstRate}% GST (Rs. ${fmt(orderValue)})`
+    : `Total: Rs. ${fmt(subtotal)} + ${gstRate}% GST (Rs. ${fmt(orderValue)})`;
+
+  return {
+    gstRate,
+    elvBase,
+    elvSpecial,
+    elvDiscount,
+    elvNet,
+    elvTotalWithGst,
+    shaftBase,
+    shaftSpecial,
+    shaftDiscount,
+    shaftNet,
+    shaftTotalWithGst,
+    totalSpecial,
+    totalDiscount,
+    subtotal,
+    gstAmount,
+    orderValue,
+    hasDiscount,
+    breakdownText,
+  };
 }
 
 quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
@@ -327,24 +384,16 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
       if (q.createdCustomerCode) group.createdCustomerCode = q.createdCustomerCode;
       if (q.createdProjectCode) group.createdProjectCode = q.createdProjectCode;
 
-      const elevatorPrice = Number(q.data?.elevatorPrice || 0);
-      const specialElevatorPrice = q.data?.specialElevatorPrice && Number(q.data.specialElevatorPrice) > 0 ? Number(q.data.specialElevatorPrice) : undefined;
-      const elevatorDiscountPrice =
-        specialElevatorPrice !== undefined && q.data?.elevatorDiscountPrice && Number(q.data.elevatorDiscountPrice) > 0
-          ? Number(q.data.elevatorDiscountPrice)
-          : undefined;
-      const effectiveElevatorPrice = resolveEffectiveQuotationElevatorPrice(q.data);
+      const isDiscountStage = q.stage === 4;
+      const pricing = buildQuotationPricingBreakdown(q.data, isDiscountStage);
+      const elevatorPrice = pricing.elvBase;
+      const specialElevatorPrice = pricing.elvSpecial > 0 ? pricing.elvSpecial : undefined;
+      const elevatorDiscountPrice = pricing.elvDiscount > 0 ? pricing.elvDiscount : undefined;
 
-      const shaftPrice = Number(q.data?.shaftPrice || 0);
-      const specialShaftPrice = q.data?.specialShaftPrice && Number(q.data.specialShaftPrice) > 0 ? Number(q.data.specialShaftPrice) : undefined;
-      const shaftDiscountPrice =
-        specialShaftPrice !== undefined && q.data?.shaftDiscountPrice && Number(q.data.shaftDiscountPrice) > 0
-          ? Number(q.data.shaftDiscountPrice)
-          : undefined;
-      const effectiveShaftPrice = resolveEffectiveQuotationShaftPrice(q.data);
-
-      const basicTotal = effectiveElevatorPrice + effectiveShaftPrice;
-      const grandTotal = Math.round(basicTotal * 1.18);
+      const shaftPrice = pricing.shaftBase;
+      const specialShaftPrice = pricing.shaftSpecial > 0 ? pricing.shaftSpecial : undefined;
+      const shaftDiscountPrice = pricing.shaftDiscount > 0 ? pricing.shaftDiscount : undefined;
+      const grandTotal = pricing.orderValue;
 
       group.stages[`stage${q.stage}`] = {
         _id: q._id,
@@ -352,9 +401,15 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
         offerNo: q.offerNo,
         status: q.status,
         elevatorPrice,
+        specialElevatorPrice,
         elevatorDiscountPrice,
         shaftPrice,
+        specialShaftPrice,
         shaftDiscountPrice,
+        totalSpecial: pricing.totalSpecial,
+        totalDiscount: pricing.totalDiscount,
+        subtotal: pricing.subtotal,
+        gstRate: pricing.gstRate,
         grandTotal,
         updatedAt: q.updatedAt,
         sentToWhatsAppAt: q.sentToWhatsAppAt,
@@ -891,11 +946,8 @@ quotationRouter.post('/request-approval', async (req: any, res: Response) => {
     }
 
     const qData = quotation.data || {};
-    const effectiveElevatorPrice = resolveEffectiveQuotationElevatorPrice(qData);
-    const effectiveShaftPrice = resolveEffectiveQuotationShaftPrice(qData);
-    const gstRate = Number(qData.gstRate || 18);
-    const subtotal = effectiveElevatorPrice + effectiveShaftPrice;
-    const orderValue = subtotal + Math.round((subtotal * gstRate) / 100);
+    const pricing = buildQuotationPricingBreakdown(qData, true);
+    const stageLabel = `Stage ${quotation.stage || 4}`;
 
     const bdmName = req.user?.name || inputBdmName || quotation.bdmName || quotation.data?.representativeName || 'BDM';
     const bdmRole = req.user?.role || 'BDM';
@@ -932,7 +984,7 @@ quotationRouter.post('/request-approval', async (req: any, res: Response) => {
         await Reminder.create({
           userId: u._id,
           title: `Quotation Approval Request: ${quotation.offerNo} (${customerName})`,
-          notes: `BDM ${bdmName} submitted Stage 3 Quotation for ${customerName} (₹${orderValue.toLocaleString('en-IN')}). Please review and approve to auto-create Customer & Project on CRM.`,
+          notes: `BDM ${bdmName} submitted ${stageLabel} Quotation for ${customerName}.\n${pricing.breakdownText}\nPlease review and approve to auto-create Customer & Project on CRM.`,
           dueAt: new Date(),
           status: 'PENDING',
           type: 'QUOTATION_APPROVAL',
@@ -1016,12 +1068,9 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
     }
 
     const qData = quotation.data || {};
-    const effectiveElevatorPrice = resolveEffectiveQuotationElevatorPrice(qData);
-    const effectiveShaftPrice = resolveEffectiveQuotationShaftPrice(qData);
-    const gstRate = Number(qData.gstRate || 18);
-    const subtotal = effectiveElevatorPrice + effectiveShaftPrice;
-    const gstAmount = Math.round((subtotal * gstRate) / 100);
-    const orderValue = subtotal + gstAmount;
+    const pricing = buildQuotationPricingBreakdown(qData, true);
+    const orderValue = pricing.orderValue;
+    const stageLabel = `Stage ${quotation.stage || 4}`;
 
     const fullName = qData.clientName || quotation.customerName || 'New Client';
     const phone = quotation.customerPhone || qData.customerPhone || qData.representativePhone || '9800000000';
@@ -1074,7 +1123,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
           await Reminder.create({
             userId: u._id,
             title: `Quotation Approval Request: ${quotation.offerNo} (${fullName})`,
-            notes: `BDM ${bdmName} submitted Stage 3 Quotation for ${fullName} (₹${orderValue.toLocaleString('en-IN')}). Please review and approve to auto-create Customer & Project on CRM.`,
+            notes: `BDM ${bdmName} submitted ${stageLabel} Quotation for ${fullName}.\n${pricing.breakdownText}\nPlease review and approve to auto-create Customer & Project on CRM.`,
             dueAt: new Date(),
             status: 'PENDING',
             type: 'QUOTATION_APPROVAL',
@@ -1279,8 +1328,13 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         liftType: 'Home Lift',
         numberOfFloors: qData.noOfStops || 'G+2',
         shaftModel: qData.shaftType || 'Glass Shaft',
-        liftAmount: effectiveElevatorPrice,
-        shaftAmount: effectiveShaftPrice,
+        liftAmount: pricing.elvTotalWithGst,
+        liftBaseAmount: pricing.elvSpecial > 0 ? pricing.elvSpecial : pricing.elvBase,
+        liftDiscountAmount: pricing.elvDiscount,
+        shaftAmount: pricing.shaftTotalWithGst,
+        shaftBaseAmount: pricing.shaftSpecial > 0 ? pricing.shaftSpecial : pricing.shaftBase,
+        shaftDiscountAmount: pricing.shaftDiscount,
+        gstRate: pricing.gstRate,
         orderValue,
         advancePercentage: advPct,
         advanceAmount,
@@ -1299,10 +1353,20 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         freeMaintenance: quotationFreeMaint,
         amcSource: 'QUOTATION',
         quotationOfferNo: quotation.offerNo,
-        notes: `Generated automatically from approved Stage 3 Quotation ${quotation.offerNo}${targetBdmName ? ` (Assigned BDM: ${targetBdmName})` : ''}. Travel: ${qData.totalTravelHeight || '7000mm'}, Door: ${qData.doorSpecifications || 'SS 304 Grade'}, Power: ${qData.powerSupply || 'Single Phase'}.`,
+        notes: `Generated automatically from approved ${stageLabel} Quotation ${quotation.offerNo}${targetBdmName ? ` (Assigned BDM: ${targetBdmName})` : ''}. ${pricing.breakdownText.replace(/\n/g, ' | ')}. Travel: ${qData.totalTravelHeight || '7000mm'}, Door: ${qData.doorSpecifications || 'SS 304 Grade'}, Power: ${qData.powerSupply || 'Single Phase'}.`,
       });
     } else {
       let projectUpdated = false;
+      if (!newProject.liftBaseAmount && (pricing.elvSpecial > 0 || pricing.elvBase > 0)) {
+        newProject.liftBaseAmount = pricing.elvSpecial > 0 ? pricing.elvSpecial : pricing.elvBase;
+        newProject.liftDiscountAmount = pricing.elvDiscount;
+        newProject.liftAmount = pricing.elvTotalWithGst;
+        newProject.shaftBaseAmount = pricing.shaftSpecial > 0 ? pricing.shaftSpecial : pricing.shaftBase;
+        newProject.shaftDiscountAmount = pricing.shaftDiscount;
+        newProject.shaftAmount = pricing.shaftTotalWithGst;
+        newProject.gstRate = pricing.gstRate;
+        projectUpdated = true;
+      }
       if (!newProject.amcWarranty) {
         newProject.amcWarranty = quotationWarrantyText;
         newProject.motorWarranty = quotationMotorWarranty;
@@ -1384,7 +1448,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         await Reminder.create({
           userId: targetBdmId,
           title: `🎉 Quotation Approved: ${customer.fullName} (${customer.customerId})`,
-          notes: `Your Stage 3 Quotation (${quotation.offerNo}) for ${customer.fullName} has been approved by CRM/Admin! Customer ${customer.customerId} and Project ${newProject.projectId} have been created and added to your portfolio.`,
+          notes: `Your ${stageLabel} Quotation (${quotation.offerNo}) for ${customer.fullName} has been approved by CRM/Admin!\n${pricing.breakdownText}\nCustomer ${customer.customerId} and Project ${newProject.projectId} have been created and added to your portfolio.`,
           dueAt: new Date(),
           status: 'PENDING',
           type: 'GENERAL',
@@ -1402,6 +1466,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       customer,
       project: newProject,
       quotation,
+      pricingBreakdown: pricing,
     });
   } catch (err: any) {
     console.error('[QuotationCrmApprove] Error:', err);
@@ -1432,8 +1497,8 @@ quotationRouter.get('/export-excel/:offerNo', async (req: Request, res: Response
     const s3 = stages.find((s) => s.stage === 3);
     const s4 = stages.find((s) => s.stage === 4);
 
-    const getStageEffectiveElv = (stg?: any) => (stg?.data ? resolveEffectiveQuotationElevatorPrice(stg.data) : 0);
-    const getStageEffectiveShaft = (stg?: any) => (stg?.data ? resolveEffectiveQuotationShaftPrice(stg.data) : 0);
+    const getStageEffectiveElv = (stg?: any) => (stg?.data ? resolveEffectiveQuotationElevatorPrice(stg.data, stg.stage === 4) : 0);
+    const getStageEffectiveShaft = (stg?: any) => (stg?.data ? resolveEffectiveQuotationShaftPrice(stg.data, stg.stage === 4) : 0);
 
     const s1Total = s1?.data ? Math.round((getStageEffectiveElv(s1) + getStageEffectiveShaft(s1)) * 1.18) : 0;
     const s2Total = s2?.data ? Math.round((getStageEffectiveElv(s2) + getStageEffectiveShaft(s2)) * 1.18) : 0;

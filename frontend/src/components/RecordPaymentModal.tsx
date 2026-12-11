@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { IndianRupee, CheckCircle2, X, Plus, Trash2, Bell, AlertTriangle } from 'lucide-react';
 import { api } from '../lib/api';
 import { toast } from 'react-hot-toast';
+import { ProjectPricingBreakdown } from './ProjectPricingBreakdown';
 
 interface RecordPaymentModalProps {
   isOpen: boolean;
@@ -364,6 +365,8 @@ export default function RecordPaymentModal({
               </span>
             </div>
           </div>
+
+          <ProjectPricingBreakdown project={project} variant="card" />
 
           {/* Previously Recorded Payments List */}
           {sortedExisting.length > 0 && (

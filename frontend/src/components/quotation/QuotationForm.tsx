@@ -569,12 +569,13 @@ export default function QuotationForm({
   };
 
   // Calculations
-  // Discount logic works ONLY on Special Price, never on Base Price:
+  // Discount logic works ONLY on Special Price in Stage 4, never on Base Price:
   // If Special Price > 0: (specialPrice - discountPrice) * (1 + gstRate/100); else Base Price * (1 + gstRate/100)
   const isCustomerScope = isCustomerScopeShaft(data);
   const elevatorPrice = Number(data.elevatorPrice || 0);
   const specialElevatorPrice = getEffectiveSpecialElevatorPrice(data);
   const elevatorDiscountPrice =
+    isStage4 &&
     specialElevatorPrice > 0 &&
     data.elevatorDiscountPrice !== undefined &&
     data.elevatorDiscountPrice !== null &&
@@ -583,13 +584,14 @@ export default function QuotationForm({
       : 0;
   const discountedSpecialElevatorPrice =
     specialElevatorPrice > 0 ? Math.max(0, specialElevatorPrice - elevatorDiscountPrice) : 0;
-  const netElevatorPrice = getEffectiveElevatorPrice(data);
+  const netElevatorPrice = getEffectiveElevatorPrice(data, isStage4);
   const effectiveElevatorPrice = netElevatorPrice;
 
-  // Shaft formula: discount applies ONLY on Special Shaft Price, never on Base Shaft Price
+  // Shaft formula: discount applies ONLY on Special Shaft Price in Stage 4, never on Base Shaft Price
   const shaftPrice = isCustomerScope ? 0 : Number(data.shaftPrice || 0);
   const specialShaftPrice = isCustomerScope ? 0 : getEffectiveSpecialShaftPrice(data);
   const shaftDiscountPrice =
+    isStage4 &&
     !isCustomerScope &&
     specialShaftPrice > 0 &&
     data.shaftDiscountPrice !== undefined &&
@@ -599,7 +601,7 @@ export default function QuotationForm({
       : 0;
   const discountedSpecialShaftPrice =
     specialShaftPrice > 0 ? Math.max(0, specialShaftPrice - shaftDiscountPrice) : 0;
-  const netShaftPrice = isCustomerScope ? 0 : getEffectiveShaftPrice(data);
+  const netShaftPrice = isCustomerScope ? 0 : getEffectiveShaftPrice(data, isStage4);
   const effectiveShaftPrice = netShaftPrice;
 
   const gstRate = data.gstRate !== undefined ? Number(data.gstRate) : 18;
@@ -616,11 +618,17 @@ export default function QuotationForm({
   const gstAmount = Math.round((subtotal * gstRate) / 100);
   const grandTotal = subtotal + gstAmount;
 
+  const totalSpecialBeforeDiscount =
+    (specialElevatorPrice > 0 ? specialElevatorPrice : elevatorPrice) +
+    (!isCustomerScope ? (specialShaftPrice > 0 ? specialShaftPrice : shaftPrice) : 0);
+  const totalDiscountAmount = elevatorDiscountPrice + shaftDiscountPrice;
+  const showStage4DiscountSummary = isStage4 && totalDiscountAmount > 0;
+
   const baseSubtotal = elevatorPrice + shaftPrice;
   const totalSavings = Math.max(0, baseSubtotal - subtotal);
   const hasDiscounts =
-    (specialElevatorPrice > 0 && elevatorDiscountPrice > 0) ||
-    (specialShaftPrice > 0 && shaftDiscountPrice > 0) ||
+    (isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0) ||
+    (isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0) ||
     specialElevatorPrice > 0 ||
     specialShaftPrice > 0;
 
@@ -2614,11 +2622,7 @@ export default function QuotationForm({
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Special Price (₹):</span>
-                      {isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0 ? (
-                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
-                          Stage 3 Total Applied
-                        </span>
-                      ) : specialElevatorPrice > 0 ? (
+                      {specialElevatorPrice > 0 ? (
                         <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1 py-0.2 rounded">
                           ₹{specialElevatorPrice.toLocaleString('en-IN')}
                         </span>
@@ -2627,14 +2631,8 @@ export default function QuotationForm({
                     <input
                       type="number"
                       min={0}
-                      readOnly={isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0}
-                      value={
-                        isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
-                          ? discountedSpecialElevatorPrice
-                          : (data.specialElevatorPrice ?? '')
-                      }
+                      value={data.specialElevatorPrice ?? ''}
                       onChange={(e) => {
-                        if (isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0) return;
                         const val = e.target.value === '' ? undefined : Number(e.target.value);
                         onChange({
                           ...data,
@@ -2643,26 +2641,20 @@ export default function QuotationForm({
                         });
                       }}
                       placeholder="Optional special price (0 for None)"
-                      className={`w-full text-xs px-2.5 py-1.5 border border-emerald-300 rounded-lg focus:ring-2 focus:ring-emerald-500 font-bold placeholder:text-slate-400 placeholder:font-normal ${
-                        isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
-                          ? 'bg-emerald-50 text-emerald-950 cursor-not-allowed'
-                          : 'text-emerald-900 bg-emerald-50/30'
-                      }`}
+                      className="w-full text-xs px-2.5 py-1.5 border border-emerald-300 rounded-lg focus:ring-2 focus:ring-emerald-500 font-bold text-emerald-900 bg-emerald-50/30 placeholder:text-slate-400 placeholder:font-normal"
                     />
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
-                      {isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
-                        ? `Stage 4 Special Total: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`
-                        : `Total with GST: ₹${elevatorTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
+                      Total with GST: ₹{elevatorTotalWithGst.toLocaleString('en-IN')} (Inc. {gstRate}% GST)
                     </span>
                     {renderBracketToggle(
                       'showSpecialElevatorTotalInBracket',
-                      specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                      isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
                         ? elevatorDiscountedTotalWithGst
                         : elevatorTotalWithGst
                     )}
                   </div>
 
-                  {isStage3 && (
+                  {isStage4 && (
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span>Discount Price (on Special ₹):</span>
@@ -2698,6 +2690,15 @@ export default function QuotationForm({
                           ? 'Applies only to Special Price — enter Special Price first'
                           : `Deducts from Special Price • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                       </span>
+                      {elevatorDiscountPrice > 0 && specialElevatorPrice > 0 && (
+                        <div className="mt-1.5 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] leading-snug text-slate-800 space-y-0.5">
+                          <div>Special Price: Rs. {specialElevatorPrice.toLocaleString('en-IN')}</div>
+                          <div className="text-rose-700">Discount Price: - Rs. {elevatorDiscountPrice.toLocaleString('en-IN')}</div>
+                          <div className="font-black text-emerald-950">
+                            Total: Rs. {discountedSpecialElevatorPrice.toLocaleString('en-IN')} + {gstRate}% GST
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2865,6 +2866,19 @@ export default function QuotationForm({
                     )}
                   </div>
                 </div>
+                {showStage4DiscountSummary && (
+                  <div className="mt-2 pt-2 border-t border-white/15 rounded-xl bg-white/5 px-3 py-2 text-xs space-y-0.5">
+                    <div className="text-slate-200 font-medium">
+                      Special Price: Rs. {totalSpecialBeforeDiscount.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-rose-300 font-semibold">
+                      Discount Price: - Rs. {totalDiscountAmount.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-amber-300 font-black">
+                      Total: Rs. {subtotal.toLocaleString('en-IN')} + {gstRate}% GST
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2901,11 +2915,7 @@ export default function QuotationForm({
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Special Price (₹):</span>
-                      {isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0 ? (
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
-                          Stage 3 Discounted Total Applied
-                        </span>
-                      ) : specialElevatorPrice > 0 ? (
+                      {specialElevatorPrice > 0 ? (
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
                           ₹{specialElevatorPrice.toLocaleString('en-IN')}
                         </span>
@@ -2920,14 +2930,8 @@ export default function QuotationForm({
                       <input
                         type="number"
                         min={0}
-                        readOnly={isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0}
-                        value={
-                          isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
-                            ? discountedSpecialElevatorPrice
-                            : (data.specialElevatorPrice ?? '')
-                        }
+                        value={data.specialElevatorPrice ?? ''}
                         onChange={(e) => {
-                          if (isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0) return;
                           const nextVal = e.target.value === '' ? undefined : Number(e.target.value);
                           onChange({
                             ...data,
@@ -2936,23 +2940,17 @@ export default function QuotationForm({
                           });
                         }}
                         placeholder="e.g. 1500000 (Leave empty to hide on PDF)"
-                        className={`w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold placeholder:text-slate-400 placeholder:font-normal ${
-                          isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
-                            ? 'bg-emerald-50/70 text-emerald-950 cursor-not-allowed'
-                            : 'text-emerald-900 bg-white'
-                        }`}
+                        className="w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal"
                       />
                     </div>
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
                       {specialElevatorPrice <= 0
                         ? 'Not entered — hidden on Page 5 PDF'
-                        : isStage4 && elevatorDiscountPrice > 0
-                        ? `Stage 4 Final Special Price: ₹${discountedSpecialElevatorPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')}) [Special ₹${specialElevatorPrice.toLocaleString('en-IN')} - Discount ₹${elevatorDiscountPrice.toLocaleString('en-IN')}]`
                         : `Special Price with GST: ₹${Math.round(specialElevatorPrice * gstMultiplier).toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
                     {renderBracketToggle(
                       'showSpecialElevatorTotalInBracket',
-                      (isStage3 || isStage4) && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
+                      isStage4 && specialElevatorPrice > 0 && elevatorDiscountPrice > 0
                         ? elevatorDiscountedTotalWithGst
                         : specialElevatorPrice > 0
                         ? Math.round(specialElevatorPrice * gstMultiplier)
@@ -2960,7 +2958,7 @@ export default function QuotationForm({
                     )}
                   </div>
 
-                  {isStage3 && (
+                  {isStage4 && (
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span>Discount Price on Special Price (₹):</span>
@@ -3003,6 +3001,15 @@ export default function QuotationForm({
                           ? 'Discount works only on Special Price — enter Special Price above first'
                           : `Deducts from Special Price only • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                       </span>
+                      {elevatorDiscountPrice > 0 && specialElevatorPrice > 0 && (
+                        <div className="mt-1.5 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] leading-snug text-slate-800 space-y-0.5">
+                          <div>Special Price: Rs. {specialElevatorPrice.toLocaleString('en-IN')}</div>
+                          <div className="text-rose-700">Discount Price: - Rs. {elevatorDiscountPrice.toLocaleString('en-IN')}</div>
+                          <div className="font-black text-emerald-950">
+                            Total: Rs. {discountedSpecialElevatorPrice.toLocaleString('en-IN')} + {gstRate}% GST
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -3090,11 +3097,7 @@ export default function QuotationForm({
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>Special Shaft Price (₹):</span>
-                      {isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0 ? (
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
-                          Stage 3 Discounted Total Applied
-                        </span>
-                      ) : specialShaftPrice > 0 ? (
+                      {specialShaftPrice > 0 ? (
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
                           ₹{specialShaftPrice.toLocaleString('en-IN')}
                         </span>
@@ -3109,14 +3112,8 @@ export default function QuotationForm({
                       <input
                         type="number"
                         min={0}
-                        readOnly={isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0}
-                        value={
-                          isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0
-                            ? discountedSpecialShaftPrice
-                            : (data.specialShaftPrice ?? '')
-                        }
+                        value={data.specialShaftPrice ?? ''}
                         onChange={(e) => {
-                          if (isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0) return;
                           const nextVal = e.target.value === '' ? undefined : Number(e.target.value);
                           onChange({
                             ...data,
@@ -3125,23 +3122,17 @@ export default function QuotationForm({
                           });
                         }}
                         placeholder="e.g. 350000 (Leave empty to hide on PDF)"
-                        className={`w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold placeholder:text-slate-400 placeholder:font-normal ${
-                          isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0
-                            ? 'bg-emerald-50/70 text-emerald-950 cursor-not-allowed'
-                            : 'text-emerald-900 bg-white'
-                        }`}
+                        className="w-full text-xs pl-7 pr-3 py-2 border border-emerald-300 rounded-xl focus:ring-2 focus:ring-emerald-500 font-bold text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal"
                       />
                     </div>
                     <span className="text-[10px] text-slate-500 mt-0.5 block">
                       {specialShaftPrice <= 0
                         ? 'Not entered — hidden on Page 5 PDF'
-                        : isStage4 && shaftDiscountPrice > 0
-                        ? `Stage 4 Final Special Shaft Price: ₹${discountedSpecialShaftPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')}) [Special Shaft ₹${specialShaftPrice.toLocaleString('en-IN')} - Discount ₹${shaftDiscountPrice.toLocaleString('en-IN')}]`
                         : `Special Shaft with GST: ₹${Math.round(specialShaftPrice * gstMultiplier).toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                     </span>
                     {renderBracketToggle(
                       'showSpecialShaftTotalInBracket',
-                      (isStage3 || isStage4) && specialShaftPrice > 0 && shaftDiscountPrice > 0
+                      isStage4 && specialShaftPrice > 0 && shaftDiscountPrice > 0
                         ? shaftDiscountedTotalWithGst
                         : specialShaftPrice > 0
                         ? Math.round(specialShaftPrice * gstMultiplier)
@@ -3149,7 +3140,7 @@ export default function QuotationForm({
                     )}
                   </div>
 
-                  {isStage3 && (
+                  {isStage4 && (
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span>Discount Price on Special Shaft (₹):</span>
@@ -3192,6 +3183,15 @@ export default function QuotationForm({
                           ? 'Discount works only on Special Shaft Price — enter Special Shaft Price above first'
                           : `Deducts from Special Shaft Price only • Total with GST: ₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                       </span>
+                      {shaftDiscountPrice > 0 && specialShaftPrice > 0 && (
+                        <div className="mt-1.5 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] leading-snug text-slate-800 space-y-0.5">
+                          <div>Special Shaft Price: Rs. {specialShaftPrice.toLocaleString('en-IN')}</div>
+                          <div className="text-rose-700">Discount Price: - Rs. {shaftDiscountPrice.toLocaleString('en-IN')}</div>
+                          <div className="font-black text-emerald-950">
+                            Total: Rs. {discountedSpecialShaftPrice.toLocaleString('en-IN')} + {gstRate}% GST
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

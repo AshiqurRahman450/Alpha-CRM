@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { IndianRupee, Send, X, AlertCircle, CheckCircle2, Clock, MessageSquare, Phone } from 'lucide-react';
 import { api } from '../lib/api';
 import { toast } from 'react-hot-toast';
+import { ProjectPricingBreakdown } from './ProjectPricingBreakdown';
 
 interface RequestPaymentModalProps {
   isOpen: boolean;
@@ -142,6 +143,8 @@ export default function RequestPaymentModal({
               <p className="font-extrabold text-rose-600 text-xs mt-0.5">₹{(project.balanceAmount || 0).toLocaleString('en-IN')}</p>
             </div>
           </div>
+
+          <ProjectPricingBreakdown project={project} variant="card" />
 
           {/* Payment Entry Label (Payment 1, Payment 2, ...) */}
           <div className="space-y-1">
