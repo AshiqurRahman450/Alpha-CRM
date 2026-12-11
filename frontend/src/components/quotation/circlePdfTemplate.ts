@@ -39,13 +39,13 @@ export function renderCirclePdfPage(pageIdx: number, data: QuotationData): strin
     '<img class="im" src="/quotation/circle/img_1.jpg" style="position:absolute;left:-7.2px;top:0;z-index:1;width:734.4px;height:1040px;object-fit:cover;pointer-events:none;" alt="">';
 
   if (pageIdx === 0) {
-    // PAGE 1: Cover — centered dynamic fields with identical uniform font & weight
+    // PAGE 1: Cover — bold dynamic fields in the normal bottom-left corner
     return `<div class="page circle-page" id="p0" style="width:720px;height:1040px;position:relative;overflow:hidden;background:#ffffff;font-family:${CIRCLE_FONT};">
 ${bgCover}
-<div style="position:absolute;left:48px;top:896px;width:624px;z-index:10;text-align:center;font-family:${CIRCLE_FONT};color:#000000;">
-  <div style="font-size:20px;font-weight:400;line-height:1.55;color:#000000;">Name : ${escapeHtml(clientName)}</div>
-  <div style="font-size:20px;font-weight:400;line-height:1.55;color:#000000;">Project City : ${escapeHtml(projectCity)}</div>
-  <div style="font-size:20px;font-weight:400;line-height:1.55;color:#000000;">Model : ${escapeHtml(modelName)}</div>
+<div style="position:absolute;left:65.6px;top:862px;width:580px;z-index:10;text-align:left;font-family:${CIRCLE_FONT};color:#000000;">
+  <div style="font-size:21px;font-weight:700;line-height:1.5;color:#000000;">Name : ${escapeHtml(clientName)}</div>
+  <div style="font-size:21px;font-weight:700;line-height:1.5;color:#000000;">Project City : ${escapeHtml(projectCity)}</div>
+  <div style="font-size:21px;font-weight:700;line-height:1.5;color:#000000;">Model : ${escapeHtml(modelName)}</div>
 </div>
 </div>`;
   }
@@ -55,7 +55,7 @@ ${bgCover}
     return `<div class="page circle-page" id="p1" style="width:720px;height:1040px;position:relative;overflow:hidden;background:#ffffff;font-family:${CIRCLE_FONT};">
 ${bgLetterhead}
 <div style="position:absolute;left:44px;top:134px;width:632px;z-index:10;font-family:${CIRCLE_FONT};font-size:12px;font-weight:400;line-height:1.65;color:#000000;">
-  <div style="margin-bottom:4px;">Quotation No: ${escapeHtml(offerNo)}</div>
+  <div style="margin-bottom:4px;font-weight:700;">Quotation No: ${escapeHtml(offerNo)}</div>
   <div style="margin-bottom:18px;">Date: ${escapeHtml(offerDate)}</div>
 
   <div style="margin-bottom:2px;">To,</div>
@@ -251,9 +251,9 @@ ${bgLetterhead}
 
     const showFinalDiscountBreakdown = Boolean(isStage4 && discountNum > 0 && specialPriceNum > 0);
     const finalPriceHtml = showFinalDiscountBreakdown
-      ? `<div style="font-size:10.5px;line-height:1.3;font-weight:400;color:#ffffff;">Special Price: Rs. ${formatINR(specialPriceNum)}</div>` +
-        `<div style="font-size:10.5px;line-height:1.3;font-weight:400;color:#ffffff;">Discount Price: - Rs. ${formatINR(discountNum)}</div>` +
-        `<div style="font-size:11.5px;line-height:1.35;font-weight:600;color:#ffffff;">Total: Rs. ${formatINR(netSpecialAfterDiscount)} + ${gstPct}% GST${
+      ? `<div style="font-size:11px;line-height:1.3;font-weight:700;color:#ffffff;">Special Price: Rs. ${formatINR(specialPriceNum)}</div>` +
+        `<div style="font-size:11px;line-height:1.3;font-weight:700;color:#ffffff;">Discount Price: - Rs. ${formatINR(discountNum)}</div>` +
+        `<div style="font-size:12px;line-height:1.35;font-weight:700;color:#ffffff;">Total: Rs. ${formatINR(netSpecialAfterDiscount)} + ${gstPct}% GST${
           showFinalBracket ? ` (Rs. ${formatINR(finalTotalWithGst)})` : ''
         }</div>`
       : `Rs. ${formatINR(finalPriceNum)} + ${gstPct}% GST${
@@ -279,8 +279,8 @@ ${bgLetterhead}
         )
         .join('\n');
 
-    const priceLabelTd = `width:166px;background:#24bac2;border:1px solid #ffffff;padding:5px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:14px;font-weight:500;color:#ffffff;`;
-    const priceValueTd = `width:490px;background:#24bac2;border:1px solid #ffffff;padding:5px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:14px;font-weight:500;color:#ffffff;`;
+    const priceLabelTd = `width:166px;background:#24bac2;border:1px solid #ffffff;padding:5px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:15px;font-weight:700;color:#ffffff;`;
+    const priceValueTd = `width:490px;background:#24bac2;border:1px solid #ffffff;padding:5px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:15px;font-weight:700;color:#ffffff;`;
     const termLabelTd = `width:166px;background:#ffffff;border:1px solid #000000;padding:4px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:11px;font-weight:400;color:#000000;`;
     const termValueTd = `width:490px;background:#ffffff;border:1px solid #000000;padding:4px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:11px;font-weight:400;color:#000000;line-height:1.35;`;
 
