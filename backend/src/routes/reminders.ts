@@ -94,15 +94,21 @@ export const PROJECT_STAGE_NEXT_WORK: Record<
   },
   INSTALLATION: {
     currentLabel: 'Installation in Progress',
+    nextStageKey: 'INSTALLATION_DONE_PAYMENT_PENDING',
+    nextWork: 'Mark Installation Done & Collect Pending Payment',
+    description: 'Complete 11-stage erection programme and move to Installation Done Payment Pending.',
+  },
+  INSTALLATION_DONE_PAYMENT_PENDING: {
+    currentLabel: 'Installation Done Payment Pending',
     nextStageKey: 'TESTING',
-    nextWork: 'Complete Testing & Handover Formalities',
-    description: 'Complete 11-stage erection programme and safety testing.',
+    nextWork: 'Collect Pending Payment & Proceed to Handover',
+    description: 'Installation completed. Collect remaining balance payment to proceed with elevator handover.',
   },
   TESTING: {
-    currentLabel: 'Handover - Payment Pending',
+    currentLabel: 'Handover',
     nextStageKey: 'COMPLETED',
-    nextWork: 'Collect Handover Payment & Final Sign-off',
-    description: 'Collect final handover payment and issue warranty certificate.',
+    nextWork: 'Complete Final Handover & Sign-off',
+    description: 'Complete elevator handover formalities and issue warranty certificate.',
   },
   COMPLETED: {
     currentLabel: 'Project Completed',

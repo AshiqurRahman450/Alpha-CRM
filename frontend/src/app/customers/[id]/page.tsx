@@ -112,13 +112,18 @@ const PROJECT_STAGE_NEXT_WORK: Record<
   },
   INSTALLATION: {
     currentLabel: 'Installation in Progress',
-    nextWork: 'Complete Testing & Commissioning (Handover Pending)',
-    description: 'On-site erection underway. Conduct safety tests, balance adjustment & commission elevator.',
+    nextWork: 'Mark Installation Done & Collect Pending Payment',
+    description: 'On-site erection underway. Complete installation work and move to pending payment collection.',
+  },
+  INSTALLATION_DONE_PAYMENT_PENDING: {
+    currentLabel: 'Installation Done Payment Pending',
+    nextWork: 'Collect Pending Payment & Proceed to Handover',
+    description: 'Installation completed. Collect remaining balance payment to proceed with elevator handover.',
   },
   TESTING: {
-    currentLabel: 'Handover - Payment Pending',
-    nextWork: 'Collect Final Payment & Complete Project Sign-off',
-    description: 'Testing and commissioning completed. Collect final balance payment and issue handover certificate.',
+    currentLabel: 'Handover',
+    nextWork: 'Complete Final Handover & Sign-off',
+    description: 'Elevator ready for handover. Complete final handover formalities and issue warranty certificate.',
   },
   COMPLETED: {
     currentLabel: 'Project Completed',

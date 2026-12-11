@@ -15,6 +15,7 @@ export type ProjectStatus =
   | 'DELIVERY'
   | 'MATERIAL_DELIVERY'
   | 'INSTALLATION'
+  | 'INSTALLATION_DONE_PAYMENT_PENDING'
   | 'TESTING'
   | 'COMPLETED'
   | 'ON_HOLD'

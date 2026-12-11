@@ -30,6 +30,7 @@ export const PROJECT_STATUS_LABELS: Record<string, string> = {
   DELIVERY: 'Pre Site Visit',
   DISPATCH: 'Expected Delivery',
   INSTALLATION: 'Installation Start Date',
+  INSTALLATION_DONE_PAYMENT_PENDING: 'Installation Done Payment Pending',
   TESTING: 'Handover',
   COMPLETED: 'Project Completed',
 };
@@ -55,7 +56,8 @@ export const STAGE_TEMPLATE_MAP: Record<string, string> = {
   DELIVERY: 'PRE_INSTALLATION_SITE_VISIT_PM',
   MATERIAL_DELIVERY: 'MATERIAL_UNLOADING',
   INSTALLATION: 'INSTALLATION_IN_PROGRESS',
-  TESTING: 'HAND_OVER_PAYMENT_PENDING',
+  INSTALLATION_DONE_PAYMENT_PENDING: 'HAND_OVER_PAYMENT_PENDING',
+  TESTING: 'HAND_OVER_PM',
   COMPLETED: 'HAND_OVER_PM',
 };
 
@@ -74,7 +76,8 @@ export const STAGE_NEXT_MILESTONE_MAP: Record<string, string> = {
   MATERIAL_IN_TRANSIT: 'Pre Site Visit',
   DELIVERY: 'Material Delivered',
   MATERIAL_DELIVERY: 'Installation in Progress',
-  INSTALLATION: 'Handover - Payment Pending',
+  INSTALLATION: 'Installation Done Payment Pending',
+  INSTALLATION_DONE_PAYMENT_PENDING: 'Handover',
   TESTING: 'Project Completed',
   COMPLETED: 'Project Completed',
 };
@@ -351,6 +354,7 @@ export const POST_PRODUCTION_PAYMENT_STAGES: string[] = [
   'DELIVERY',
   'MATERIAL_DELIVERY',
   'INSTALLATION',
+  'INSTALLATION_DONE_PAYMENT_PENDING',
   'TESTING',
 ];
 
@@ -1684,7 +1688,7 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
       project.paymentStatus === 'FULLY_PAID' ||
       project.projectStatus === 'MANUFACTURING' ||
       project.projectStatus === 'PRODUCTION_IN_PROGRESS' ||
-      ['QUALITY_CHECK', 'DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY', 'INSTALLATION', 'TESTING'].includes(project.projectStatus)
+      ['QUALITY_CHECK', 'DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY', 'INSTALLATION', 'INSTALLATION_DONE_PAYMENT_PENDING', 'TESTING'].includes(project.projectStatus)
     ) {
       console.log(`[ProductionReminder] Project ${project.projectId} already received production payment or advanced. Stopping odd-day reminders.`);
       project.productionPaymentReminderStopped = true;
@@ -1779,6 +1783,7 @@ export async function processDueProductionPaymentReminders(): Promise<void> {
           'DELIVERY',
           'MATERIAL_DELIVERY',
           'INSTALLATION',
+          'INSTALLATION_DONE_PAYMENT_PENDING',
           'TESTING',
         ],
       },
@@ -1923,6 +1928,7 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
         'DELIVERY',
         'MATERIAL_DELIVERY',
         'INSTALLATION',
+        'INSTALLATION_DONE_PAYMENT_PENDING',
         'TESTING',
         'COMPLETED',
       ].includes(project.projectStatus)
@@ -2011,6 +2017,7 @@ export async function processDueReadinessPaymentReminders(): Promise<void> {
           'DELIVERY',
           'MATERIAL_DELIVERY',
           'INSTALLATION',
+          'INSTALLATION_DONE_PAYMENT_PENDING',
           'TESTING',
         ],
       },

@@ -846,7 +846,7 @@ export default function WhatsAppGroupCard({
                 })
               : 'Not Scheduled'}
           </strong>
-          {['MANUFACTURING', 'QUALITY_CHECK', 'DELIVERY', 'DISPATCH', 'INSTALLATION', 'TESTING'].includes(project.projectStatus) && (
+          {['MANUFACTURING', 'QUALITY_CHECK', 'DELIVERY', 'DISPATCH', 'INSTALLATION', 'INSTALLATION_DONE_PAYMENT_PENDING', 'TESTING'].includes(project.projectStatus) && (
             <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block mt-0.5">
               {project.productionStage === 2
                 ? 'Production Stage 2 (Accessories & Hardware)'

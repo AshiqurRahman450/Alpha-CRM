@@ -51,8 +51,9 @@ const STAGES_CONFIG = [
   { key: 'DELIVERY', step: 10, label: 'Pre Site Visit', icon: ClipboardCheck, bg: 'bg-teal-50/70', border: 'border-teal-200', text: 'text-teal-700', badge: 'bg-teal-100 text-teal-800' },
   { key: 'MATERIAL_DELIVERY', step: 11, label: 'Material Delivered', icon: Truck, bg: 'bg-lime-50/70', border: 'border-lime-200', text: 'text-lime-700', badge: 'bg-lime-100 text-lime-800' },
   { key: 'INSTALLATION', step: 12, label: 'Installation in Progress', icon: Wrench, bg: 'bg-rose-50/70', border: 'border-rose-200', text: 'text-rose-700', badge: 'bg-rose-100 text-rose-800' },
-  { key: 'TESTING', step: 13, label: 'Handover - Payment Pending', icon: Handshake, bg: 'bg-amber-50/70', border: 'border-amber-200', text: 'text-amber-700', badge: 'bg-amber-100 text-amber-800' },
-  { key: 'COMPLETED', step: 14, label: 'Project Completed', icon: CheckCheck, bg: 'bg-emerald-50/70', border: 'border-emerald-200', text: 'text-emerald-700', badge: 'bg-emerald-100 text-emerald-800' },
+  { key: 'INSTALLATION_DONE_PAYMENT_PENDING', step: 13, label: 'Installation Done Payment Pending', icon: Clock, bg: 'bg-amber-50/70', border: 'border-amber-200', text: 'text-amber-700', badge: 'bg-amber-100 text-amber-800' },
+  { key: 'TESTING', step: 14, label: 'Handover', icon: Handshake, bg: 'bg-teal-50/70', border: 'border-teal-200', text: 'text-teal-700', badge: 'bg-teal-100 text-teal-800' },
+  { key: 'COMPLETED', step: 15, label: 'Project Completed', icon: CheckCheck, bg: 'bg-emerald-50/70', border: 'border-emerald-200', text: 'text-emerald-700', badge: 'bg-emerald-100 text-emerald-800' },
 ];
 
 export default function DashboardPage() {

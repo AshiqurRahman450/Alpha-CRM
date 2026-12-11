@@ -1201,8 +1201,13 @@ projectRouter.get('/export-excel', async (req: AuthRequest, res: Response) => {
         aliases: ['INSTALLATION', 'INSTALLATION_IN_PROGRESS'],
       },
       {
+        key: 'INSTALLATION_DONE_PAYMENT_PENDING',
+        label: 'Installation Done Payment Pending',
+        aliases: ['INSTALLATION_DONE_PAYMENT_PENDING', 'INSTALLATION_DONE'],
+      },
+      {
         key: 'TESTING',
-        label: 'Handover - Payment Pending',
+        label: 'Handover',
         aliases: ['TESTING', 'HANDOVER', 'HANDOVER_PAYMENT_PENDING'],
       },
       {
@@ -1219,7 +1224,8 @@ projectRouter.get('/export-excel', async (req: AuthRequest, res: Response) => {
       if (status === 'MATERIAL_DELIVERY') return 'Material Delivered';
       if (status === 'DELIVERY') return 'Pre Site Visit';
       if (status === 'MATERIAL_IN_TRANSIT') return 'Material in transit';
-      if (status === 'TESTING') return 'Handover - Payment Pending';
+      if (status === 'INSTALLATION_DONE_PAYMENT_PENDING') return 'Installation Done Payment Pending';
+      if (status === 'TESTING') return 'Handover';
       if (status === 'COMPLETED') return 'Project Completed';
       const meta = MILESTONE_STAGES.find((s) => s.key === status || s.aliases.includes(status));
       if (meta) return meta.label;
@@ -2031,7 +2037,8 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       MATERIAL_IN_TRANSIT: 'DELIVERY',
       DELIVERY: 'MATERIAL_DELIVERY',
       MATERIAL_DELIVERY: 'INSTALLATION',
-      INSTALLATION: 'TESTING',
+      INSTALLATION: 'INSTALLATION_DONE_PAYMENT_PENDING',
+      INSTALLATION_DONE_PAYMENT_PENDING: 'TESTING',
       TESTING: 'TESTING',
       COMPLETED: 'COMPLETED',
     };
@@ -2098,7 +2105,7 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
     project.stageDates.set(completedStage, completedDates);
 
     // Clear executedDate for all stages after completedStage so tapping an earlier stage (e.g. INSTALLATION)
-    // never leaves TESTING (Handover - Payment Pending) or COMPLETED (Project Completed) marked as Done
+    // never leaves INSTALLATION_DONE_PAYMENT_PENDING, TESTING (Handover) or COMPLETED (Project Completed) marked as Done
     const normalizedClickedKey = normalizeStageKey(completedStage);
     const clickedOrderIdx = normalizedClickedKey ? ORDERED_STAGE_KEYS.indexOf(normalizedClickedKey as any) : -1;
     if (clickedOrderIdx !== -1) {
@@ -2149,7 +2156,7 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       }
     }
 
-    if (['DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY', 'INSTALLATION', 'TESTING', 'COMPLETED'].includes(effectiveStatus)) {
+    if (['DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY', 'INSTALLATION', 'INSTALLATION_DONE_PAYMENT_PENDING', 'TESTING', 'COMPLETED'].includes(effectiveStatus)) {
       project.readinessPaymentReminderStopped = true;
       project.readinessPaymentReminderNextDueAt = undefined;
     }

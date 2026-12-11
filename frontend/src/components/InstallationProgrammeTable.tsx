@@ -633,7 +633,7 @@ export default function InstallationProgrammeTable({
               Stage Installation Programme
             </h2>
             <p className="text-xs text-sky-100/80">
-              Installation in Progress ➔ Handover - Payment Pending sequential execution • Auto-cascades subsequent stages
+              Installation in Progress ➔ Handover sequential execution • Auto-cascades subsequent stages
             </p>
           </div>
         </div>

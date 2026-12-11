@@ -33,7 +33,8 @@ export const STAGES_ORDER = [
   { key: 'DELIVERY', label: 'Pre Site Visit', icon: ClipboardCheck },
   { key: 'MATERIAL_DELIVERY', label: 'Material Delivered', icon: Truck },
   { key: 'INSTALLATION', label: 'Installation in Progress', icon: Wrench },
-  { key: 'TESTING', label: 'Handover - Payment Pending', icon: Clock },
+  { key: 'INSTALLATION_DONE_PAYMENT_PENDING', label: 'Installation Done Payment Pending', icon: Clock },
+  { key: 'TESTING', label: 'Handover', icon: CheckCircle2 },
   { key: 'COMPLETED', label: 'Project Completed', icon: CheckCheck },
 ];
 
@@ -406,7 +407,8 @@ export default function Timeline({
       const d9_preSite = addDays(new Date(d8_transit), 2);
       const d10_delivery = addDays(new Date(d9_preSite), 2);
       const d11_install = addDays(new Date(d10_delivery), 3);
-      const d12_handover = addMonths(new Date(d11_install), 1);
+      const d12_installDonePay = addDays(new Date(d11_install), 25);
+      const d13_handover = addMonths(new Date(d11_install), 1);
 
       const updates = [
         { key: 'DESIGN', val: d2_design },
@@ -419,7 +421,8 @@ export default function Timeline({
         { key: 'DELIVERY', val: d9_preSite },
         { key: 'MATERIAL_DELIVERY', val: d10_delivery },
         { key: 'INSTALLATION', val: d11_install },
-        { key: 'TESTING', val: d12_handover },
+        { key: 'INSTALLATION_DONE_PAYMENT_PENDING', val: d12_installDonePay },
+        { key: 'TESTING', val: d13_handover },
       ];
 
       const bulkUpdates = updates
@@ -454,7 +457,7 @@ export default function Timeline({
       </div>
 
       <div className="relative overflow-x-auto pb-28 pt-2 scrollbar-thin scrollbar-thumb-slate-200">
-        <div className="flex items-center min-w-[900px] justify-between">
+        <div className="flex items-center min-w-[980px] justify-between">
           {visibleStages.map((stage, idx) => {
             const testingExecMs = stageDates?.TESTING?.executedDate
               ? new Date(stageDates.TESTING.executedDate).getTime()
@@ -462,11 +465,15 @@ export default function Timeline({
             const installExecMs = stageDates?.INSTALLATION?.executedDate
               ? new Date(stageDates.INSTALLATION.executedDate).getTime()
               : 0;
+            const installDonePayExecMs = stageDates?.INSTALLATION_DONE_PAYMENT_PENDING?.executedDate
+              ? new Date(stageDates.INSTALLATION_DONE_PAYMENT_PENDING.executedDate).getTime()
+              : 0;
+            const prevBeforeTestingMs = Math.max(installExecMs, installDonePayExecMs);
             const isTestingDone =
               currentStatus === 'COMPLETED' ||
               (currentStatus === 'TESTING' &&
                 testingExecMs > 0 &&
-                !(installExecMs > 0 && installExecMs > testingExecMs + 1000));
+                !(prevBeforeTestingMs > 0 && prevBeforeTestingMs > testingExecMs + 1000));
             const isCompleted =
               idx < visibleCurrentIndex ||
               (stage.key === 'TESTING' && isTestingDone) ||
@@ -612,7 +619,7 @@ export default function Timeline({
                           ? 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-200'
                           : 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
                       }`}
-                      title="Double-tap or click to reveal 11-Stage Installation Programme (Installation in Progress ➔ Handover - Payment Pending)"
+                      title="Double-tap or click to reveal 11-Stage Installation Programme (Installation in Progress ➔ Handover)"
                     >
                       <span>⚡ 11 Stages</span>
                       <span>{showInstallationTable ? '▲' : '▼'}</span>
@@ -724,14 +731,14 @@ export default function Timeline({
         </div>
       </div>
 
-      {/* Intermediate Stages Table between Installation in Progress and Handover - Payment Pending */}
+      {/* Intermediate Stages Table between Installation in Progress and Handover */}
       {showInstallationTable && projectId && (
         <div className="mt-8 pt-6 border-t border-slate-200/90">
           <div className="flex items-center justify-between mb-4 px-1">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
               <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                Intermediate Stages: Installation in Progress ➔ Handover - Payment Pending (11 Stages Programme)
+                Intermediate Stages: Installation in Progress ➔ Handover (11 Stages Programme)
               </h4>
             </div>
             <button

@@ -308,7 +308,7 @@ export function generateClientExcelTemplateBlob(): Blob {
     ['Balance Amount (INR)', 'Remaining unpaid balance (Defaults to Order Value minus Total Paid).'],
     ['Payment Status', 'PENDING | ADVANCE_PAID | PARTIAL_PAID | FULLY_PAID (Auto-calculated if blank).'],
     ['Stage Payment Percentages (%)', 'Production Payment % (default 40), Readiness Notification % (default 30), Dispatch Materials % (default 0), After Installation % (default 0).'],
-    ['Current Stage', 'Any milestone stage name:\n• Advance Payment Received\n• Site Visit\n• Drawing and Cabin\n• Drawing and Cabin Design Approval\n• Production Payment\n• Production in progress\n• Readiness Payment\n• Material ready to Dispatch\n• Material in transit\n• Pre Site Visit\n• Material Delivered\n• Installation in Progress\n• Handover - Payment Pending\n• Project Completed'],
+    ['Current Stage', 'Any milestone stage name:\n• Advance Payment Received\n• Site Visit\n• Drawing and Cabin\n• Drawing and Cabin Design Approval\n• Production Payment\n• Production in progress\n• Readiness Payment\n• Material ready to Dispatch\n• Material in transit\n• Pre Site Visit\n• Material Delivered\n• Installation in Progress\n• Installation Done Payment Pending\n• Handover\n• Project Completed'],
     ['Order Date / Delivery Dates', 'Order Date, Expected Delivery Date, Actual Delivery Date, Installation Date (DD/MM/YYYY).'],
     ['Team Assignments', 'Assigned Executive, Project Manager, Project Executive (e.g. Srinivasan (TL), Sundaram, Bala, etc.).'],
     ['Assigned TL', 'Assigned Team Lead: Srinivasan (TL) | Sundaram | Bala. Restricts visibility so only the assigned TL can access this customer and their projects.'],

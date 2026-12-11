@@ -15,6 +15,7 @@ export const ORDERED_STAGE_KEYS = [
   'DELIVERY',
   'MATERIAL_DELIVERY',
   'INSTALLATION',
+  'INSTALLATION_DONE_PAYMENT_PENDING',
   'TESTING',
   'COMPLETED',
 ] as const;
@@ -32,6 +33,7 @@ export function normalizeStageKey(status: string | undefined): string | null {
   if (s === 'READINESS_PAYMENT' || s === 'QC') return 'QUALITY_CHECK';
   if (s === 'PRE_SITE_VISIT' || s === 'PRE_SITEVISIT') return 'DELIVERY';
   if (s === 'INSTALLATION_IN_PROGRESS') return 'INSTALLATION';
+  if (s === 'INSTALLATION_DONE' || s === 'INSTALLATION_DONE_PAYMENT_PENDING') return 'INSTALLATION_DONE_PAYMENT_PENDING';
   if (s === 'HANDOVER' || s === 'HANDOVER_PAYMENT_PENDING') return 'TESTING';
   if (s === 'PROJECT_COMPLETED') return 'COMPLETED';
   return s;
