@@ -164,10 +164,6 @@ export default function QuotationCreatorPage() {
         if (res?.success && res.data?.data) {
           const loaded = res.data.data;
           setData((prev) => {
-            const effSpecialElv = Number(loaded.specialElevatorPrice ?? prev.specialElevatorPrice ?? 0);
-            const effSpecialShaft = Number(loaded.specialShaftPrice ?? prev.specialShaftPrice ?? 0);
-            const effElvDisc = Number(loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice ?? 0);
-            const effShaftDisc = Number(loaded.shaftDiscountPrice ?? prev.shaftDiscountPrice ?? 0);
             const loggedInAlpha = currentUser?.name?.trim()
               ? `For Alpha Elevators (${currentUser.name.trim()})`
               : '';
@@ -178,12 +174,8 @@ export default function QuotationCreatorPage() {
               specialShaftPrice: loaded.specialShaftPrice ?? prev.specialShaftPrice,
               elevatorDiscountPrice: loaded.elevatorDiscountPrice ?? prev.elevatorDiscountPrice,
               shaftDiscountPrice: loaded.shaftDiscountPrice ?? prev.shaftDiscountPrice,
-              elevatorDiscountLocked:
-                effSpecialElv > 0 &&
-                (Boolean(loaded.elevatorDiscountLocked || prev.elevatorDiscountLocked) || effElvDisc > 0),
-              shaftDiscountLocked:
-                effSpecialShaft > 0 &&
-                (Boolean(loaded.shaftDiscountLocked || prev.shaftDiscountLocked) || effShaftDisc > 0),
+              elevatorDiscountLocked: false,
+              shaftDiscountLocked: false,
               offerNo: newOfferNo,
             };
           });
@@ -198,12 +190,8 @@ export default function QuotationCreatorPage() {
 
     setData((prev) => ({
       ...prev,
-      elevatorDiscountLocked:
-        Number(prev.specialElevatorPrice) > 0 &&
-        (Boolean(prev.elevatorDiscountLocked) || Number(prev.elevatorDiscountPrice) > 0),
-      shaftDiscountLocked:
-        Number(prev.specialShaftPrice) > 0 &&
-        (Boolean(prev.shaftDiscountLocked) || Number(prev.shaftDiscountPrice) > 0),
+      elevatorDiscountLocked: false,
+      shaftDiscountLocked: false,
       offerNo: newOfferNo,
     }));
     toast.success(`Stage ${newStage} active (${newOfferNo})`);
@@ -283,8 +271,6 @@ export default function QuotationCreatorPage() {
       const updatedData: QuotationData = {
         ...data,
         offerNo: finalOfferNo,
-        ...(currentStage === 3 && Number(data.specialElevatorPrice) > 0 && Number(data.elevatorDiscountPrice) > 0 ? { elevatorDiscountLocked: true } : {}),
-        ...(currentStage === 3 && Number(data.specialShaftPrice) > 0 && Number(data.shaftDiscountPrice) > 0 ? { shaftDiscountLocked: true } : {}),
       };
       setData(updatedData);
 
@@ -329,8 +315,6 @@ export default function QuotationCreatorPage() {
       const updatedData: QuotationData = {
         ...data,
         offerNo: finalOfferNo,
-        ...(currentStage === 3 && Number(data.specialElevatorPrice) > 0 && Number(data.elevatorDiscountPrice) > 0 ? { elevatorDiscountLocked: true } : {}),
-        ...(currentStage === 3 && Number(data.specialShaftPrice) > 0 && Number(data.shaftDiscountPrice) > 0 ? { shaftDiscountLocked: true } : {}),
       };
       setData(updatedData);
 

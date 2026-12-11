@@ -48,7 +48,6 @@ import {
   MessageSquare,
   Loader2,
   Send,
-  Lock,
 } from 'lucide-react';
 import { DigitalSignaturePad } from './DigitalSignaturePad';
 import { api, getStoredUser } from '../../lib/api';
@@ -2667,54 +2666,37 @@ export default function QuotationForm({
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span>Discount Price (on Special ₹):</span>
-                        {data.elevatorDiscountLocked && elevatorDiscountPrice > 0 ? (
-                          <span className="text-[9px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded flex items-center gap-0.5">
-                            <Lock className="w-2.5 h-2.5" /> Locked
-                          </span>
-                        ) : elevatorDiscountPrice > 0 ? (
+                        {elevatorDiscountPrice > 0 ? (
                           <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-1 py-0.2 rounded">
                             -₹{elevatorDiscountPrice.toLocaleString('en-IN')}
                           </span>
-                        ) : null}
+                        ) : (
+                          <span className="text-[9px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
+                            Special Price Only
+                          </span>
+                        )}
                       </label>
                       <input
                         type="number"
                         min={0}
-                        disabled={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
-                        readOnly={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
+                        disabled={specialElevatorPrice <= 0}
+                        readOnly={specialElevatorPrice <= 0}
                         value={specialElevatorPrice > 0 ? (data.elevatorDiscountPrice ?? '') : ''}
                         onChange={(e) => {
-                          if (specialElevatorPrice <= 0 || (data.elevatorDiscountLocked && elevatorDiscountPrice > 0)) return;
+                          if (specialElevatorPrice <= 0) return;
                           updateField('elevatorDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
                         }}
-                        onBlur={() => {
-                          if (specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
-                            onChange({ ...data, elevatorDiscountLocked: true });
-                            toast.success('Stage 3 Special Price Discount locked (one-time entry).');
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
-                            e.preventDefault();
-                            onChange({ ...data, elevatorDiscountLocked: true });
-                            toast.success('Stage 3 Special Price Discount locked (one-time entry).');
-                          }
-                        }}
-                        placeholder={specialElevatorPrice <= 0 ? 'Enter Special Price first' : 'One-time discount on Special Price'}
+                        placeholder={specialElevatorPrice <= 0 ? 'Enter Special Price first' : 'Discount on Special Price'}
                         className={`w-full text-xs px-2.5 py-1.5 border rounded-lg font-bold ${
                           specialElevatorPrice <= 0
                             ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                            : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
-                            ? 'border-amber-300 bg-amber-50/60 text-amber-950 cursor-not-allowed'
                             : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-emerald-50/30 placeholder:text-slate-400 placeholder:font-normal'
                         }`}
                       />
                       <span className="text-[10px] text-slate-500 mt-0.5 block">
                         {specialElevatorPrice <= 0
                           ? 'Applies only to Special Price — enter Special Price first'
-                          : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
-                          ? `Entered once & locked • Special Total: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`
-                          : `One-time entry on Special Price • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')}`}
+                          : `Deducts from Special Price • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                       </span>
                     </div>
                   )}
@@ -2982,18 +2964,13 @@ export default function QuotationForm({
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span>Discount Price on Special Price (₹):</span>
-                        {data.elevatorDiscountLocked && elevatorDiscountPrice > 0 ? (
-                          <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <Lock className="w-3 h-3 text-amber-700" />
-                            <span>Locked (One-Time Entry)</span>
-                          </span>
-                        ) : elevatorDiscountPrice > 0 ? (
+                        {elevatorDiscountPrice > 0 ? (
                           <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
                             -₹{elevatorDiscountPrice.toLocaleString('en-IN')}
                           </span>
                         ) : (
                           <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
-                            Special Price Only • One-Time
+                            Special Price Only
                           </span>
                         )}
                       </label>
@@ -3002,36 +2979,21 @@ export default function QuotationForm({
                         <input
                           type="number"
                           min={0}
-                          disabled={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
-                          readOnly={specialElevatorPrice <= 0 || Boolean(data.elevatorDiscountLocked && elevatorDiscountPrice > 0)}
+                          disabled={specialElevatorPrice <= 0}
+                          readOnly={specialElevatorPrice <= 0}
                           value={specialElevatorPrice > 0 ? (data.elevatorDiscountPrice ?? '') : ''}
                           onChange={(e) => {
-                            if (specialElevatorPrice <= 0 || (data.elevatorDiscountLocked && elevatorDiscountPrice > 0)) return;
+                            if (specialElevatorPrice <= 0) return;
                             updateField('elevatorDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
-                          }}
-                          onBlur={() => {
-                            if (specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
-                              onChange({ ...data, elevatorDiscountLocked: true });
-                              toast.success('Stage 3 Special Price Discount locked (one-time entry).');
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && specialElevatorPrice > 0 && Number(data.elevatorDiscountPrice) > 0 && !data.elevatorDiscountLocked) {
-                              e.preventDefault();
-                              onChange({ ...data, elevatorDiscountLocked: true });
-                              toast.success('Stage 3 Special Price Discount locked (one-time entry).');
-                            }
                           }}
                           placeholder={
                             specialElevatorPrice <= 0
                               ? 'Enter Special Price above first'
-                              : 'Enter one-time discount on Special Price (e.g. 100000)'
+                              : 'Enter discount on Special Price (e.g. 100000)'
                           }
                           className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl font-bold ${
                             specialElevatorPrice <= 0
                               ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                              : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
-                              ? 'border-amber-300 bg-amber-50/70 text-amber-950 cursor-not-allowed'
                               : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal'
                           }`}
                         />
@@ -3039,8 +3001,6 @@ export default function QuotationForm({
                       <span className="text-[10px] text-slate-500 mt-0.5 block">
                         {specialElevatorPrice <= 0
                           ? 'Discount works only on Special Price — enter Special Price above first'
-                          : data.elevatorDiscountLocked && elevatorDiscountPrice > 0
-                          ? `Locked after one entry • Net Special: ₹${discountedSpecialElevatorPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')})`
                           : `Deducts from Special Price only • Total with GST: ₹${elevatorDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                       </span>
                     </div>
@@ -3193,18 +3153,13 @@ export default function QuotationForm({
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
                         <span>Discount Price on Special Shaft (₹):</span>
-                        {data.shaftDiscountLocked && shaftDiscountPrice > 0 ? (
-                          <span className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <Lock className="w-3 h-3 text-amber-700" />
-                            <span>Locked (One-Time Entry)</span>
-                          </span>
-                        ) : shaftDiscountPrice > 0 ? (
+                        {shaftDiscountPrice > 0 ? (
                           <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
                             -₹{shaftDiscountPrice.toLocaleString('en-IN')}
                           </span>
                         ) : (
                           <span className="text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded">
-                            Special Shaft Only • One-Time
+                            Special Shaft Only
                           </span>
                         )}
                       </label>
@@ -3213,36 +3168,21 @@ export default function QuotationForm({
                         <input
                           type="number"
                           min={0}
-                          disabled={specialShaftPrice <= 0 || Boolean(data.shaftDiscountLocked && shaftDiscountPrice > 0)}
-                          readOnly={specialShaftPrice <= 0 || Boolean(data.shaftDiscountLocked && shaftDiscountPrice > 0)}
+                          disabled={specialShaftPrice <= 0}
+                          readOnly={specialShaftPrice <= 0}
                           value={specialShaftPrice > 0 ? (data.shaftDiscountPrice ?? '') : ''}
                           onChange={(e) => {
-                            if (specialShaftPrice <= 0 || (data.shaftDiscountLocked && shaftDiscountPrice > 0)) return;
+                            if (specialShaftPrice <= 0) return;
                             updateField('shaftDiscountPrice', e.target.value === '' ? undefined : Number(e.target.value));
-                          }}
-                          onBlur={() => {
-                            if (specialShaftPrice > 0 && Number(data.shaftDiscountPrice) > 0 && !data.shaftDiscountLocked) {
-                              onChange({ ...data, shaftDiscountLocked: true });
-                              toast.success('Stage 3 Special Shaft Discount locked (one-time entry).');
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && specialShaftPrice > 0 && Number(data.shaftDiscountPrice) > 0 && !data.shaftDiscountLocked) {
-                              e.preventDefault();
-                              onChange({ ...data, shaftDiscountLocked: true });
-                              toast.success('Stage 3 Special Shaft Discount locked (one-time entry).');
-                            }
                           }}
                           placeholder={
                             specialShaftPrice <= 0
                               ? 'Enter Special Shaft Price above first'
-                              : 'Enter one-time discount on Special Shaft (e.g. 50000)'
+                              : 'Enter discount on Special Shaft (e.g. 50000)'
                           }
                           className={`w-full text-xs pl-7 pr-3 py-2 border rounded-xl font-bold ${
                             specialShaftPrice <= 0
                               ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                              : data.shaftDiscountLocked && shaftDiscountPrice > 0
-                              ? 'border-amber-300 bg-amber-50/70 text-amber-950 cursor-not-allowed'
                               : 'border-emerald-300 focus:ring-2 focus:ring-emerald-500 text-emerald-900 bg-white placeholder:text-slate-400 placeholder:font-normal'
                           }`}
                         />
@@ -3250,8 +3190,6 @@ export default function QuotationForm({
                       <span className="text-[10px] text-slate-500 mt-0.5 block">
                         {specialShaftPrice <= 0
                           ? 'Discount works only on Special Shaft Price — enter Special Shaft Price above first'
-                          : data.shaftDiscountLocked && shaftDiscountPrice > 0
-                          ? `Locked after one entry • Net Special Shaft: ₹${discountedSpecialShaftPrice.toLocaleString('en-IN')} + ${gstRate}% GST (₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')})`
                           : `Deducts from Special Shaft Price only • Total with GST: ₹${shaftDiscountedTotalWithGst.toLocaleString('en-IN')} (Inc. ${gstRate}% GST)`}
                       </span>
                     </div>
