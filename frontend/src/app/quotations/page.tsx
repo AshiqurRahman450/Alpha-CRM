@@ -1084,7 +1084,36 @@ export default function QuotationCreatorPage() {
         console.warn('Could not read base PDF css:', e);
       }
 
-      const proposalOverrides = `
+      const proposalOverrides = isCircle ? `
+        .circle-page,
+        .circle-page *,
+        .page,
+        .page * {
+          font-family: 'Segoe UI', Arial, Helvetica, sans-serif !important;
+          -webkit-font-smoothing: antialiased;
+          -moz-osx-font-smoothing: grayscale;
+          text-rendering: geometricPrecision;
+        }
+        .page {
+          width: 720px !important;
+          height: 1040px !important;
+          min-height: 1040px !important;
+          margin: 0 !important;
+          box-shadow: none !important;
+          border-radius: 0 !important;
+          background: #ffffff !important;
+          overflow: hidden !important;
+        }
+        .page::before,
+        .page::after {
+          display: none !important;
+          content: none !important;
+        }
+        .client-signature-box,
+        .circle-client-sign-p5 {
+          display: none !important;
+        }
+      ` : `
         #p0 .c1 { color: #0f4b31 !important; }
         #p0 .im[style*="714.6"] { display: none !important; }
         #p0::after {
@@ -1119,12 +1148,6 @@ export default function QuotationCreatorPage() {
         }
         #p10 .c35, #p10 .c37 { color: #000000 !important; }
         #p0 .client-signature-box, #p8 .client-signature-box, #p10 .client-signature-box { display: none !important; }
-        ${isCircle ? `
-        .client-signature-box,
-        .circle-client-sign-p5 {
-          display: none !important;
-        }
-        ` : ''}
         .mrp-strikethrough-line {
           position: absolute !important;
           left: 0 !important;
@@ -1135,12 +1158,6 @@ export default function QuotationCreatorPage() {
           background: #718096 !important;
           pointer-events: none !important;
         }
-        ${isCircle ? `
-        .page::before {
-          display: none !important;
-          content: none !important;
-        }
-        ` : `
         .page::before {
           content: '';
           position: absolute;
@@ -1158,7 +1175,6 @@ export default function QuotationCreatorPage() {
           pointer-events: none;
           z-index: 5;
         }
-        `}
         .page:not(#p0):not(#p1):not(#p10)::after {
           content: '';
           position: absolute;

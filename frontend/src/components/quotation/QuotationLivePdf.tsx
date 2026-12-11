@@ -71,16 +71,25 @@ export default function QuotationLivePdf({
   }, [storageKey, externalSavedPages]);
 
   // Preload and inject PDF base stylesheet with all embedded @font-face rules into document.head
+  // Remove the inactive template stylesheet so Standard & Circle CSS rules never collide.
   useEffect(() => {
+    if (typeof document === 'undefined') return;
     const cssUrl = isCircle ? '/quotation/circle/circle.css' : '/quotation/exact/pdf2html.css';
-    const styleId = isCircle ? 'alpha-circle-stylesheet' : 'alpha-exact-stylesheet';
-    if (typeof document !== 'undefined' && !document.getElementById(styleId)) {
+    const activeId = isCircle ? 'alpha-circle-stylesheet' : 'alpha-exact-stylesheet';
+    const inactiveId = isCircle ? 'alpha-exact-stylesheet' : 'alpha-circle-stylesheet';
+
+    const inactiveEl = document.getElementById(inactiveId);
+    if (inactiveEl) {
+      inactiveEl.remove();
+    }
+
+    if (!document.getElementById(activeId)) {
       fetch(cssUrl)
         .then((res) => res.text())
         .then((cssText) => {
-          if (!document.getElementById(styleId)) {
+          if (!document.getElementById(activeId)) {
             const style = document.createElement('style');
-            style.id = styleId;
+            style.id = activeId;
             style.innerHTML = cssText;
             document.head.appendChild(style);
           }
@@ -811,7 +820,7 @@ export default function QuotationLivePdf({
       >
         <div
           id="quotation-print-container"
-          className="exact-pdf-container select-text flex flex-col items-center"
+          className={`exact-pdf-container ${isCircle ? 'circle-pdf-container' : 'standard-pdf-container'} select-text flex flex-col items-center`}
           style={{
             width: baseWidth,
             minWidth: baseWidth,
@@ -825,16 +834,47 @@ export default function QuotationLivePdf({
             transition: 'transform 0.15s ease-out',
           }}
         >
-          {/* Proposal styles: colors, cleanups, and watermark */}
+          {/* Proposal styles: isolated cleanly between Circle 5-Page and Standard 11-Page templates */}
           <style dangerouslySetInnerHTML={{
-            __html: `
-            .exact-pdf-container,
-            .exact-pdf-container *,
-            .exact-pdf-container .t,
-            .exact-pdf-container .t *,
-            .exact-pdf-container .page *,
-            .proposal-page-wrapper,
-            .proposal-page-wrapper * {
+            __html: isCircle ? `
+            .circle-pdf-container,
+            .circle-pdf-container *,
+            .circle-pdf-container .t,
+            .circle-pdf-container td,
+            .circle-pdf-container th {
+              font-family: 'Segoe UI', Arial, Helvetica, sans-serif !important;
+              -webkit-font-smoothing: antialiased;
+              -moz-osx-font-smoothing: grayscale;
+              text-rendering: geometricPrecision;
+            }
+            .circle-pdf-container .page,
+            .circle-pdf-container .proposal-page-wrapper .page {
+              width: 720px !important;
+              height: 1040px !important;
+              min-height: 1040px !important;
+              margin: 0 !important;
+              box-shadow: none !important;
+              border-radius: 0 !important;
+              background: #ffffff !important;
+              overflow: hidden !important;
+            }
+            .circle-pdf-container .page::before,
+            .circle-pdf-container .page::after {
+              display: none !important;
+              content: none !important;
+            }
+            .circle-pdf-container .client-signature-box,
+            .circle-pdf-container .circle-client-sign-p5 {
+              display: none !important;
+            }
+            ` : `
+            .standard-pdf-container,
+            .standard-pdf-container *,
+            .standard-pdf-container .t,
+            .standard-pdf-container .t *,
+            .standard-pdf-container .page *,
+            .standard-pdf-container .proposal-page-wrapper,
+            .standard-pdf-container .proposal-page-wrapper * {
               color: #000000 !important;
             }
             #p9, #p9 *, #p9 .t, #p9 .t * {
@@ -921,20 +961,8 @@ export default function QuotationLivePdf({
             #p9 .billing-page-container { color: #000000 !important; }
             #p10 .c35, #p10 .c37 { color: #000000 !important; }
             #p0 .client-signature-box, #p8 .client-signature-box, #p10 .client-signature-box { display: none !important; }
-            ${isCircle ? `
-            .exact-pdf-container .page::before,
-            .proposal-page-wrapper .page::before,
-            .page::before {
-              display: none !important;
-              content: none !important;
-            }
-            .client-signature-box,
-            .circle-client-sign-p5 {
-              display: none !important;
-            }
-            ` : `
-            .exact-pdf-container .page::before,
-            .proposal-page-wrapper .page::before {
+            .standard-pdf-container .page::before,
+            .standard-pdf-container .proposal-page-wrapper .page::before {
               content: '';
               position: absolute;
               left: 50%;
@@ -951,8 +979,7 @@ export default function QuotationLivePdf({
               pointer-events: none;
               z-index: 5;
             }
-            `}
-            .exact-pdf-container .page:not(#p0):not(#p1):not(#p10)::after {
+            .standard-pdf-container .page:not(#p0):not(#p1):not(#p10)::after {
               content: '';
               position: absolute;
               top: 50px;
@@ -963,13 +990,13 @@ export default function QuotationLivePdf({
               z-index: 10;
               pointer-events: none;
             }
-            .exact-pdf-container .page,
-            .proposal-page-wrapper .page {
+            .standard-pdf-container .page,
+            .standard-pdf-container .proposal-page-wrapper .page {
               margin: 0 !important;
               box-shadow: none !important;
               border-radius: 0 !important;
             }
-            .exact-pdf-container * {
+            .standard-pdf-container * {
               -webkit-font-smoothing: antialiased;
               -moz-osx-font-smoothing: grayscale;
               text-rendering: geometricPrecision;
