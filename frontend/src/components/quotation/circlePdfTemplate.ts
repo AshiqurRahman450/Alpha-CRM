@@ -18,6 +18,7 @@ export function sanitizeCircleParagraphs(html: string, _pageNum: number, _data?:
   let updated = html;
   updated = updated.replace(/<div class="client-signature-box"[\s\S]*?<\/div>/g, '');
   updated = updated.replace(/<div class="circle-client-sign-p5"[\s\S]*?<\/div>/g, '');
+  updated = updated.replace(/Flit icon\s+and\s+Ricardo/gi, 'Flit icon');
   return updated;
 }
 
@@ -86,7 +87,7 @@ ${bgLetterhead}
   </p>
 
   <p style="margin:0;font-size:13px;line-height:1.55;color:#000000;">
-    Note: We are the authorized partners for Flit icon and Ricardo, ensuring genuine components and reliable solutions for every installation.
+    Note: We are the authorized partners for Flit icon, ensuring genuine components and reliable solutions for every installation.
   </p>
 </div>
 </div>`;
