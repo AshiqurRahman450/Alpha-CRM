@@ -324,15 +324,22 @@ export default function QuotationLivePdf({
       }
     }
 
-    // Fix Clause 9 (Arbitration) on Page 8 if old broken fragmented divs exist
-    if ((updated.includes('9.Arbitration') || updated.includes('9. Arbitration')) && (updated.includes('26.05,451.66') || updated.includes('z-index:1719;transform'))) {
-      const targetStart = '<div class="t c31" style="z-index:1719;transform:matrix(1,0,0,1,26.05,451.66)">9.Arbitration </div>';
-      const targetEnd = 'the language of the arbitration shall be English.</div>';
-      const sIdx = updated.indexOf(targetStart);
-      const eIdx = updated.indexOf(targetEnd);
-      if (sIdx !== -1 && eIdx !== -1) {
-        const cleanParagraph = `<div class="t c23" style="position:absolute;left:26.05px;top:451.66px;width:740px;white-space:normal;line-height:12px;font-family:'f3',sans-serif;font-size:9.28px;color:#000000;text-align:justify;text-justify:inter-word;z-index:1719;"><span class="c31" style="font-family:'f1',sans-serif;font-weight:bold;">9. Arbitration </span>If any dispute, controversy or claim between the parties arises out of or in connection with this Contract, including its existence, breach, termination or validity thereof, the parties shall use all reasonable endeavors to negotiate with a view to resolve the dispute amicably. If the dispute has not been settled pursuant to the said negotiations even after 15 days, either of the parties can give the other party a notice stating that a dispute has been arisen. If the parties are unable to resolve the dispute amicably within 15 days of service of the said notice (or such longer period as the parties may mutually agree), then the dispute shall be finally resolved by arbitration as per the provisions of Arbitration and Conciliation Act, 1996 by a sole arbitrator to be appointed by Alpha Elevators from the panel of arbitrators maintained by Alpha Elevators. Such panelists shall be persons who is holding or has held the positions of not less than a District Judge or High Court Advocate or a professional arbitrator. Any such arbitration award passed by the said arbitrator shall be final and binding on both the parties. The seat of the arbitration shall be Chennai and the language of the arbitration shall be English.</div>`;
-        updated = updated.substring(0, sIdx) + cleanParagraph + updated.substring(eIdx + targetEnd.length);
+    // Fix Clause 9 (Arbitration) on Page 8 if old broken fragmented divs or old text exist
+    if (updated.includes('9.Arbitration') || updated.includes('9. Arbitration')) {
+      const cleanParagraph = `<div class="t c23" style="position:absolute;left:26.05px;top:451.66px;width:740px;white-space:normal;line-height:12px;font-family:'f3',sans-serif;font-size:9.28px;color:#000000;text-align:justify;text-justify:inter-word;z-index:1719;"><span class="c31" style="font-family:'f1',sans-serif;font-weight:bold;">9. Arbitration </span>If any dispute, controversy or claim arises out of or in connection with this Contract, including its existence, breach, termination or validity, the parties shall first try to resolve it amicably through negotiation. If the dispute is not resolved it shall be finally resolved by arbitration under the Arbitration and Conciliation Act, 1996. Such dispute shall be referred to Arbitration centre in Madras High Court who shall appoint sole Arbitrator being either a Retired District Judge or High Court Advocate by the panel maintained by them. The seat and venue of arbitration shall be Chennai, the language shall be English, and the courts at Chennai shall have exclusive jurisdiction over all matters arising out of or relating to this Contract and the arbitration.</div>`;
+      if (updated.includes('26.05,451.66') || updated.includes('z-index:1719;transform')) {
+        const targetStart = '<div class="t c31" style="z-index:1719;transform:matrix(1,0,0,1,26.05,451.66)">9.Arbitration </div>';
+        const targetEnd = 'the language of the arbitration shall be English.</div>';
+        const sIdx = updated.indexOf(targetStart);
+        const eIdx = updated.indexOf(targetEnd);
+        if (sIdx !== -1 && eIdx !== -1) {
+          updated = updated.substring(0, sIdx) + cleanParagraph + updated.substring(eIdx + targetEnd.length);
+        }
+      } else if (updated.includes('the language of the arbitration shall be English.')) {
+        const oldCleanRegex = /<div class="t c23" style="[^"]*top:\s*451\.66px;[^"]*">[\s\S]*?the language of the arbitration shall be English\.<\/div>/;
+        if (oldCleanRegex.test(updated)) {
+          updated = updated.replace(oldCleanRegex, cleanParagraph);
+        }
       }
     }
 
