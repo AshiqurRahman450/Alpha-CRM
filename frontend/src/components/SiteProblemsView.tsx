@@ -555,8 +555,13 @@ export default function SiteProblemsView({ mode = 'assignee', assigneeName, onSt
 
   const isCrmOrAdmin = useMemo(() => {
     const role = String(currentUser?.role || '').toUpperCase();
-    return mode === 'crm' || role === 'CRM' || role === 'ADMIN';
+    return mode === 'crm' || role === 'CRM' || role === 'ADMIN' || role === 'TECHNICAL_MANAGER';
   }, [mode, currentUser]);
+
+  const canDeleteProblem = useMemo(() => {
+    const role = String(currentUser?.role || '').toUpperCase();
+    return role === 'CRM' || role === 'ADMIN' || role === 'TECHNICAL_MANAGER';
+  }, [currentUser]);
 
   const canCreateOrAssign = mode === 'inspector' || mode === 'crm' || isCrmOrAdmin;
   const activeRoleLabel = detectedAssignee || (mode === 'sundaram' ? 'Sundaram' : 'All Roles (Srinivasan, Sundaram, Bala & Maari)');
@@ -780,6 +785,7 @@ export default function SiteProblemsView({ mode = 'assignee', assigneeName, onSt
   };
 
   const handleDeleteProblem = async (problem: any) => {
+    if (!canDeleteProblem) return;
     if (!window.confirm(`Delete problem ${problem.problemId} for ${problem.customerName}?`)) return;
     try {
       await api.deleteSiteProblem(problem._id);
@@ -1594,14 +1600,16 @@ export default function SiteProblemsView({ mode = 'assignee', assigneeName, onSt
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteProblem(item)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                        title="Delete problem"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {canDeleteProblem && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProblem(item)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                          title="Delete problem"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

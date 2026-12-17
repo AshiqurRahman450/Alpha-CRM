@@ -911,8 +911,8 @@ export default function DashboardPage() {
         </React.Fragment>
       )}
 
-      {/* POST-HANDOVER CUSTOMER CALLBACK & LIFT ISSUE ASSIGNMENT (For CRM & Admin) */}
-      {(user?.role === 'CRM' || user?.role === 'ADMIN') && (
+      {/* POST-HANDOVER CUSTOMER CALLBACK & LIFT ISSUE ASSIGNMENT (For CRM, Admin & Technical Manager Kishore) */}
+      {(user?.role === 'CRM' || user?.role === 'ADMIN' || user?.role === 'TECHNICAL_MANAGER') && (
         <SiteProblemsView mode="crm" />
       )}
 

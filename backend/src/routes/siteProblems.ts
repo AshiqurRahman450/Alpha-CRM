@@ -64,6 +64,12 @@ export function canAccessSiteProblems(user: any): boolean {
   return Boolean(getLoggedInProblemAssignee(user));
 }
 
+export function canManageSiteProblems(user: any): boolean {
+  if (!user) return false;
+  const role = String(user.role || '').toUpperCase();
+  return ['ADMIN', 'CRM', 'TECHNICAL_MANAGER'].includes(role);
+}
+
 /**
  * GET /api/site-problems
  * Returns site/post-handover lift problems and counts.
@@ -290,11 +296,11 @@ siteProblemRouter.post('/', async (req: AuthRequest, res: Response) => {
 
 /**
  * PATCH /api/site-problems/:id/assign
- * CRM / Admin reassigns a problem to Srinivasan (TL), Sundaram, Bala, or Maari
+ * CRM / Admin / Technical Manager (Kishore) reassigns a problem to Srinivasan (TL), Sundaram, Bala, or Maari
  */
 siteProblemRouter.patch('/:id/assign', async (req: AuthRequest, res: Response) => {
   try {
-    if (!canAccessSiteProblems(req.user)) {
+    if (!canManageSiteProblems(req.user)) {
       return res.status(403).json({ success: false, message: 'Access denied' });
     }
     const problem = await SiteProblem.findById(req.params.id);
@@ -366,11 +372,15 @@ siteProblemRouter.patch('/:id/finish', async (req: AuthRequest, res: Response) =
 
 /**
  * DELETE /api/site-problems/:id
+ * Restricted to CRM, Admin, and Technical Manager (Kishore). Assignees (e.g. Sundaram) cannot delete assigned problems.
  */
 siteProblemRouter.delete('/:id', async (req: AuthRequest, res: Response) => {
   try {
-    if (!canAccessSiteProblems(req.user)) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
+    if (!canManageSiteProblems(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'You do not have permission to delete assigned problems.',
+      });
     }
 
     const deleted = await SiteProblem.findByIdAndDelete(req.params.id);
