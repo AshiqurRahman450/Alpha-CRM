@@ -1077,7 +1077,7 @@ export default function QuotationCreatorPage() {
         if (existingStyle && existingStyle.innerHTML) {
           baseCssText = existingStyle.innerHTML;
         } else {
-          const res = await fetch(isCircle ? '/quotation/circle/circle.css' : '/quotation/exact/pdf2html.css');
+          const res = await fetch(isCircle ? '/quotation/circle/circle.css' : '/quotation/exact/pdf2html.css?v=2');
           baseCssText = await res.text();
         }
       } catch (e) {
