@@ -951,8 +951,8 @@ export default function QCPage() {
                   </div>
                   <div className="bg-[#111B21] border border-slate-800/80 rounded-xl p-3 my-2 text-slate-200 text-xs leading-relaxed whitespace-pre-line shadow-sm">
                     {getDynamicGreeting()} Sir,
-                    {'\n\n'}We have successfully completed the site visit on the scheduled date and shared the site visit report with you via email.
-                    {'\n\n'}Kindly review the report and confirm your approval by replying to the email so that we can initiate the drawing process based on the site measurements.
+                    {'\n\n'}We have successfully completed the site visit on the scheduled date and shared the site visit report with you in this WhatsApp group.
+                    {'\n\n'}Kindly review the report and confirm your approval by replying in this group so that we can initiate the drawing process based on the site measurements.
                     {'\n\n'}Thank you for your support and cooperation.
                     {'\n\n'}Regards,
                     {'\n'}CRM Department
