@@ -100,7 +100,7 @@ ${bgLetterhead}
     const operatingSystemVal = data.machine?.trim() || 'Hydraulic';
     const operationVal = data.doorAccess?.trim() || 'Automatic(One –Touch) with call reservation';
     const capacityVal = data.ratedLoad?.trim() || 'Upto 180 Kgs (2 passengers)';
-    const powerVal = data.powerSupply?.trim() || 'Single Phase';
+    const powerVal = (data.powerSupply?.trim() === 'Third Phase' ? 'Three Phase' : data.powerSupply?.trim()) || 'Single Phase';
     const speedVal = data.speed?.trim() || 'Upto 0.5 m/s';
     const stopsVal = data.noOfStops?.trim() || '2 Stops/G+1';
     const warrantyVal = data.manufacturingWarranty?.trim() || '60 Months';

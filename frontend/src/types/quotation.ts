@@ -622,7 +622,7 @@ export const QUOTATION_PRESETS: { name: string; description: string; data: Parti
   },
   {
     name: 'Semi Home Lift',
-    description: 'Cost-effective semi-automatic residential elevator with choice of Single or Third Phase',
+    description: 'Cost-effective semi-automatic residential elevator with choice of Single or Three Phase',
     data: {
       model: 'Semi Home Lift',
       seriesTitle: 'Alpha Semi Series: Semi Home Lift',

@@ -492,7 +492,7 @@ export default function QuotationLivePdf({
 </tr>
 <tr style="height:${rowH};border-bottom:1px solid #000000;">
 <td style="width:175.25px;text-align:center;vertical-align:middle;border-right:1px solid #000000;font-family:'f1','Montserrat','PoppinsBold',sans-serif;font-size:${fontSize};color:#000000;padding:0;margin:0;">Power Supply</td>
-<td style="width:480.25px;text-align:center;vertical-align:middle;font-family:'f3','Montserrat',sans-serif;font-size:${fontSize};color:#000000;padding:0;margin:0;">${data.powerSupply || 'Single phase 220V'}</td>
+<td style="width:480.25px;text-align:center;vertical-align:middle;font-family:'f3','Montserrat',sans-serif;font-size:${fontSize};color:#000000;padding:0;margin:0;">${(data.powerSupply === 'Third Phase' ? 'Three Phase' : data.powerSupply) || 'Single phase 220V'}</td>
 </tr>
 <tr style="height:${rowH};border-bottom:1px solid #000000;">
 <td style="width:175.25px;text-align:center;vertical-align:middle;border-right:1px solid #000000;font-family:'f1','Montserrat','PoppinsBold',sans-serif;font-size:${fontSize};color:#000000;padding:0;margin:0;">Car Size</td>

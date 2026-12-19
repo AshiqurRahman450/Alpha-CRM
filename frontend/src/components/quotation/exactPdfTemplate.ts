@@ -1405,7 +1405,7 @@ export function renderExactPdfPage(pageIdx: number, data?: QuotationData): strin
     const controllerVal = safeData.controller || 'Indian';
     const speedVal = safeData.speed || 'Up to 1 m/s';
     const machineVal = safeData.machine || 'Imported  Motor';
-    const powerSupplyVal = safeData.powerSupply || 'Single phase 220V';
+    const powerSupplyVal = (safeData.powerSupply === 'Third Phase' ? 'Three Phase' : safeData.powerSupply) || 'Single phase 220V';
     const carSizeVal = safeData.carSize || 'TBC*';
     const batteryVal = safeData.battery || 'Lithium-ion';
     const clearOpeningVal = safeData.clearOpening || 'TBC*';

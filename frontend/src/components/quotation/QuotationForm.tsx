@@ -2391,17 +2391,17 @@ export default function QuotationForm({
                     Power Supply (Page 4 Dropdown):
                   </label>
                   <select
-                    value={data.powerSupply || 'Single Phase'}
+                    value={data.powerSupply === 'Third Phase' ? 'Three Phase' : (data.powerSupply || 'Single Phase')}
                     onChange={(e) => updateField('powerSupply', e.target.value)}
                     className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-teal-500 font-semibold bg-white text-slate-800"
                   >
                     <option value="Single Phase">Single Phase</option>
                     <option value="Single phase">Single phase (EV series)</option>
-                    <option value="Third Phase">Third Phase</option>
+                    <option value="Three Phase">Three Phase</option>
                   </select>
                   {data.model === 'Semi Home Lift' && (
                     <p className="text-[10px] text-teal-700 font-bold mt-1">
-                      ℹ️ Semi Home Lift: Dropdown provides Single Phase & Third Phase options
+                      ℹ️ Semi Home Lift: Dropdown provides Single Phase & Three Phase options
                     </p>
                   )}
                 </div>
