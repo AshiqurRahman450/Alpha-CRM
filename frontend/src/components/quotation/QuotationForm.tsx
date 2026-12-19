@@ -17,6 +17,10 @@ import {
   getEffectiveElevatorPrice,
   getEffectiveShaftPrice,
   isCustomerScopeShaft,
+  STANDARD_PAYMENT_TERMS,
+  CIRCLE_PAYMENT_TERMS,
+  normalizeStandardPaymentTerms,
+  normalizeCirclePaymentTerms,
 } from '../../types/quotation';
 import {
   User,
@@ -497,9 +501,18 @@ export default function QuotationForm({
       const features =
         preset.data.accessoriesFeatures || getPresetAccessoriesFeatures(preset.data.model);
 
+      const targetTemplateType: 'standard' | 'circle' = preset.data.templateType || 'standard';
+      const resolvedPaymentTerms =
+        targetTemplateType === 'circle'
+          ? normalizeCirclePaymentTerms(preset.data.paymentTerms || CIRCLE_PAYMENT_TERMS)
+          : normalizeStandardPaymentTerms(preset.data.paymentTerms || STANDARD_PAYMENT_TERMS);
+
       onChange({
         ...data,
         ...preset.data,
+        templateType: targetTemplateType,
+        shaftScope: preset.data.shaftScope || 'Alpha Elevators scope',
+        paymentTerms: resolvedPaymentTerms,
         accessoriesFeatures: features,
         speed: 'Up to 1 m/s',
         warranty,
@@ -857,7 +870,13 @@ export default function QuotationForm({
               <div className="grid grid-cols-2 sm:flex items-center gap-1.5 bg-slate-950/80 p-1 rounded-lg border border-slate-700/80 w-full sm:w-auto">
                 <button
                   type="button"
-                  onClick={() => onChange({ ...data, templateType: 'standard' })}
+                  onClick={() =>
+                    onChange({
+                      ...data,
+                      templateType: 'standard',
+                      paymentTerms: normalizeStandardPaymentTerms(data.paymentTerms),
+                    })
+                  }
                   className={`px-3 py-1 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${data.templateType !== 'circle'
                       ? 'bg-teal-600 text-white shadow-xs'
                       : 'text-slate-400 hover:text-white'
@@ -868,7 +887,13 @@ export default function QuotationForm({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChange({ ...data, templateType: 'circle' })}
+                  onClick={() =>
+                    onChange({
+                      ...data,
+                      templateType: 'circle',
+                      paymentTerms: normalizeCirclePaymentTerms(data.paymentTerms),
+                    })
+                  }
                   className={`px-3 py-1 rounded-md text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${data.templateType === 'circle'
                       ? 'bg-teal-600 text-white shadow-xs'
                       : 'text-slate-400 hover:text-white'

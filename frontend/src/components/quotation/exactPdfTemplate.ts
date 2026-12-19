@@ -10,6 +10,7 @@ import {
   getEffectiveSpecialElevatorPrice,
   getEffectiveSpecialShaftPrice,
   isCustomerScopeShaft,
+  normalizeStandardPaymentTerms,
 } from '../../types/quotation';
 
 export function sanitizeProposalParagraphs(html: string, pageNum: number, data?: QuotationData): string {
@@ -1201,10 +1202,10 @@ export function buildPage5TermsTableHtml(html: string, data?: QuotationData): st
   }
 
   const deliveryDisplay = safeData.deliveryTime || '120 days post confirmation on drawings and finishes.';
-  const terms = safeData.paymentTerms;
-  const bTerm = terms?.booking ? (terms.booking.startsWith('1.') ? terms.booking : `1. ${terms.booking.replace(/^[0-9.]+\s*/, '')}`) : '1. Booking – 30%';
-  const pTerm = terms?.production ? (terms.production.startsWith('2.') ? terms.production : `2. ${terms.production.replace(/^[0-9.]+\s*/, '')}`) : '2. Production Amount - 40%';
-  const rTerm = terms?.readiness ? (terms.readiness.startsWith('3.') ? terms.readiness : `3. ${terms.readiness.replace(/^[0-9.]+\s*/, '')}`) : '3. Readiness notification-30%';
+  const normalizedTerms = normalizeStandardPaymentTerms(safeData.paymentTerms);
+  const bTerm = normalizedTerms.booking;
+  const pTerm = normalizedTerms.production;
+  const rTerm = normalizedTerms.readiness;
 
   const isCustomerScope = isCustomerScopeShaft(safeData);
   const hasAnySpecialRow = specialElvPrice > 0 || (!isCustomerScope && specialShaftPrice > 0);

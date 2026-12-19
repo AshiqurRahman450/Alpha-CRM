@@ -1,5 +1,5 @@
 // Clean, centered, uniform-font 5-page Alpha Circle Lift Presentation Template
-import { QuotationData, parseDeliveryDays } from '../../types/quotation';
+import { QuotationData, parseDeliveryDays, normalizeCirclePaymentTerms } from '../../types/quotation';
 
 const CIRCLE_FONT = "'Segoe UI', Arial, Helvetica, sans-serif";
 
@@ -264,9 +264,10 @@ ${bgLetterhead}
     const deliveryTimeVal = data.deliveryTime?.trim() || '120 days post confirmation on drawings and finishes';
     const commercialWarrantyVal =
       data.warranty?.trim() || '05 years - manufacturing warranty + 1 Year Free Maintenance';
-    const bookingTerm = data.paymentTerms?.booking?.trim() || '30%';
-    const productionTerm = data.paymentTerms?.production?.trim() || '40%';
-    const readinessTerm = data.paymentTerms?.readiness?.trim() || '30%';
+    const circleTerms = normalizeCirclePaymentTerms(data.paymentTerms);
+    const bookingTerm = circleTerms.booking;
+    const productionTerm = circleTerms.production;
+    const readinessTerm = circleTerms.readiness;
 
     const specLabelTd = `width:356px;background:#acb8c6;border:1px solid #000000;padding:3.5px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:10.5px;font-weight:400;color:#000000;line-height:1.25;`;
     const specValueTd = `width:300px;background:#ffffff;border:1px solid #000000;padding:3.5px 8px;text-align:center;vertical-align:middle;font-family:${CIRCLE_FONT};font-size:10.5px;font-weight:400;color:#000000;line-height:1.25;word-break:break-word;`;

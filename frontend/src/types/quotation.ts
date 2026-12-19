@@ -389,6 +389,66 @@ export const DEFAULT_QUOTATION_DATA: QuotationData = {
   alphaSignature: '',
 };
 
+export const STANDARD_PAYMENT_TERMS: QuotationData['paymentTerms'] = {
+  booking: '1. Booking – 30%',
+  production: '2. Production Amount - 40%',
+  readiness: '3. Readiness notification-30%',
+};
+
+export const CIRCLE_PAYMENT_TERMS: QuotationData['paymentTerms'] = {
+  booking: '30%',
+  production: '40%',
+  readiness: '30%',
+};
+
+export function extractPaymentPercentage(raw?: string, fallbackPct = '30%'): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return fallbackPct;
+  const pctMatch = trimmed.match(/(\d+(?:\.\d+)?)\s*%/);
+  if (pctMatch) return `${pctMatch[1]}%`;
+  return trimmed;
+}
+
+export function normalizeStandardPaymentTerms(
+  terms?: Partial<QuotationData['paymentTerms']>
+): QuotationData['paymentTerms'] {
+  const formatLine = (
+    raw: string | undefined,
+    num: number,
+    label: string,
+    fallbackPct: string,
+    sep: string
+  ) => {
+    const val = String(raw || '').trim();
+    if (!val) return `${num}. ${label}${sep}${fallbackPct}`;
+    if (/^\d+(?:\.\d+)?\s*%?$/.test(val)) {
+      const pct = val.endsWith('%') ? val : `${val}%`;
+      return `${num}. ${label}${sep}${pct}`;
+    }
+    const withoutPrefix = val.replace(/^\d+\s*[.)]\s*/, '').trim();
+    if (!withoutPrefix || withoutPrefix === '%') {
+      return `${num}. ${label}${sep}${fallbackPct}`;
+    }
+    return `${num}. ${withoutPrefix}`;
+  };
+
+  return {
+    booking: formatLine(terms?.booking, 1, 'Booking', '30%', ' – '),
+    production: formatLine(terms?.production, 2, 'Production Amount', '40%', ' - '),
+    readiness: formatLine(terms?.readiness, 3, 'Readiness notification', '30%', '-'),
+  };
+}
+
+export function normalizeCirclePaymentTerms(
+  terms?: Partial<QuotationData['paymentTerms']>
+): QuotationData['paymentTerms'] {
+  return {
+    booking: extractPaymentPercentage(terms?.booking, '30%'),
+    production: extractPaymentPercentage(terms?.production, '40%'),
+    readiness: extractPaymentPercentage(terms?.readiness, '30%'),
+  };
+}
+
 export const QUOTATION_PRESETS: { name: string; description: string; data: Partial<QuotationData> }[] = [
   {
     name: 'AE 01 - Hydralic Home Series',
