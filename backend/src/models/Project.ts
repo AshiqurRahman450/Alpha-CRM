@@ -651,12 +651,16 @@ ProjectSchema.pre('save', function (next) {
       this.automationEnabled = this.whatsapp.updatesEnabled && !this.whatsapp.paused;
     }
     if (this.whatsapp.intervalDays) this.updateFrequencyDays = this.whatsapp.intervalDays;
-    if (this.whatsapp.nextUpdateAt) {
+    if (this.isModified('nextUpdateAt') && !this.isModified('whatsapp.nextUpdateAt')) {
+      this.whatsapp.nextUpdateAt = this.nextUpdateAt;
+    } else if (this.whatsapp.nextUpdateAt) {
       this.nextUpdateAt = this.whatsapp.nextUpdateAt;
     } else if (this.nextUpdateAt) {
       this.whatsapp.nextUpdateAt = this.nextUpdateAt;
     }
-    if (this.whatsapp.lastUpdateAt) {
+    if (this.isModified('lastUpdateAt') && !this.isModified('whatsapp.lastUpdateAt')) {
+      this.whatsapp.lastUpdateAt = this.lastUpdateAt;
+    } else if (this.whatsapp.lastUpdateAt) {
       this.lastUpdateAt = this.whatsapp.lastUpdateAt;
     } else if (this.lastUpdateAt) {
       this.whatsapp.lastUpdateAt = this.lastUpdateAt;

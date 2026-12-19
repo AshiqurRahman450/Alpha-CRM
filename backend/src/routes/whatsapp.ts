@@ -10,6 +10,7 @@ import {
 } from '../models';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { whatsappService, watiService, whatsAppWebBot } from '../services/whatsapp';
+import { invalidateApiCache } from '../utils/apiCache';
 import { logProjectActivity } from '../services/activity/activityService';
 import {
   STAGE_TEMPLATE_MAP,
@@ -683,31 +684,75 @@ whatsappRouter.post('/send', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEA
 
 /**
  * POST /api/whatsapp/postpone
- * Postpones next scheduled update by specified days (e.g. 3, 5, 7 days)
+ * Postpones next scheduled update for ONLY the specified project to a chosen future date or by N days from today.
  */
-whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    const { projectId, postponeDays = 7, reason } = req.body;
+    const { projectId, postponeDays = 7, postponeDate, reason } = req.body;
 
     const project = await Project.findById(projectId);
     if (!project) {
       return res.status(404).json({ success: false, message: 'Project not found' });
     }
 
-    const currentTarget = project.nextUpdateAt || new Date();
-    const newNextDate = new Date(currentTarget);
-    newNextDate.setDate(newNextDate.getDate() + Number(postponeDays));
-    newNextDate.setHours(9, 0, 0, 0);
+    const now = new Date();
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    let newNextDate: Date;
+
+    if (postponeDate) {
+      const parts = String(postponeDate).trim().split('-').map(Number);
+      if (parts.length === 3 && !parts.some(isNaN)) {
+        newNextDate = new Date(parts[0], parts[1] - 1, parts[2], 9, 0, 0, 0);
+      } else {
+        newNextDate = new Date(postponeDate);
+        newNextDate.setHours(9, 0, 0, 0);
+      }
+      if (isNaN(newNextDate.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid postpone date' });
+      }
+      if (newNextDate <= endOfToday) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please select a future date after today to postpone this update.',
+        });
+      }
+    } else {
+      const safeDays = Math.max(1, Number(postponeDays) || 7);
+      const existingNext = project.nextUpdateAt ? new Date(project.nextUpdateAt) : null;
+      // Always advance from today when the project is due today or overdue so it moves out of Today's Actions
+      const baseDate = existingNext && existingNext > endOfToday ? existingNext : now;
+      newNextDate = new Date(
+        baseDate.getFullYear(),
+        baseDate.getMonth(),
+        baseDate.getDate() + safeDays,
+        9,
+        0,
+        0,
+        0
+      );
+    }
 
     project.nextUpdateAt = newNextDate;
     project.postponedUntil = newNextDate;
+    if (project.whatsapp) {
+      project.whatsapp.nextUpdateAt = newNextDate;
+    }
     await project.save();
+
+    await WhatsAppChannel.findOneAndUpdate(
+      { projectId: project._id },
+      { nextUpdateDate: newNextDate }
+    );
+
+    // Ensure cached dashboard & project counts refresh immediately after DB save
+    invalidateApiCache('dashboard:');
+    invalidateApiCache('projects:');
 
     await logProjectActivity({
       projectId: project._id,
       projectCode: project.projectId,
       type: 'CUSTOMER_UPDATE',
-      description: `WhatsApp update postponed by ${postponeDays} days to ${newNextDate.toDateString()}. ${reason ? `Reason: ${reason}` : ''}`,
+      description: `WhatsApp update postponed to ${newNextDate.toDateString()}.${reason ? ` Reason: ${reason}` : ''}`,
       userId: req.user?._id,
       userName: req.user?.name,
     });
@@ -715,7 +760,9 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER'), async (re
     return res.json({
       success: true,
       message: `Update postponed to ${newNextDate.toDateString()}`,
+      projectId: project._id,
       nextUpdateAt: newNextDate,
+      postponedUntil: newNextDate,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });

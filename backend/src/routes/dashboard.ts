@@ -134,7 +134,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
           { nextUpdateAt: null },
         ],
       })
-        .select('projectId projectName projectStatus customerId whatsappGroupId nextUpdateAt advancePercentage')
+        .select('projectId projectName projectStatus customerId whatsappGroupId nextUpdateAt postponedUntil advancePercentage')
         .populate('customerId', 'fullName phoneNumber whatsappOptIn')
         .lean(),
       WhatsAppMessage.find()
@@ -232,17 +232,21 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
     const updatesNext7DaysProjects: any[] = [];
 
     for (const p of upcomingAutomationProjects) {
-      if (!p.nextUpdateAt) {
+      const nextDt = p.nextUpdateAt ? new Date(p.nextUpdateAt) : null;
+      const postponedDt = p.postponedUntil ? new Date(p.postponedUntil) : null;
+      const effectiveDt =
+        postponedDt && (!nextDt || postponedDt > nextDt)
+          ? postponedDt
+          : nextDt;
+
+      if (!effectiveDt) {
         updatesDueTodayProjects.push(p);
-      } else {
-        const dt = new Date(p.nextUpdateAt);
-        if (dt <= endOfToday) {
-          updatesDueTodayProjects.push(p);
-        } else if (dt >= startOfTomorrow && dt <= endOfTomorrow) {
-          updatesTomorrowProjects.push(p);
-        } else if (dt > endOfTomorrow && dt <= in7Days) {
-          updatesNext7DaysProjects.push(p);
-        }
+      } else if (effectiveDt <= endOfToday) {
+        updatesDueTodayProjects.push(p);
+      } else if (effectiveDt >= startOfTomorrow && effectiveDt <= endOfTomorrow) {
+        updatesTomorrowProjects.push(p);
+      } else if (effectiveDt > endOfTomorrow && effectiveDt <= in7Days) {
+        updatesNext7DaysProjects.push(p);
       }
     }
 
@@ -449,6 +453,7 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
       whatsappGroupId: p.whatsappGroupId,
       whatsappOptIn: (p.customerId as any)?.whatsappOptIn,
       nextUpdateAt: p.nextUpdateAt,
+      postponedUntil: p.postponedUntil,
       paymentRequest: p.paymentRequest,
       advancePercentage: p.advancePercentage,
       createdAt: p.createdAt,
@@ -457,7 +462,7 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
     const findCardProjects = (filter: any, sort: any = { createdAt: -1 }) =>
       Project.find(filter)
         .select(
-          'projectId projectName projectStatus paymentStatus orderValue liftBaseAmount liftDiscountAmount shaftBaseAmount shaftDiscountAmount gstRate advanceAmount totalPaid balanceAmount liftModel siteAddress googleMapsLink customerId whatsappGroupId nextUpdateAt paymentRequest advancePercentage createdAt'
+          'projectId projectName projectStatus paymentStatus orderValue liftBaseAmount liftDiscountAmount shaftBaseAmount shaftDiscountAmount gstRate advanceAmount totalPaid balanceAmount liftModel siteAddress googleMapsLink customerId whatsappGroupId nextUpdateAt postponedUntil paymentRequest advancePercentage createdAt'
         )
         .populate('customerId', 'fullName phoneNumber whatsappNumber email googleMapsLink whatsappOptIn')
         .sort(sort)
@@ -600,10 +605,21 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
             automationEnabled: true,
             whatsappGroupId: { $exists: true, $ne: '' },
             projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] },
-            $or: [
-              { nextUpdateAt: { $lte: endOfToday } },
-              { nextUpdateAt: { $exists: false } },
-              { nextUpdateAt: null },
+            $and: [
+              {
+                $or: [
+                  { nextUpdateAt: { $lte: endOfToday } },
+                  { nextUpdateAt: { $exists: false } },
+                  { nextUpdateAt: null },
+                ],
+              },
+              {
+                $or: [
+                  { postponedUntil: { $exists: false } },
+                  { postponedUntil: null },
+                  { postponedUntil: { $lte: endOfToday } },
+                ],
+              },
             ],
           },
           { nextUpdateAt: 1 }

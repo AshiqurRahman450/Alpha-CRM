@@ -1241,7 +1241,32 @@ export default function DashboardPage() {
           isOpen={isPostponeModalOpen}
           onClose={() => setIsPostponeModalOpen(false)}
           project={activeProject}
-          onSuccess={fetchDashboard}
+          onSuccess={() => {
+            const postponedId = String(activeProject._id);
+            setData((prev: any) => {
+              if (!prev) return prev;
+              const nextTodayActions = (prev.todayActions || []).filter(
+                (a: any) => String(a._id) !== postponedId
+              );
+              return {
+                ...prev,
+                todayActions: nextTodayActions,
+                cards: prev.cards
+                  ? {
+                      ...prev.cards,
+                      whatsappUpdatesDueToday: nextTodayActions.length,
+                    }
+                  : prev.cards,
+                upcomingSummary: prev.upcomingSummary
+                  ? {
+                      ...prev.upcomingSummary,
+                      todayCount: nextTodayActions.length,
+                    }
+                  : prev.upcomingSummary,
+              };
+            });
+            fetchDashboard();
+          }}
         />
       )}
 
