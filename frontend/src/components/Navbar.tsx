@@ -115,7 +115,7 @@ export default function Navbar() {
           {/* Test Mode pill */}
           <div className="hidden lg:flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
             <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
-            <span>TEST MODE</span>
+            <span>LIVE MODE</span>
           </div>
 
           {/* Run Scheduler Button */}
