@@ -258,7 +258,7 @@ reminderRouter.get('/', async (req: AuthRequest, res: Response) => {
     const rawReminders = await Reminder.find(query)
       .sort({ dueAt: -1 })
       .populate('relatedProjectId', 'projectId projectName projectStatus liftModel customerId')
-      .populate('relatedQuotationId', 'offerNo customerName status data createdCustomerCode createdProjectCode')
+      .populate('relatedQuotationId', 'offerNo baseOfferNo stage customerName customerPhone customerCity bdmName bdmPhone approvalRequestedByName createdByName status data createdCustomerCode createdProjectCode')
       .populate('relatedCustomerId', 'fullName customerId phoneNumber city')
       .lean();
 
@@ -335,7 +335,7 @@ reminderRouter.get('/due', async (req: AuthRequest, res: Response) => {
     })
       .sort({ dueAt: -1 })
       .populate('relatedProjectId', 'projectId projectName projectStatus liftModel customerId')
-      .populate('relatedQuotationId', 'offerNo customerName status data createdCustomerCode createdProjectCode')
+      .populate('relatedQuotationId', 'offerNo baseOfferNo stage customerName customerPhone customerCity bdmName bdmPhone approvalRequestedByName createdByName status data createdCustomerCode createdProjectCode')
       .populate('relatedCustomerId', 'fullName customerId phoneNumber city')
       .lean();
 

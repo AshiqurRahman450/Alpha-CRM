@@ -36,8 +36,9 @@ export default function RemindersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filter state: ALL | DUE | UPCOMING | COMPLETED
-  const [activeFilter, setActiveFilter] = useState<'ALL' | 'DUE' | 'UPCOMING' | 'COMPLETED'>('ALL');
+  // Filter state: ALL | DUE | UPCOMING | COMPLETED | QUOTATION_APPROVAL
+  const [activeFilter, setActiveFilter] = useState<'ALL' | 'DUE' | 'UPCOMING' | 'COMPLETED' | 'QUOTATION_APPROVAL'>('ALL');
+  const [bdmApprovalStatusFilter, setBdmApprovalStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED'>('ALL');
   const [search, setSearch] = useState('');
 
   // New reminder modal state
@@ -81,7 +82,7 @@ export default function RemindersPage() {
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search);
       const qFilter = sp.get('filter');
-      if (qFilter && ['DUE', 'UPCOMING', 'COMPLETED', 'ALL'].includes(qFilter.toUpperCase())) {
+      if (qFilter && ['DUE', 'UPCOMING', 'COMPLETED', 'ALL', 'QUOTATION_APPROVAL'].includes(qFilter.toUpperCase())) {
         setActiveFilter(qFilter.toUpperCase() as any);
       }
     }
@@ -187,10 +188,26 @@ export default function RemindersPage() {
     let dueCount = 0;
     let upcomingCount = 0;
     let completedCount = 0;
+    let quotationApprovalPendingCount = 0;
+    let quotationApprovalCompletedCount = 0;
 
     for (const r of reminders) {
+      if (
+        r.type === 'WHATSAPP_MESSAGE' &&
+        (!r.whatsappGroupId || r.whatsappGroupId === 'DIRECT')
+      ) {
+        continue;
+      }
       const isDismissed = r.status === 'DISMISSED';
       const isDue = new Date(r.dueAt) <= now;
+
+      if (r.type === 'QUOTATION_APPROVAL') {
+        if (isDismissed) {
+          quotationApprovalCompletedCount++;
+        } else {
+          quotationApprovalPendingCount++;
+        }
+      }
 
       if (isDismissed) {
         completedCount++;
@@ -205,7 +222,10 @@ export default function RemindersPage() {
       dueCount,
       upcomingCount,
       completedCount,
-      totalCount: reminders.length,
+      quotationApprovalPendingCount,
+      quotationApprovalCompletedCount,
+      quotationApprovalTotalCount: quotationApprovalPendingCount + quotationApprovalCompletedCount,
+      totalCount: dueCount + upcomingCount + completedCount,
     };
   }, [reminders]);
 
@@ -215,7 +235,7 @@ export default function RemindersPage() {
     const seenApprovals = new Set<string>();
     const seenProjects = new Set<string>();
 
-    return reminders.filter((r) => {
+    const filtered = reminders.filter((r) => {
       const isDismissed = r.status === 'DISMISSED';
       const isDue = new Date(r.dueAt) <= now && !isDismissed;
       const isUpcoming = new Date(r.dueAt) > now && !isDismissed;
@@ -243,32 +263,99 @@ export default function RemindersPage() {
       if (activeFilter === 'DUE' && !isDue) return false;
       if (activeFilter === 'UPCOMING' && !isUpcoming) return false;
       if (activeFilter === 'COMPLETED' && !isDismissed) return false;
+      if (activeFilter === 'QUOTATION_APPROVAL') {
+        if (r.type !== 'QUOTATION_APPROVAL') return false;
+        if (bdmApprovalStatusFilter === 'PENDING' && isDismissed) return false;
+        if (bdmApprovalStatusFilter === 'APPROVED' && !isDismissed) return false;
+      }
 
-      // Filter by search query
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const matchTitle = r.title?.toLowerCase().includes(q);
-        const matchNotes = r.notes?.toLowerCase().includes(q);
-        const matchProject =
-          r.relatedProjectId?.projectName?.toLowerCase().includes(q) ||
-          r.relatedProjectId?.projectId?.toLowerCase().includes(q);
-        const matchCustomer =
-          r.customerName?.toLowerCase().includes(q) ||
-          r.relatedCustomerId?.fullName?.toLowerCase().includes(q) ||
-          r.whatsappSenderPhone?.includes(q) ||
-          r.whatsappGroupName?.toLowerCase().includes(q);
-        return matchTitle || matchNotes || matchProject || matchCustomer;
+      // Filter by search query (supports multi-word search across customer, offer no, BDM, model, phone, city, notes, etc.)
+      const trimmedSearch = search.trim().toLowerCase();
+      if (trimmedSearch) {
+        const qObj = r.relatedQuotationId && typeof r.relatedQuotationId === 'object' ? r.relatedQuotationId : null;
+        const qData = qObj?.data && typeof qObj.data === 'object' ? qObj.data : null;
+        const typeLabel =
+          r.type === 'QUOTATION_APPROVAL'
+            ? 'bdm quotation approval request'
+            : r.type === 'DELIVERY_APPROVAL'
+            ? 'expedited delivery approval'
+            : r.type === 'PROJECT_NEXT_WORK'
+            ? 'project next stage move'
+            : r.type === 'WHATSAPP_MESSAGE'
+            ? 'whatsapp message'
+            : String(r.type || '');
+
+        const searchableText = [
+          r.title,
+          r.notes,
+          r.type,
+          typeLabel,
+          r.status,
+          r.customerName,
+          r.relatedQuotationOfferNo,
+          r.requestedByUserName,
+          r.requestedByUserPhone,
+          r.whatsappSenderPhone,
+          r.whatsappGroupName,
+          r.relatedProjectId?.projectName,
+          r.relatedProjectId?.projectId,
+          r.relatedProjectId?.liftModel,
+          r.relatedCustomerId?.fullName,
+          r.relatedCustomerId?.customerId,
+          r.relatedCustomerId?.phoneNumber,
+          r.relatedCustomerId?.city,
+          qObj?.offerNo,
+          qObj?.baseOfferNo,
+          qObj?.stage ? `stage ${qObj.stage}` : '',
+          qObj?.customerName,
+          qObj?.customerPhone,
+          qObj?.customerCity,
+          qObj?.bdmName,
+          qObj?.bdmPhone,
+          qObj?.approvalRequestedByName,
+          qObj?.createdByName,
+          qObj?.createdCustomerCode,
+          qObj?.createdProjectCode,
+          qData?.clientName,
+          qData?.clientPhone,
+          qData?.clientEmail,
+          qData?.projectCity,
+          qData?.model,
+          qData?.representativeName,
+          qData?.offerNo,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+
+        const tokens = trimmedSearch.split(/\s+/).filter(Boolean);
+        return tokens.every((tok) => searchableText.includes(tok));
       }
 
       return true;
     });
-  }, [reminders, activeFilter, search]);
 
-  const toggleFilter = (selected: 'ALL' | 'DUE' | 'UPCOMING' | 'COMPLETED') => {
+    // When viewing BDM Quotation Approval Requests, keep Pending requests first, then newest first
+    if (activeFilter === 'QUOTATION_APPROVAL') {
+      return [...filtered].sort((a, b) => {
+        const aDismissed = a.status === 'DISMISSED' ? 1 : 0;
+        const bDismissed = b.status === 'DISMISSED' ? 1 : 0;
+        if (aDismissed !== bDismissed) return aDismissed - bDismissed;
+        return new Date(b.dueAt || b.createdAt || 0).getTime() - new Date(a.dueAt || a.createdAt || 0).getTime();
+      });
+    }
+
+    return filtered;
+  }, [reminders, activeFilter, bdmApprovalStatusFilter, search]);
+
+  const toggleFilter = (selected: 'ALL' | 'DUE' | 'UPCOMING' | 'COMPLETED' | 'QUOTATION_APPROVAL') => {
     if (activeFilter === selected) {
       setActiveFilter('ALL');
     } else {
       setActiveFilter(selected);
+      if (selected === 'QUOTATION_APPROVAL') {
+        setBdmApprovalStatusFilter('ALL');
+      }
     }
   };
 
@@ -344,8 +431,49 @@ export default function RemindersPage() {
       )}
 
       {/* TOP SUMMARY CARDS (Clicking filters list immediately) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Pending Due Now */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        {/* Card 1: BDM Quotation Approval Request */}
+        <div
+          onClick={() => toggleFilter('QUOTATION_APPROVAL')}
+          className={`p-5 rounded-2xl border transition-all cursor-pointer relative overflow-hidden select-none ${
+            activeFilter === 'QUOTATION_APPROVAL'
+              ? 'bg-gradient-to-br from-orange-500 to-amber-600 text-white border-orange-600 shadow-lg shadow-orange-950/15 ring-2 ring-orange-400'
+              : 'bg-gradient-to-br from-orange-50/80 via-white to-amber-50/60 border-orange-200 hover:border-orange-400 hover:shadow-md'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-bold gap-1">
+            <span className={activeFilter === 'QUOTATION_APPROVAL' ? 'text-orange-100 uppercase tracking-wider text-[10px]' : 'text-orange-900 leading-tight'}>
+              BDM Quotation Approval Request
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {metrics.quotationApprovalPendingCount > 0 && (
+                <span className={`w-2 h-2 rounded-full ${activeFilter === 'QUOTATION_APPROVAL' ? 'bg-white' : 'bg-orange-500'} animate-ping`}></span>
+              )}
+              <div
+                className={`w-7 h-7 rounded-xl flex items-center justify-center ${
+                  activeFilter === 'QUOTATION_APPROVAL' ? 'bg-white/20 text-white' : 'bg-orange-100 text-orange-700'
+                }`}
+              >
+                <Award className="w-4 h-4" />
+              </div>
+            </div>
+          </div>
+          <div className={`text-3xl font-black mt-2 font-mono ${activeFilter === 'QUOTATION_APPROVAL' ? 'text-white' : 'text-orange-700'}`}>
+            {metrics.quotationApprovalPendingCount}
+          </div>
+          <div className={`mt-2 pt-2 border-t ${activeFilter === 'QUOTATION_APPROVAL' ? 'border-white/20' : 'border-orange-200/60'} flex items-center justify-between text-[11px] font-semibold`}>
+            <span className={activeFilter === 'QUOTATION_APPROVAL' ? 'text-orange-100' : 'text-orange-800'}>
+              {activeFilter === 'QUOTATION_APPROVAL'
+                ? '✓ Showing BDM Requests'
+                : `${metrics.quotationApprovalTotalCount} Total • ${metrics.quotationApprovalCompletedCount} Done`}
+            </span>
+            <span className={activeFilter === 'QUOTATION_APPROVAL' ? 'text-white font-extrabold' : 'text-orange-600'}>
+              {activeFilter === 'QUOTATION_APPROVAL' ? 'Filtered' : '→'}
+            </span>
+          </div>
+        </div>
+
+        {/* Card 2: Pending Due Now */}
         <div
           onClick={() => toggleFilter('DUE')}
           className={`p-5 rounded-2xl border transition-all cursor-pointer relative overflow-hidden select-none ${
@@ -488,44 +616,112 @@ export default function RemindersPage() {
       </div>
 
       {/* Filter Toolbar & Search */}
-      <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="w-full sm:flex-1 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-          <input
-            type="text"
-            placeholder="Search reminders by title, notes, or project name..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-10 pr-9 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 bg-slate-50/50 text-slate-800"
-          />
-          {search && (
-            <button
-              onClick={() => setSearch('')}
-              className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 text-xs font-bold"
-            >
-              ✕
-            </button>
-          )}
-        </div>
+      <div
+        className={`p-3.5 rounded-2xl border shadow-sm space-y-3 transition-colors ${
+          activeFilter === 'QUOTATION_APPROVAL'
+            ? 'bg-gradient-to-r from-orange-50/60 via-white to-amber-50/50 border-orange-200'
+            : 'bg-white border-slate-200'
+        }`}
+      >
+        {activeFilter === 'QUOTATION_APPROVAL' && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-orange-200/70">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center shrink-0">
+                <Award className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-xs sm:text-sm font-black text-slate-900">
+                  BDM Quotation Approval Requests
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Search by customer name, quotation offer no, BDM name, phone, model, or city
+                </p>
+              </div>
+            </div>
 
-        <div className="flex items-center gap-2 self-stretch sm:self-auto justify-between sm:justify-end text-xs">
-          {activeFilter !== 'ALL' && (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl font-bold">
-              <span>Filter: {activeFilter === 'DUE' ? 'Pending Due Only' : activeFilter}</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { key: 'ALL', label: `All (${metrics.quotationApprovalTotalCount})` },
+                  { key: 'PENDING', label: `Pending (${metrics.quotationApprovalPendingCount})` },
+                  { key: 'APPROVED', label: `Approved (${metrics.quotationApprovalCompletedCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setBdmApprovalStatusFilter(tab.key)}
+                  className={`px-3 py-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                    bdmApprovalStatusFilter === tab.key
+                      ? 'bg-orange-600 text-white shadow-xs'
+                      : 'bg-white text-slate-600 border border-orange-200 hover:bg-orange-50'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="w-full sm:flex-1 relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <input
+              type="text"
+              placeholder={
+                activeFilter === 'QUOTATION_APPROVAL'
+                  ? 'Search BDM Quotation Approval Requests by customer name, offer no, BDM name, phone, model, or city...'
+                  : 'Search reminders by customer, offer no, BDM name, title, notes, or project...'
+              }
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-10 pr-9 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 bg-slate-50/50 text-slate-800"
+            />
+            {search && (
               <button
-                onClick={() => setActiveFilter('ALL')}
-                className="hover:text-amber-700 ml-1 text-xs"
-                title="Clear filter"
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer"
+                title="Clear search"
               >
                 ✕
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
-          <span className="text-slate-500 font-medium">
-            Showing <strong className="text-slate-900">{displayedReminders.length}</strong> of{' '}
-            <strong className="text-slate-900">{reminders.length}</strong>
-          </span>
+          <div className="flex items-center gap-2 self-stretch sm:self-auto justify-between sm:justify-end text-xs">
+            {activeFilter !== 'ALL' && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl font-bold">
+                <span>
+                  Filter:{' '}
+                  {activeFilter === 'DUE'
+                    ? 'Pending Due Only'
+                    : activeFilter === 'QUOTATION_APPROVAL'
+                    ? 'BDM Quotation Approval'
+                    : activeFilter}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveFilter('ALL');
+                    setBdmApprovalStatusFilter('ALL');
+                  }}
+                  className="hover:text-amber-700 ml-1 text-xs cursor-pointer"
+                  title="Clear filter"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            <span className="text-slate-500 font-medium">
+              Showing <strong className="text-slate-900">{displayedReminders.length}</strong> of{' '}
+              <strong className="text-slate-900">
+                {activeFilter === 'QUOTATION_APPROVAL' ? metrics.quotationApprovalTotalCount : metrics.totalCount}
+              </strong>
+            </span>
+          </div>
         </div>
       </div>
 
@@ -533,11 +729,19 @@ export default function RemindersPage() {
       {displayedReminders.length === 0 ? (
         <div className="bg-white rounded-3xl p-12 text-center border border-slate-200 shadow-sm space-y-3">
           <div className="w-14 h-14 bg-amber-50 rounded-2xl flex items-center justify-center mx-auto text-amber-600 border border-amber-200">
-            {activeFilter === 'DUE' ? <CheckCircle2 className="w-7 h-7" /> : <Bell className="w-7 h-7 text-slate-400" />}
+            {activeFilter === 'DUE' ? (
+              <CheckCircle2 className="w-7 h-7" />
+            ) : activeFilter === 'QUOTATION_APPROVAL' ? (
+              <Award className="w-7 h-7 text-orange-500" />
+            ) : (
+              <Bell className="w-7 h-7 text-slate-400" />
+            )}
           </div>
           <h3 className="text-base font-bold text-slate-900">
             {activeFilter === 'DUE'
               ? 'No Pending Due Reminders!'
+              : activeFilter === 'QUOTATION_APPROVAL'
+              ? 'No BDM Quotation Approval Requests Found'
               : activeFilter === 'UPCOMING'
               ? 'No Upcoming Reminders'
               : activeFilter === 'COMPLETED'
@@ -545,19 +749,23 @@ export default function RemindersPage() {
               : 'No Reminders Found'}
           </h3>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            {activeFilter === 'DUE'
+            {search
+              ? `No ${activeFilter === 'QUOTATION_APPROVAL' ? 'BDM quotation approval requests' : 'reminders'} matched your search "${search}".`
+              : activeFilter === 'DUE'
               ? 'All your scheduled reminder notifications are currently up to date.'
-              : search
-              ? `No reminders matched your search "${search}".`
+              : activeFilter === 'QUOTATION_APPROVAL'
+              ? 'There are currently no BDM quotation approval requests in this status.'
               : 'You do not have any reminders in this category.'}
           </p>
           {(activeFilter !== 'ALL' || search) && (
             <button
+              type="button"
               onClick={() => {
                 setActiveFilter('ALL');
+                setBdmApprovalStatusFilter('ALL');
                 setSearch('');
               }}
-              className="mt-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors"
+              className="mt-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             >
               Show All Reminders
             </button>
