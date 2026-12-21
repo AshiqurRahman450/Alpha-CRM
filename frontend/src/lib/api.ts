@@ -1856,6 +1856,16 @@ export const api = {
         body: JSON.stringify(payload),
       }),
 
+    saveManualEdits: (payload: {
+      baseOfferNo?: string;
+      offerNo?: string;
+      manualPdfEdits: any;
+    }) =>
+      fetchWithAuth('/api/quotations/manual-edits', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+
     getByOfferNo: (offerNo: string, stage?: number) => {
       const q = stage ? `?stage=${stage}` : '';
       return fetchWithAuth(`/api/quotations/by-offer/${encodeURIComponent(offerNo)}${q}`);

@@ -13,6 +13,14 @@ import {
   getClientSignatureHtml,
 } from './exactPdfTemplate';
 import { renderCirclePdfPage, sanitizeCircleParagraphs } from './circlePdfTemplate';
+import {
+  ManualPdfEditsByPage,
+  applyManualPdfPatches,
+  diffPageHtmlToPatches,
+  getManualEditsStorageKey,
+  hasManualPdfEdits,
+  mergeManualPatches,
+} from './manualPdfEdits';
 import { Edit3, Save, RotateCcw, Check, X } from 'lucide-react';
 
 interface QuotationLivePdfProps {
@@ -21,8 +29,10 @@ interface QuotationLivePdfProps {
   scale?: number;
   isEditing?: boolean;
   onToggleEdit?: () => void;
+  onCancelEdit?: () => void;
   onSaveContent?: () => void;
   onResetContent?: () => void;
+  manualEdits?: ManualPdfEditsByPage;
   savedPages?: { [pageNum: number]: string };
   onPageEdited?: (pageNum: number) => void;
   renderVersion?: number;
@@ -34,8 +44,10 @@ export default function QuotationLivePdf({
   scale = 1,
   isEditing: externalIsEditing,
   onToggleEdit: externalOnToggleEdit,
+  onCancelEdit: externalOnCancelEdit,
   onSaveContent: externalOnSaveContent,
   onResetContent: externalOnResetContent,
+  manualEdits: externalManualEdits,
   savedPages: externalSavedPages,
   onPageEdited,
   renderVersion = 0,
@@ -46,29 +58,46 @@ export default function QuotationLivePdf({
 
   // Local state as fallback if not controlled externally
   const [localIsEditing, setLocalIsEditing] = useState(false);
-  const [localSavedPages, setLocalSavedPages] = useState<{ [pageNum: number]: string }>({});
+  const [localManualEdits, setLocalManualEdits] = useState<ManualPdfEditsByPage>({});
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const localBaselineRef = React.useRef<{ [pageNum: number]: string }>({});
 
   const isEditing = externalIsEditing !== undefined ? externalIsEditing : localIsEditing;
-  const savedPages = externalSavedPages !== undefined ? externalSavedPages : localSavedPages;
+  const manualEdits = externalManualEdits !== undefined ? externalManualEdits : localManualEdits;
+  const savedPages = externalSavedPages || {};
 
-  const storageKey = isCircle
-    ? `alpha_pdf_edits_circle_${data.offerNo || 'default'}`
-    : `alpha_pdf_edits_${data.offerNo || 'default'}`;
+  const templateKey: 'circle' | 'standard' = isCircle ? 'circle' : 'standard';
+  const storageKey = getManualEditsStorageKey(data.offerNo);
 
-  // Load any previously saved custom edits from localStorage if local
+  // Load any previously saved custom patch edits from localStorage if uncontrolled
   useEffect(() => {
-    if (externalSavedPages === undefined) {
+    if (externalManualEdits === undefined && externalSavedPages === undefined) {
       try {
         const stored = localStorage.getItem(storageKey);
         if (stored) {
-          setLocalSavedPages(JSON.parse(stored));
+          const parsed = JSON.parse(stored);
+          setLocalManualEdits(parsed?.[templateKey] || {});
+        } else {
+          setLocalManualEdits({});
         }
       } catch (e) {
         console.warn('Could not read saved PDF edits from localStorage', e);
       }
     }
-  }, [storageKey, externalSavedPages]);
+  }, [storageKey, templateKey, externalManualEdits, externalSavedPages]);
+
+  // Snapshot baseline HTML when local editing starts
+  useEffect(() => {
+    if (externalManualEdits !== undefined || !localIsEditing) return;
+    pagesToRender.forEach((pageNum) => {
+      if (localBaselineRef.current[pageNum] === undefined) {
+        const pageEl = document.getElementById(`quotation-page-${pageNum}`);
+        if (pageEl) {
+          localBaselineRef.current[pageNum] = pageEl.innerHTML;
+        }
+      }
+    });
+  }, [localIsEditing, pagesToRender, externalManualEdits]);
 
   // Preload and inject PDF base stylesheet with all embedded @font-face rules into document.head
   // Remove the inactive template stylesheet so Standard & Circle CSS rules never collide.
@@ -105,17 +134,27 @@ export default function QuotationLivePdf({
       return;
     }
 
-    const updated: { [pageNum: number]: string } = { ...savedPages };
+    const updated: ManualPdfEditsByPage = { ...manualEdits };
     pagesToRender.forEach((pageNum) => {
       const pageEl = document.getElementById(`quotation-page-${pageNum}`);
-      if (pageEl) {
-        updated[pageNum] = pageEl.innerHTML;
+      const baseline = localBaselineRef.current[pageNum];
+      if (pageEl && baseline !== undefined && pageEl.innerHTML !== baseline) {
+        const patches = diffPageHtmlToPatches(baseline, pageEl.innerHTML);
+        if (patches.length > 0) {
+          const merged = mergeManualPatches(updated[pageNum], patches);
+          if (merged.length > 0) updated[pageNum] = merged;
+          else delete updated[pageNum];
+        }
       }
     });
 
-    setLocalSavedPages(updated);
+    localBaselineRef.current = {};
+    setLocalManualEdits(updated);
     try {
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+      const existingRaw = localStorage.getItem(storageKey);
+      const existingStore = existingRaw ? JSON.parse(existingRaw) : {};
+      existingStore[templateKey] = updated;
+      localStorage.setItem(storageKey, JSON.stringify(existingStore));
     } catch (e) {
       console.warn('Could not save PDF edits to localStorage', e);
     }
@@ -133,9 +172,19 @@ export default function QuotationLivePdf({
     }
 
     if (confirm('Reset this proposal live preview back to the original template? All manual in-preview text edits will be removed.')) {
-      setLocalSavedPages({});
+      localBaselineRef.current = {};
+      setLocalManualEdits({});
       try {
-        localStorage.removeItem(storageKey);
+        const existingRaw = localStorage.getItem(storageKey);
+        if (existingRaw) {
+          const existingStore = JSON.parse(existingRaw);
+          delete existingStore[templateKey];
+          if (Object.keys(existingStore).length === 0) {
+            localStorage.removeItem(storageKey);
+          } else {
+            localStorage.setItem(storageKey, JSON.stringify(existingStore));
+          }
+        }
       } catch (e) { }
       setLocalIsEditing(false);
       setSaveNotice('Reset to original template.');
@@ -143,7 +192,7 @@ export default function QuotationLivePdf({
     }
   };
 
-  const hasSavedEdits = Object.keys(savedPages).length > 0;
+  const hasSavedEdits = hasManualPdfEdits(manualEdits) || Object.keys(savedPages).length > 0;
 
   // Sanitize any previously cached or saved Page 7 broken paragraphs
   const sanitizeOldBrokenParagraph = (html?: string, pageNum?: number) => {
@@ -763,8 +812,12 @@ export default function QuotationLivePdf({
               <button
                 type="button"
                 onClick={() => {
-                  if (externalOnToggleEdit) externalOnToggleEdit();
-                  else setLocalIsEditing(false);
+                  if (externalOnCancelEdit) externalOnCancelEdit();
+                  else if (externalOnToggleEdit) externalOnToggleEdit();
+                  else {
+                    localBaselineRef.current = {};
+                    setLocalIsEditing(false);
+                  }
                 }}
                 className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
                 title="Cancel without saving"
@@ -1011,16 +1064,19 @@ export default function QuotationLivePdf({
           ` }} />
           {pagesToRender.map((pageNum) => {
             const pageIdx = pageNum - 1;
+            const pagePatches = manualEdits?.[pageNum];
+            const hasPagePatches = Array.isArray(pagePatches) && pagePatches.length > 0;
             const savedPageHtml = savedPages[pageNum];
-            const hasSavedPage = typeof savedPageHtml === 'string' && savedPageHtml.trim().length > 0;
+            const hasLegacySavedPage = !hasPagePatches && typeof savedPageHtml === 'string' && savedPageHtml.trim().length > 0;
 
             if (isCircle) {
-              const renderedHtml = hasSavedPage
+              const freshRaw = renderCirclePdfPage(pageIdx, data);
+              const freshClean = sanitizeCircleParagraphs(freshRaw, pageNum, data) || freshRaw;
+              const renderedHtml = hasLegacySavedPage
                 ? savedPageHtml
-                : (() => {
-                    const freshHtml = renderCirclePdfPage(pageIdx, data);
-                    return sanitizeCircleParagraphs(freshHtml, pageNum, data) || freshHtml;
-                  })();
+                : hasPagePatches
+                ? applyManualPdfPatches(freshClean, pagePatches)
+                : freshClean;
 
               return (
                 <div
@@ -1053,14 +1109,15 @@ export default function QuotationLivePdf({
             }
 
             // Standard 11-page template:
-            // If the user explicitly saved manual PDF edits for this page, render the saved HTML verbatim
-            // so Save Content and Download PDF never reset or overwrite their edits.
-            const renderedHtml = hasSavedPage
+            // Always generate fresh HTML from the latest Form `data`, then apply compact 3-way
+            // manual PDF edit patches on top so BOTH manual PDF edits and subsequent Form edits reflect together!
+            const freshRaw = renderExactPdfPage(pageIdx, data);
+            const freshClean = sanitizeOldBrokenParagraph(freshRaw, pageNum) || freshRaw;
+            const renderedHtml = hasLegacySavedPage
               ? savedPageHtml
-              : (() => {
-                  const freshHtml = renderExactPdfPage(pageIdx, data);
-                  return sanitizeOldBrokenParagraph(freshHtml, pageNum) || freshHtml;
-                })();
+              : hasPagePatches
+              ? applyManualPdfPatches(freshClean, pagePatches)
+              : freshClean;
 
             return (
               <div

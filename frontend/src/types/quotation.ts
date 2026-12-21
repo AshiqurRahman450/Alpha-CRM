@@ -1,6 +1,10 @@
+import type { ManualPdfEditsStore } from '../components/quotation/manualPdfEdits';
+
 export interface QuotationData {
   // Template Format (11-page standard vs 5-page circle presentation)
   templateType?: 'standard' | 'circle';
+  // Customer-scoped manual "Edit on PDF" DOM patches (synced across Stages 1-4 & merged with Form edits)
+  manualPdfEdits?: ManualPdfEditsStore;
 
   // General & Client Information
   clientName: string;

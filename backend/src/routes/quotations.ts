@@ -526,9 +526,85 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
   }
 });
 
+function hasNonEmptyManualPdfEdits(manualPdfEdits: any): boolean {
+  if (!manualPdfEdits || typeof manualPdfEdits !== 'object') return false;
+  const checkTemplate = (pages: any) =>
+    Boolean(
+      pages &&
+      typeof pages === 'object' &&
+      Object.values(pages).some((list: any) => Array.isArray(list) && list.length > 0)
+    );
+  return checkTemplate(manualPdfEdits.standard) || checkTemplate(manualPdfEdits.circle);
+}
+
+/**
+ * Syncs customer-scoped manual "Edit on PDF" patches across ALL stages (1-4) of a single baseOfferNo.
+ * Never affects any other customer's quotation.
+ */
+async function syncManualPdfEditsAcrossStages(baseOfferNo: string, manualPdfEdits: any) {
+  if (!baseOfferNo) return { matchedCount: 0, modifiedCount: 0 };
+  if (hasNonEmptyManualPdfEdits(manualPdfEdits)) {
+    return Quotation.updateMany(
+      { baseOfferNo },
+      { $set: { 'data.manualPdfEdits': manualPdfEdits } }
+    );
+  }
+  if (manualPdfEdits === null) {
+    return Quotation.updateMany(
+      { baseOfferNo },
+      { $unset: { 'data.manualPdfEdits': '' } }
+    );
+  }
+  return { matchedCount: 0, modifiedCount: 0 };
+}
+
+/**
+ * Resolves shared manualPdfEdits for a quotation from sibling stages of the same baseOfferNo
+ * if the requested stage document does not already contain them.
+ */
+async function getSharedManualPdfEditsForBaseOffer(baseOfferNo: string): Promise<any | undefined> {
+  if (!baseOfferNo) return undefined;
+  const sibling = await Quotation.findOne({
+    baseOfferNo,
+    'data.manualPdfEdits': { $exists: true, $ne: null },
+  })
+    .sort({ updatedAt: -1 })
+    .select('data.manualPdfEdits')
+    .lean();
+  const edits = (sibling as any)?.data?.manualPdfEdits;
+  return hasNonEmptyManualPdfEdits(edits) ? edits : undefined;
+}
+
+/**
+ * PATCH /api/quotations/manual-edits
+ * Persists manual "Edit on PDF" patches for a specific customer (baseOfferNo) across all its stages (1-4).
+ */
+quotationRouter.patch('/manual-edits', async (req: Request, res: Response) => {
+  try {
+    const { baseOfferNo: inputBase, offerNo: inputOffer, manualPdfEdits } = req.body || {};
+    const rawOffer = inputBase || inputOffer || '';
+    if (!rawOffer) {
+      return res.status(400).json({ success: false, message: 'baseOfferNo or offerNo is required' });
+    }
+    const { baseOfferNo } = extractBaseOfferNo(rawOffer);
+    const normalizedPayload = hasNonEmptyManualPdfEdits(manualPdfEdits) ? manualPdfEdits : null;
+    const result: any = await syncManualPdfEditsAcrossStages(baseOfferNo, normalizedPayload);
+
+    return res.json({
+      success: true,
+      baseOfferNo,
+      matchedCount: result?.matchedCount ?? 0,
+      modifiedCount: result?.modifiedCount ?? 0,
+    });
+  } catch (err: any) {
+    console.error('[QuotationManualEdits] Error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 /**
  * POST /api/quotations/save-stage
- * Saves or updates quotation data for a specific stage (1, 2, or 3)
+ * Saves or updates quotation data for a specific stage (1, 2, 3, or 4)
  */
 quotationRouter.post('/save-stage', async (req: any, res: Response) => {
   try {
@@ -569,13 +645,21 @@ quotationRouter.post('/save-stage', async (req: any, res: Response) => {
     );
 
     // Sync offerNo and representative inside data snapshot
-    const updatedData = {
+    const updatedData: Record<string, any> = {
       ...data,
       offerNo: finalOfferNo,
       representativeName: bdmData.bdmName || data.representativeName || 'Alpha Elevators BDM',
       representativePhone: bdmData.bdmPhone || data.representativePhone || '',
       representativeEmail: bdmData.bdmEmail || data.representativeEmail || '',
     };
+
+    const incomingHasManualEdits = hasNonEmptyManualPdfEdits(updatedData.manualPdfEdits);
+    if (!incomingHasManualEdits && updatedData.manualPdfEdits === undefined) {
+      const siblingManualEdits = await getSharedManualPdfEditsForBaseOffer(baseOfferNo);
+      if (siblingManualEdits) {
+        updatedData.manualPdfEdits = siblingManualEdits;
+      }
+    }
 
     const clientName = customerName || data.clientName || 'Valued Customer';
     const clientCity = customerCity || data.projectCity || '';
@@ -611,6 +695,10 @@ quotationRouter.post('/save-stage', async (req: any, res: Response) => {
       { $set: updateDoc },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+
+    if (incomingHasManualEdits) {
+      await syncManualPdfEditsAcrossStages(baseOfferNo, updatedData.manualPdfEdits);
+    }
 
     return res.json({
       success: true,
@@ -657,9 +745,20 @@ quotationRouter.get('/by-offer/:offerNo', async (req: Request, res: Response) =>
       });
     }
 
+    const quotationObj = quotation.toObject ? quotation.toObject() : { ...quotation };
+    if (!hasNonEmptyManualPdfEdits(quotationObj?.data?.manualPdfEdits)) {
+      const sharedEdits = await getSharedManualPdfEditsForBaseOffer(quotationObj.baseOfferNo || baseOfferNo);
+      if (sharedEdits) {
+        quotationObj.data = {
+          ...(quotationObj.data || {}),
+          manualPdfEdits: sharedEdits,
+        };
+      }
+    }
+
     return res.json({
       success: true,
-      data: quotation,
+      data: quotationObj,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
@@ -668,7 +767,7 @@ quotationRouter.get('/by-offer/:offerNo', async (req: Request, res: Response) =>
 
 /**
  * GET /api/quotations/stage-history/:offerNo
- * Returns all stages (1, 2, 3) available for this quotation
+ * Returns all stages (1, 2, 3, 4) available for this quotation
  */
 quotationRouter.get('/stage-history/:offerNo', async (req: Request, res: Response) => {
   try {
@@ -676,12 +775,23 @@ quotationRouter.get('/stage-history/:offerNo', async (req: Request, res: Respons
     const { baseOfferNo } = extractBaseOfferNo(rawOffer);
 
     const stages = await Quotation.find({ baseOfferNo }).sort({ stage: 1 });
+    const sharedEdits = await getSharedManualPdfEditsForBaseOffer(baseOfferNo);
+    const enrichedStages = stages.map((doc) => {
+      const obj = doc.toObject ? doc.toObject() : { ...(doc as any) };
+      if (sharedEdits && !hasNonEmptyManualPdfEdits(obj?.data?.manualPdfEdits)) {
+        obj.data = {
+          ...(obj.data || {}),
+          manualPdfEdits: sharedEdits,
+        };
+      }
+      return obj;
+    });
 
     return res.json({
       success: true,
       baseOfferNo,
-      count: stages.length,
-      data: stages,
+      count: enrichedStages.length,
+      data: enrichedStages,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
@@ -690,7 +800,7 @@ quotationRouter.get('/stage-history/:offerNo', async (req: Request, res: Respons
 
 /**
  * POST /api/quotations/finalize
- * Finalizes current stage, adds suffix (-1, -2, -3) and marks status = FINALIZED
+ * Finalizes current stage, adds suffix (-1, -2, -3, -4) and marks status = FINALIZED
  */
 quotationRouter.post('/finalize', async (req: any, res: Response) => {
   try {
@@ -701,10 +811,18 @@ quotationRouter.post('/finalize', async (req: any, res: Response) => {
     const { baseOfferNo } = extractBaseOfferNo(rawOffer);
     const finalOfferNo = formatStageOfferNo(baseOfferNo, stageNum);
 
-    const updatedData = {
+    const updatedData: Record<string, any> = {
       ...(data || {}),
       offerNo: finalOfferNo,
     };
+
+    const incomingHasManualEdits = hasNonEmptyManualPdfEdits(updatedData.manualPdfEdits);
+    if (!incomingHasManualEdits && updatedData.manualPdfEdits === undefined) {
+      const siblingManualEdits = await getSharedManualPdfEditsForBaseOffer(baseOfferNo);
+      if (siblingManualEdits) {
+        updatedData.manualPdfEdits = siblingManualEdits;
+      }
+    }
 
     const clientName = updatedData.clientName || 'Valued Customer';
     const phone = customerPhone || updatedData.customerPhone || '';
@@ -735,6 +853,10 @@ quotationRouter.post('/finalize', async (req: any, res: Response) => {
       { $set: updateDoc },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+
+    if (incomingHasManualEdits) {
+      await syncManualPdfEditsAcrossStages(baseOfferNo, updatedData.manualPdfEdits);
+    }
 
     return res.json({
       success: true,

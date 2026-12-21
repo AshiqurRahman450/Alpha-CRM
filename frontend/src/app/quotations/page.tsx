@@ -55,6 +55,18 @@ import {
 import QuotationLivePdf from '../../components/quotation/QuotationLivePdf';
 import UploadedPdfLiveView from '../../components/quotation/UploadedPdfLiveView';
 import QuotationForm from '../../components/quotation/QuotationForm';
+import {
+  ManualPdfEditsByPage,
+  ManualPdfEditsStore,
+  cleanEmptyPagesMap,
+  cleanManualEditsStore,
+  diffPageHtmlToPatches,
+  getEditedPageNumbers,
+  getManualEditsStorageKey,
+  mergeManualEditsStores,
+  mergeManualPatches,
+  normalizeBaseOfferKey,
+} from '../../components/quotation/manualPdfEdits';
 import { renderUploadedPdfPages, DetectedTextMatch } from '../../lib/pdfRenderer';
 import toast from 'react-hot-toast';
 
@@ -77,12 +89,17 @@ export default function QuotationCreatorPage() {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // In-place live PDF editing state & persistent overrides
+  // In-place live PDF editing state & customer-scoped multi-stage DOM patch overrides
   const [isPdfEditing, setIsPdfEditing] = useState(false);
-  const [savedCustomPages, setSavedCustomPages] = useState<{ [pageNum: number]: string }>({});
+  const [manualEditsStore, setManualEditsStore] = useState<ManualPdfEditsStore>({});
   const [pdfRenderVersion, setPdfRenderVersion] = useState<number>(0);
   const dirtyEditedPagesRef = useRef<Set<number>>(new Set());
   const editBaselineHtmlRef = useRef<{ [pageNum: number]: string }>({});
+  const prevBaseOfferKeyRef = useRef<string>('');
+
+  const activeTemplateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
+  const activeManualEdits: ManualPdfEditsByPage = manualEditsStore[activeTemplateKey] || {};
+  const editedPagesCount = getEditedPageNumbers(activeManualEdits).length;
 
   // 4-Stage Quotation Lifecycle State (Stage 1: Initial, Stage 2: Negotiation, Stage 3: Negotiation 2, Stage 4: Final)
   const [currentStage, setCurrentStage] = useState<1 | 2 | 3 | 4>(1);
@@ -151,8 +168,69 @@ export default function QuotationCreatorPage() {
     return `${base}-${stage}`;
   };
 
-  // Switch Stage
+  const readManualEditsFromStorage = (offerNo?: string): ManualPdfEditsStore | undefined => {
+    if (typeof window === 'undefined' || !offerNo) return undefined;
+    try {
+      const key = getManualEditsStorageKey(offerNo);
+      const raw = localStorage.getItem(key);
+      if (!raw) return undefined;
+      return cleanManualEditsStore(JSON.parse(raw));
+    } catch {
+      return undefined;
+    }
+  };
+
+  const persistManualEditsToStorage = (
+    offerNo: string | undefined,
+    store: ManualPdfEditsStore | undefined
+  ) => {
+    if (typeof window === 'undefined' || !offerNo) return;
+    const key = getManualEditsStorageKey(offerNo);
+    const cleaned = cleanManualEditsStore(store);
+    try {
+      if (!cleaned) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, JSON.stringify(cleaned));
+      }
+    } catch {
+      // Evict stale legacy full-HTML alpha_pdf_edits_* keys if quota is full, then retry
+      try {
+        const staleKeys: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('alpha_pdf_edits_')) {
+            staleKeys.push(k);
+          }
+        }
+        staleKeys.forEach((k) => localStorage.removeItem(k));
+        if (cleaned) {
+          localStorage.setItem(key, JSON.stringify(cleaned));
+        }
+      } catch (retryErr) {
+        console.warn('Could not persist manual PDF patches to localStorage:', retryErr);
+      }
+    }
+  };
+
+  const syncManualEditsToBackend = (
+    offerNo: string | undefined,
+    store: ManualPdfEditsStore | undefined
+  ) => {
+    if (!offerNo) return;
+    const cleaned = cleanManualEditsStore(store);
+    api.quotations
+      .saveManualEdits({
+        baseOfferNo: getBaseOfferNo(offerNo),
+        offerNo,
+        manualPdfEdits: cleaned || null,
+      })
+      .catch(() => {});
+  };
+
+  // Switch Stage (preserves manual PDF edits strictly for this customer across Stages 1, 2, 3, and 4)
   const handleStageSwitch = async (newStage: 1 | 2 | 3 | 4) => {
+    const activeStore = isPdfEditing ? captureAndPersistEditedPages(true, true) : manualEditsStore;
     setCurrentStage(newStage);
     const newOfferNo = getSuffixedOfferNo(data.offerNo, newStage);
 
@@ -163,11 +241,19 @@ export default function QuotationCreatorPage() {
         const res = await api.quotations.getByOfferNo(data.offerNo, prevStage);
         if (res?.success && res.data?.data) {
           const loaded = res.data.data;
+          const mergedStore = mergeManualEditsStores(
+            activeStore,
+            loaded.manualPdfEdits || readManualEditsFromStorage(newOfferNo)
+          );
+          setManualEditsStore(mergedStore || {});
+          persistManualEditsToStorage(newOfferNo, mergedStore);
+          prevBaseOfferKeyRef.current = normalizeBaseOfferKey(newOfferNo);
+
           setData((prev) => {
             const loggedInAlpha = currentUser?.name?.trim()
               ? `For Alpha Elevators (${currentUser.name.trim()})`
               : '';
-            return {
+            const nextData: QuotationData = {
               ...loaded,
               ...(loggedInAlpha ? { alphaSignatoryName: loggedInAlpha } : {}),
               specialElevatorPrice: loaded.specialElevatorPrice ?? prev.specialElevatorPrice,
@@ -177,7 +263,12 @@ export default function QuotationCreatorPage() {
               elevatorDiscountLocked: false,
               shaftDiscountLocked: false,
               offerNo: newOfferNo,
+              manualPdfEdits: mergedStore,
             };
+            try {
+              localStorage.setItem('alpha_quotation_draft', JSON.stringify(nextData));
+            } catch {}
+            return nextData;
           });
           if (res.data.customerPhone) setWhatsAppPhone(res.data.customerPhone);
           toast.success(`Switched to Stage ${newStage}! Auto-filled details from Stage ${prevStage}.`);
@@ -188,12 +279,20 @@ export default function QuotationCreatorPage() {
       }
     }
 
-    setData((prev) => ({
-      ...prev,
-      elevatorDiscountLocked: false,
-      shaftDiscountLocked: false,
-      offerNo: newOfferNo,
-    }));
+    const preservedStore = cleanManualEditsStore(activeStore);
+    setData((prev) => {
+      const nextData: QuotationData = {
+        ...prev,
+        elevatorDiscountLocked: false,
+        shaftDiscountLocked: false,
+        offerNo: newOfferNo,
+        manualPdfEdits: preservedStore,
+      };
+      try {
+        localStorage.setItem('alpha_quotation_draft', JSON.stringify(nextData));
+      } catch {}
+      return nextData;
+    });
     toast.success(`Stage ${newStage} active (${newOfferNo})`);
   };
 
@@ -203,6 +302,12 @@ export default function QuotationCreatorPage() {
     if (!target) {
       toast.error('Please enter an offer number to look up');
       return;
+    }
+
+    if (isPdfEditing) {
+      dirtyEditedPagesRef.current.clear();
+      editBaselineHtmlRef.current = {};
+      setIsPdfEditing(false);
     }
 
     setIsSearchingOffer(true);
@@ -222,11 +327,26 @@ export default function QuotationCreatorPage() {
           const loggedInAlpha = currentUser?.name?.trim()
             ? `For Alpha Elevators (${currentUser.name.trim()})`
             : '';
-          setData({
+          const stageWithEdits = historyRes.data.find((s: any) => s?.data?.manualPdfEdits);
+          const dbEdits = match.data.manualPdfEdits || stageWithEdits?.data?.manualPdfEdits;
+          const resolvedStore = mergeManualEditsStores(dbEdits, readManualEditsFromStorage(newOfferNo));
+
+          dirtyEditedPagesRef.current.clear();
+          editBaselineHtmlRef.current = {};
+          prevBaseOfferKeyRef.current = normalizeBaseOfferKey(newOfferNo);
+          setManualEditsStore(resolvedStore || {});
+          if (resolvedStore) persistManualEditsToStorage(newOfferNo, resolvedStore);
+
+          const nextData: QuotationData = {
             ...match.data,
             ...(loggedInAlpha ? { alphaSignatoryName: loggedInAlpha } : {}),
             offerNo: newOfferNo,
-          });
+            manualPdfEdits: resolvedStore,
+          };
+          setData(nextData);
+          try {
+            localStorage.setItem('alpha_quotation_draft', JSON.stringify(nextData));
+          } catch {}
           if (match.customerPhone) {
             setWhatsAppPhone(match.customerPhone);
           }
@@ -244,11 +364,27 @@ export default function QuotationCreatorPage() {
         const loggedInAlpha = currentUser?.name?.trim()
           ? `For Alpha Elevators (${currentUser.name.trim()})`
           : '';
-        setData({
+        const resolvedStore = mergeManualEditsStores(
+          res.data.data.manualPdfEdits,
+          readManualEditsFromStorage(newOfferNo)
+        );
+
+        dirtyEditedPagesRef.current.clear();
+        editBaselineHtmlRef.current = {};
+        prevBaseOfferKeyRef.current = normalizeBaseOfferKey(newOfferNo);
+        setManualEditsStore(resolvedStore || {});
+        if (resolvedStore) persistManualEditsToStorage(newOfferNo, resolvedStore);
+
+        const nextData: QuotationData = {
           ...res.data.data,
           ...(loggedInAlpha ? { alphaSignatoryName: loggedInAlpha } : {}),
           offerNo: newOfferNo,
-        });
+          manualPdfEdits: resolvedStore,
+        };
+        setData(nextData);
+        try {
+          localStorage.setItem('alpha_quotation_draft', JSON.stringify(nextData));
+        } catch {}
         if (res.data.customerPhone) {
           setWhatsAppPhone(res.data.customerPhone);
         }
@@ -267,10 +403,13 @@ export default function QuotationCreatorPage() {
   const handleFinalizeCurrentStage = async () => {
     setIsFinalizingStage(true);
     try {
+      const activeStore = isPdfEditing ? captureAndPersistEditedPages(true, true) : manualEditsStore;
+      const cleanedStore = cleanManualEditsStore(activeStore);
       const finalOfferNo = getSuffixedOfferNo(data.offerNo, currentStage);
       const updatedData: QuotationData = {
         ...data,
         offerNo: finalOfferNo,
+        manualPdfEdits: cleanedStore,
       };
       setData(updatedData);
 
@@ -284,7 +423,16 @@ export default function QuotationCreatorPage() {
       if (res?.success) {
         const nextCount = incrementQuotationCount(finalOfferNo);
         const nextOfferNo = formatAutomatedOfferNo(nextCount, currentStage);
-        const nextData = { ...updatedData, offerNo: nextOfferNo };
+        // Strictly isolate customer edits: clear manualPdfEdits when advancing to a new quotation number
+        const nextData: QuotationData = {
+          ...updatedData,
+          offerNo: nextOfferNo,
+          manualPdfEdits: undefined,
+        };
+        dirtyEditedPagesRef.current.clear();
+        editBaselineHtmlRef.current = {};
+        prevBaseOfferKeyRef.current = normalizeBaseOfferKey(nextOfferNo);
+        setManualEditsStore({});
         setData(nextData);
         try {
           localStorage.setItem('alpha_quotation_draft', JSON.stringify(nextData));
@@ -311,10 +459,13 @@ export default function QuotationCreatorPage() {
   const handleSaveCurrentStage = async () => {
     setIsSavingStage(true);
     try {
+      const activeStore = isPdfEditing ? captureAndPersistEditedPages(true, true) : manualEditsStore;
+      const cleanedStore = cleanManualEditsStore(activeStore);
       const finalOfferNo = getSuffixedOfferNo(data.offerNo, currentStage);
       const updatedData: QuotationData = {
         ...data,
         offerNo: finalOfferNo,
+        manualPdfEdits: cleanedStore,
       };
       setData(updatedData);
 
@@ -362,10 +513,11 @@ export default function QuotationCreatorPage() {
       const previousScale = scale;
       const previousActivePage = activePage;
 
+      let activeStore = manualEditsStore;
       try {
         if (isPdfEditing) {
-          captureAndPersistEditedPages(true);
-          await new Promise((r) => setTimeout(r, 100));
+          activeStore = captureAndPersistEditedPages(true);
+          await new Promise((r) => setTimeout(r, 120));
         }
         if (activePage !== null) setActivePage(null);
         setScale(1.0);
@@ -410,7 +562,10 @@ export default function QuotationCreatorPage() {
         customerPhone: phone,
         customerName: data.clientName,
         pdfBase64,
-        data,
+        data: {
+          ...data,
+          manualPdfEdits: cleanManualEditsStore(activeStore),
+        },
       });
 
       if (res?.success) {
@@ -437,9 +592,15 @@ export default function QuotationCreatorPage() {
   const handleCrmApprove = async () => {
     setIsCrmApproving(true);
     try {
+      const activeStore = isPdfEditing ? captureAndPersistEditedPages(true, true) : manualEditsStore;
+      const cleanedStore = cleanManualEditsStore(activeStore);
       const targetStage = currentStage === 4 ? 4 : 3;
       const finalOfferNo = getSuffixedOfferNo(data.offerNo, targetStage);
-      const updatedSnapshot = { ...data, offerNo: finalOfferNo };
+      const updatedSnapshot: QuotationData = {
+        ...data,
+        offerNo: finalOfferNo,
+        manualPdfEdits: cleanedStore,
+      };
       const isBdm = currentUser?.role === 'BDM';
 
       // Ensure current stage snapshot is saved before submitting CRM approval request
@@ -459,8 +620,17 @@ export default function QuotationCreatorPage() {
       const incrementOfferAfterCrmSubmit = () => {
         const nextCount = incrementQuotationCount(finalOfferNo);
         const nextOfferNo = formatAutomatedOfferNo(nextCount, currentStage);
+        // Strictly isolate customer edits when advancing to the next customer's Offer No
+        dirtyEditedPagesRef.current.clear();
+        editBaselineHtmlRef.current = {};
+        prevBaseOfferKeyRef.current = normalizeBaseOfferKey(nextOfferNo);
+        setManualEditsStore({});
         setData((prev) => {
-          const nextData = { ...prev, offerNo: nextOfferNo };
+          const nextData: QuotationData = {
+            ...prev,
+            offerNo: nextOfferNo,
+            manualPdfEdits: undefined,
+          };
           try {
             localStorage.setItem('alpha_quotation_draft', JSON.stringify(nextData));
           } catch {}
@@ -526,18 +696,15 @@ export default function QuotationCreatorPage() {
     setShowExcelModal(false);
   };
 
+  // Keep customer-scoped manual PDF patches loaded per baseOfferNo (shared across Stages 1-4, isolated across customers)
   useEffect(() => {
-    try {
-      const key = data.templateType === 'circle'
-        ? `alpha_pdf_edits_circle_${data.offerNo || 'default'}`
-        : `alpha_pdf_edits_${data.offerNo || 'default'}`;
-      const stored = localStorage.getItem(key);
-      if (stored) {
-        setSavedCustomPages(JSON.parse(stored));
-      } else {
-        setSavedCustomPages({});
-      }
-    } catch (e) {}
+    const baseKey = normalizeBaseOfferKey(data.offerNo);
+    if (baseKey && baseKey !== prevBaseOfferKeyRef.current) {
+      prevBaseOfferKeyRef.current = baseKey;
+      const stored = readManualEditsFromStorage(data.offerNo);
+      const merged = mergeManualEditsStores(data.manualPdfEdits, stored);
+      setManualEditsStore(merged || {});
+    }
     dirtyEditedPagesRef.current.clear();
     editBaselineHtmlRef.current = {};
   }, [data.offerNo, data.templateType]);
@@ -565,35 +732,10 @@ export default function QuotationCreatorPage() {
     }
   }, [data.templateType, activePage]);
 
-  const persistCustomPagesToStorage = (pagesMap: { [pageNum: number]: string }) => {
-    const key = data.templateType === 'circle'
-      ? `alpha_pdf_edits_circle_${data.offerNo || 'default'}`
-      : `alpha_pdf_edits_${data.offerNo || 'default'}`;
-    try {
-      if (Object.keys(pagesMap).length === 0) {
-        localStorage.removeItem(key);
-      } else {
-        localStorage.setItem(key, JSON.stringify(pagesMap));
-      }
-    } catch (e) {
-      // Evict older alpha_pdf_edits_* keys from other quotations if localStorage quota is full, then retry
-      try {
-        const staleKeys: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.startsWith('alpha_pdf_edits_') && k !== key) {
-            staleKeys.push(k);
-          }
-        }
-        staleKeys.forEach((k) => localStorage.removeItem(k));
-        localStorage.setItem(key, JSON.stringify(pagesMap));
-      } catch (retryErr) {
-        console.warn('Could not persist custom PDF pages to localStorage (kept in memory):', retryErr);
-      }
-    }
-  };
-
-  const captureAndPersistEditedPages = (exitEditMode: boolean): { [pageNum: number]: string } => {
+  const captureAndPersistEditedPages = (
+    exitEditMode: boolean,
+    skipSetData: boolean = false
+  ): ManualPdfEditsStore => {
     if (typeof document !== 'undefined') {
       const activeEl = document.activeElement as HTMLElement | null;
       if (activeEl && activeEl.isContentEditable) {
@@ -601,10 +743,12 @@ export default function QuotationCreatorPage() {
       }
     }
 
+    const templateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
     const totalPages = previewSource === 'uploaded' && uploadedPageImages.length > 0
       ? uploadedPageImages.length
-      : (data.templateType === 'circle' ? 5 : 11);
-    const updated: { [pageNum: number]: string } = { ...savedCustomPages };
+      : (templateKey === 'circle' ? 5 : 11);
+
+    const updatedTemplatePages: ManualPdfEditsByPage = { ...(manualEditsStore[templateKey] || {}) };
     let capturedCount = 0;
 
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
@@ -615,10 +759,18 @@ export default function QuotationCreatorPage() {
       const wasMarkedDirty = dirtyEditedPagesRef.current.has(pageNum);
       const changedFromBaseline = baselineHtml !== undefined && currentHtml !== baselineHtml;
 
-      if (wasMarkedDirty || changedFromBaseline) {
-        updated[pageNum] = currentHtml;
+      if (baselineHtml !== undefined && (wasMarkedDirty || changedFromBaseline)) {
+        const newPatches = diffPageHtmlToPatches(baselineHtml, currentHtml);
+        if (newPatches.length > 0) {
+          const mergedPatches = mergeManualPatches(updatedTemplatePages[pageNum], newPatches);
+          if (mergedPatches.length > 0) {
+            updatedTemplatePages[pageNum] = mergedPatches;
+          } else {
+            delete updatedTemplatePages[pageNum];
+          }
+          capturedCount++;
+        }
         editBaselineHtmlRef.current[pageNum] = currentHtml;
-        capturedCount++;
       }
     }
 
@@ -626,21 +778,46 @@ export default function QuotationCreatorPage() {
     if (exitEditMode) {
       editBaselineHtmlRef.current = {};
       setIsPdfEditing(false);
+      setPdfRenderVersion((v) => v + 1);
     }
 
     if (capturedCount > 0) {
-      setSavedCustomPages(updated);
-      persistCustomPagesToStorage(updated);
+      const cleanedTemplatePages = cleanEmptyPagesMap(updatedTemplatePages);
+      const nextStore = cleanManualEditsStore({
+        ...manualEditsStore,
+        [templateKey]: cleanedTemplatePages,
+      });
+
+      setManualEditsStore(nextStore || {});
+      persistManualEditsToStorage(data.offerNo, nextStore);
+      syncManualEditsToBackend(data.offerNo, nextStore);
+
+      if (!skipSetData) {
+        setData((prev) => {
+          const updated: QuotationData = {
+            ...prev,
+            manualPdfEdits: nextStore,
+          };
+          try {
+            localStorage.setItem('alpha_quotation_draft', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+      }
+
+      return nextStore || {};
     }
-    return updated;
+
+    return manualEditsStore;
   };
 
   const handleSavePdfContent = () => {
-    const updated = captureAndPersistEditedPages(true);
-    const editedPagesCount = Object.keys(updated).length;
+    const updatedStore = captureAndPersistEditedPages(true);
+    const templateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
+    const count = getEditedPageNumbers(updatedStore[templateKey]).length;
     toast.success(
-      editedPagesCount > 0
-        ? `Live preview edits saved (${editedPagesCount} edited ${editedPagesCount === 1 ? 'page' : 'pages'})! Ready to download.`
+      count > 0
+        ? `Manual PDF edits saved (${count} ${count === 1 ? 'page' : 'pages'}) across all stages! Form edits will also reflect live.`
         : 'Live preview edits saved successfully!'
     );
   };
@@ -660,11 +837,27 @@ export default function QuotationCreatorPage() {
   };
 
   const handleResetPdfContent = () => {
-    if (confirm('Reset live preview back to default template? Any manual in-preview text edits will be removed.')) {
+    if (confirm('Reset live preview back to default template? Any manual in-preview text edits for this customer will be removed across all stages.')) {
+      const templateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
+      const nextStore = cleanManualEditsStore({
+        ...manualEditsStore,
+        [templateKey]: undefined,
+      });
       dirtyEditedPagesRef.current.clear();
       editBaselineHtmlRef.current = {};
-      setSavedCustomPages({});
-      persistCustomPagesToStorage({});
+      setManualEditsStore(nextStore || {});
+      persistManualEditsToStorage(data.offerNo, nextStore);
+      syncManualEditsToBackend(data.offerNo, nextStore);
+      setData((prev) => {
+        const updated: QuotationData = {
+          ...prev,
+          manualPdfEdits: nextStore,
+        };
+        try {
+          localStorage.setItem('alpha_quotation_draft', JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
       setIsPdfEditing(false);
       setPdfRenderVersion((v) => v + 1);
       toast.success('Reset live preview to default template.');
@@ -724,10 +917,18 @@ export default function QuotationCreatorPage() {
               const resolvedStage = targetStage || res.data.stage || 1;
               const suffixedOffer = getSuffixedOfferNo(queryOfferNo, resolvedStage);
               const latestAlpha = getAlphaSignatoryForUser(getStoredUser()) || initialAlphaSignatory;
+              const mergedStore = mergeManualEditsStores(
+                loadedData.manualPdfEdits,
+                readManualEditsFromStorage(suffixedOffer)
+              );
+              prevBaseOfferKeyRef.current = normalizeBaseOfferKey(suffixedOffer);
+              setManualEditsStore(mergedStore || {});
+              if (mergedStore) persistManualEditsToStorage(suffixedOffer, mergedStore);
               setData({
                 ...loadedData,
                 ...(latestAlpha ? { alphaSignatoryName: latestAlpha } : {}),
                 offerNo: suffixedOffer,
+                manualPdfEdits: mergedStore,
               });
               setCurrentStage(resolvedStage);
               if (res.data.customerPhone) setWhatsAppPhone(res.data.customerPhone);
@@ -767,6 +968,7 @@ export default function QuotationCreatorPage() {
             parsed.offerDate = todayFormatted;
             parsed.clientSignDate = todayFormatted;
             parsed.alphaSignDate = todayFormatted;
+            parsed.manualPdfEdits = undefined;
             try {
               localStorage.setItem('alpha_quotation_draft', JSON.stringify(parsed));
             } catch {}
@@ -799,6 +1001,16 @@ export default function QuotationCreatorPage() {
             try {
               localStorage.setItem('alpha_quotation_draft', JSON.stringify(parsed));
             } catch {}
+          }
+
+          const mergedDraftStore = mergeManualEditsStores(
+            parsed.manualPdfEdits,
+            readManualEditsFromStorage(parsed.offerNo)
+          );
+          prevBaseOfferKeyRef.current = normalizeBaseOfferKey(parsed.offerNo);
+          setManualEditsStore(mergedDraftStore || {});
+          if (mergedDraftStore) {
+            parsed.manualPdfEdits = mergedDraftStore;
           }
 
           setData(parsed);
@@ -843,6 +1055,9 @@ export default function QuotationCreatorPage() {
         const initCount = getCurrentQuotationCount();
         const initialOffer = formatAutomatedOfferNo(initCount, 1);
         const todayFormatted = getTodayDateParts().formattedDate;
+        const storedInitEdits = readManualEditsFromStorage(initialOffer);
+        prevBaseOfferKeyRef.current = normalizeBaseOfferKey(initialOffer);
+        setManualEditsStore(storedInitEdits || {});
         setData((prev) => ({
           ...prev,
           offerNo: initialOffer,
@@ -850,6 +1065,7 @@ export default function QuotationCreatorPage() {
           clientSignDate: todayFormatted,
           alphaSignDate: todayFormatted,
           clientEmail: '',
+          manualPdfEdits: storedInitEdits,
           representativeName: initialLoggedInName || prev.representativeName,
           alphaSignatoryName: initialAlphaSignatory || prev.alphaSignatoryName,
         }));
@@ -874,6 +1090,9 @@ export default function QuotationCreatorPage() {
 
   // Save to localStorage on change (and reset 60/90-day delivery approval whenever Offer No or Customer Name changes)
   const handleDataChange = (newData: QuotationData) => {
+    // If user starts editing the Form while "Edit on PDF" mode is still active, capture and save manual PDF edits first
+    const capturedStore = isPdfEditing ? captureAndPersistEditedPages(true, true) : manualEditsStore;
+
     let resolvedData = newData;
     const offerChanged = normalizeBaseOfferIdentity(newData.offerNo) !== normalizeBaseOfferIdentity(data.offerNo);
     const clientChanged = normalizeClientIdentity(newData.clientName) !== normalizeClientIdentity(data.clientName);
@@ -906,6 +1125,24 @@ export default function QuotationCreatorPage() {
       }
     }
 
+    if (offerChanged) {
+      // Base offer changed to a different customer/quotation: isolate manual edits strictly per baseOfferNo
+      const nextBaseKey = normalizeBaseOfferKey(resolvedData.offerNo);
+      const nextBaseEdits = readManualEditsFromStorage(resolvedData.offerNo);
+      prevBaseOfferKeyRef.current = nextBaseKey;
+      setManualEditsStore(nextBaseEdits || {});
+      resolvedData = {
+        ...resolvedData,
+        manualPdfEdits: nextBaseEdits,
+      };
+    } else {
+      // Same customer/quotation: preserve manual PDF edits so Form edits reflect alongside them!
+      resolvedData = {
+        ...resolvedData,
+        manualPdfEdits: cleanManualEditsStore(capturedStore),
+      };
+    }
+
     setData(resolvedData);
     try {
       localStorage.setItem('alpha_quotation_draft', JSON.stringify(resolvedData));
@@ -923,11 +1160,21 @@ export default function QuotationCreatorPage() {
     }
     const custName = customer.fullName || customer.name || data.clientName;
     const cleanSalutation = custName ? custName.replace(/^Dear\s*/i, '').trim() : 'Client';
+    const isDifferentCustomer = normalizeClientIdentity(custName) !== normalizeClientIdentity(data.clientName);
+    const nextOfferNo = isDifferentCustomer
+      ? formatAutomatedOfferNo(incrementQuotationCount(data.offerNo), currentStage)
+      : data.offerNo;
+
+    if (isDifferentCustomer) {
+      // Strictly isolate customer manual PDF edits: never carry previous customer's edits to another customer
+      dirtyEditedPagesRef.current.clear();
+      editBaselineHtmlRef.current = {};
+      setIsPdfEditing(false);
+      prevBaseOfferKeyRef.current = normalizeBaseOfferKey(nextOfferNo);
+      setManualEditsStore({});
+    }
+
     setData((prev) => {
-      const isDifferentCustomer = normalizeClientIdentity(custName) !== normalizeClientIdentity(prev.clientName);
-      const nextOfferNo = isDifferentCustomer
-        ? formatAutomatedOfferNo(incrementQuotationCount(prev.offerNo), currentStage)
-        : prev.offerNo;
       const updated: QuotationData = {
         ...prev,
         clientName: custName,
@@ -948,6 +1195,7 @@ export default function QuotationCreatorPage() {
         existingCustomerId: customer.customerId || customer._id,
         ...(isDifferentCustomer
           ? {
+              manualPdfEdits: undefined,
               deliveryDays: 120,
               deliveryTime: '120 days post confirmation on drawings and finishes.',
               deliveryApprovalStatus: 'NOT_REQUESTED',
@@ -1477,11 +1725,18 @@ export default function QuotationCreatorPage() {
             </Link>
             <button
               type="button"
-              onClick={() => setIsPdfEditing(!isPdfEditing)}
+              onClick={() => {
+                if (isPdfEditing) {
+                  handleSavePdfContent();
+                } else {
+                  setMobileTab('preview');
+                  setIsPdfEditing(true);
+                }
+              }}
               className="px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg flex items-center gap-1 cursor-pointer"
             >
               <Edit3 className="w-3 h-3" />
-              <span>{isPdfEditing ? 'Stop PDF Edit' : 'Edit on PDF'}</span>
+              <span>{isPdfEditing ? 'Save PDF Edit' : 'Edit on PDF'}</span>
             </button>
             <div className="flex items-center gap-1 ml-auto">
               <button
@@ -1520,7 +1775,7 @@ export default function QuotationCreatorPage() {
             </button>
             {Array.from({ length: totalPageCount }).map((_, idx) => {
               const num = idx + 1;
-              const isPageEdited = Boolean(savedCustomPages[num]);
+              const isPageEdited = Boolean(activeManualEdits[num] && activeManualEdits[num].length > 0);
               return (
                 <button
                   key={num}
@@ -1634,7 +1889,7 @@ export default function QuotationCreatorPage() {
                 <Edit3 className="w-3.5 h-3.5 text-slate-950" />
                 <span>Edit on PDF</span>
               </button>
-              {Object.keys(savedCustomPages).length > 0 && (
+              {editedPagesCount > 0 && (
                 <button
                   type="button"
                   onClick={handleResetPdfContent}
@@ -1642,7 +1897,7 @@ export default function QuotationCreatorPage() {
                   title="Reset edited PDF pages back to original template"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span className="hidden sm:inline">Reset ({Object.keys(savedCustomPages).length})</span>
+                  <span className="hidden sm:inline">Reset ({editedPagesCount})</span>
                 </button>
               )}
             </div>
@@ -1947,9 +2202,10 @@ export default function QuotationCreatorPage() {
                 scale={scale}
                 isEditing={isPdfEditing}
                 onToggleEdit={() => setIsPdfEditing(!isPdfEditing)}
+                onCancelEdit={handleCancelPdfEditing}
                 onSaveContent={handleSavePdfContent}
                 onResetContent={handleResetPdfContent}
-                savedPages={savedCustomPages}
+                manualEdits={activeManualEdits}
                 onPageEdited={(pNum) => dirtyEditedPagesRef.current.add(pNum)}
                 renderVersion={pdfRenderVersion}
               />
