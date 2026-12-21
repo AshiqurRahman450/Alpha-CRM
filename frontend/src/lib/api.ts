@@ -1928,8 +1928,11 @@ export const api = {
         method: 'DELETE',
       }),
 
-    getExportExcelUrl: (offerNo: string) =>
-      `${getApiBaseUrl()}/api/quotations/export-excel/${encodeURIComponent(offerNo)}`,
+    getExportExcelUrl: (offerNo: string) => {
+      const token = getAuthToken();
+      const tokenParam = token ? `?token=${encodeURIComponent(token)}` : '';
+      return `${getApiBaseUrl()}/api/quotations/export-excel/${encodeURIComponent(offerNo)}${tokenParam}`;
+    },
 
     getBdmStageWiseQuotations: (params?: {
       search?: string;

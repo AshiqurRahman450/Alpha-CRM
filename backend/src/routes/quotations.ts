@@ -28,6 +28,9 @@ async function optionalAuth(req: any, res: Response, next: NextFunction) {
       if (decoded && decoded.id) {
         const user = await User.findById(decoded.id);
         if (user && user.isActive) {
+          if (/^balaji@/i.test(user.email || '') && user.role !== 'BDM') {
+            user.role = 'BDM';
+          }
           req.user = user;
         }
       }
@@ -51,6 +54,117 @@ function isAshiqurRahmanUser(user?: { email?: string; name?: string } | null): b
     email === 'ashiqur@alphaelevators.in' ||
     name.includes('ashiqur')
   );
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isBdmRoleUser(user?: { role?: string; email?: string } | null): boolean {
+  if (!user) return false;
+  if (String(user.role || '').toUpperCase() === 'BDM') return true;
+  if (/^balaji@/i.test(String(user.email || '').trim())) return true;
+  return false;
+}
+
+/**
+ * Builds a STRICT MongoDB filter so a logged-in BDM user ONLY sees quotations
+ * created by / owned by their own BDM account — never any other BDM's quotations.
+ */
+function buildStrictBdmQuotationFilter(user: any): Record<string, any> {
+  const userId = user._id;
+  const userIdStr = String(user._id);
+  const userEmail = String(user.email || '').trim().toLowerCase();
+  const userName = String(user.name || '').trim();
+
+  const ownerOrClauses: any[] = [
+    { createdById: userId },
+    { createdById: userIdStr },
+    { bdmId: userId },
+  ];
+
+  // Legacy fallback ONLY for historical documents missing both bdmId and createdById
+  const legacyIdentityClauses: any[] = [];
+  if (userEmail) {
+    legacyIdentityClauses.push({ bdmEmail: userEmail });
+  }
+  if (userName) {
+    const exactNameRegex = new RegExp(`^${escapeRegex(userName)}$`, 'i');
+    legacyIdentityClauses.push({ bdmName: exactNameRegex });
+    legacyIdentityClauses.push({ createdByName: exactNameRegex });
+  }
+  if (legacyIdentityClauses.length > 0) {
+    ownerOrClauses.push({
+      $and: [
+        { $or: [{ bdmId: { $exists: false } }, { bdmId: null }] },
+        { $or: [{ createdById: { $exists: false } }, { createdById: null }] },
+        { $or: legacyIdentityClauses },
+      ],
+    });
+  }
+
+  return {
+    $and: [
+      { $or: ownerOrClauses },
+      // Never match a quotation explicitly created by a different BDM user
+      {
+        $or: [
+          { createdById: { $exists: false } },
+          { createdById: null },
+          { createdById: userId },
+          { createdById: userIdStr },
+          { createdByRole: { $ne: 'BDM' } },
+        ],
+      },
+      // Never match a quotation explicitly assigned to a different bdmId
+      {
+        $or: [
+          { bdmId: { $exists: false } },
+          { bdmId: null },
+          { bdmId: userId },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Strictly checks whether a single Quotation document belongs to the given BDM user.
+ */
+function isQuotationOwnedByBdm(doc: any, user: any): boolean {
+  if (!doc || !user) return false;
+  const userIdStr = String(user._id || user.id || '');
+  if (!userIdStr) return false;
+
+  const docCreatedById = doc.createdById ? String(doc.createdById) : '';
+  const docCreatedByRole = String(doc.createdByRole || '').toUpperCase();
+  const docBdmId = doc.bdmId ? String(doc.bdmId) : '';
+
+  // Reject if created by a different BDM or assigned to a different BDM
+  if (docCreatedById && docCreatedByRole === 'BDM' && docCreatedById !== userIdStr) {
+    return false;
+  }
+  if (docBdmId && docBdmId !== userIdStr) {
+    return false;
+  }
+
+  if (docCreatedById === userIdStr || docBdmId === userIdStr) {
+    return true;
+  }
+
+  // Legacy fallback only when neither createdById nor bdmId is set
+  if (!docCreatedById && !docBdmId) {
+    const userEmail = String(user.email || '').trim().toLowerCase();
+    const docEmail = String(doc.bdmEmail || '').trim().toLowerCase();
+    if (userEmail && docEmail && userEmail === docEmail) return true;
+
+    const userName = String(user.name || '').trim().toLowerCase();
+    const docBdmName = String(doc.bdmName || '').trim().toLowerCase();
+    const docCreatedByName = String(doc.createdByName || '').trim().toLowerCase();
+    if (userName && (docBdmName === userName || docCreatedByName === userName)) return true;
+  }
+
+  return false;
 }
 
 /**
@@ -225,9 +339,11 @@ function buildQuotationPricingBreakdown(qData: any, applyDiscount = true) {
 
 quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
   try {
-    const { search, bdmId, bdmName, stage, status, all, month, year, fromDate, toDate } = req.query;
+    const { search, bdmId, bdmName, stage, status, month, year, fromDate, toDate } = req.query;
 
     const query: any = {};
+    const andConditions: any[] = [];
+    const isBdmRequester = isBdmRoleUser(req.user);
 
     // Date / Month range resolution
     let dateRange: { start: Date; end: Date } | null = null;
@@ -308,20 +424,20 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
       query.baseOfferNo = { $in: matchingBases };
     }
 
-    // Role-based scoping: if user is logged in as BDM and not explicitly viewing all
-    if (req.user && req.user.role === 'BDM' && !all) {
-      query.$or = [
-        { bdmId: req.user._id },
-        { bdmName: new RegExp(`^${req.user.name}$`, 'i') },
-        { 'data.representativeName': new RegExp(`^${req.user.name}$`, 'i') },
-      ];
+    // STRICT role-based scoping: a logged-in BDM can ONLY ever see quotations created by their own BDM account.
+    // Query overrides (?all=true, ?bdmId=..., ?bdmName=...) are strictly ignored for BDM users.
+    if (isBdmRequester) {
+      andConditions.push(buildStrictBdmQuotationFilter(req.user));
     } else if (bdmId) {
       query.bdmId = bdmId;
     } else if (bdmName && bdmName !== 'ALL') {
-      query.$or = [
-        { bdmName: new RegExp(`^${String(bdmName).trim()}$`, 'i') },
-        { 'data.representativeName': new RegExp(`^${String(bdmName).trim()}$`, 'i') },
-      ];
+      const escapedBdm = escapeRegex(String(bdmName).trim());
+      andConditions.push({
+        $or: [
+          { bdmName: new RegExp(`^${escapedBdm}$`, 'i') },
+          { 'data.representativeName': new RegExp(`^${escapedBdm}$`, 'i') },
+        ],
+      });
     }
 
     if (stage) {
@@ -333,23 +449,23 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
     }
 
     if (search) {
-      const s = String(search).trim();
+      const s = escapeRegex(String(search).trim());
       const searchRegex = new RegExp(s, 'i');
-      const searchClause = [
-        { customerName: searchRegex },
-        { customerPhone: searchRegex },
-        { customerCity: searchRegex },
-        { baseOfferNo: searchRegex },
-        { offerNo: searchRegex },
-        { bdmName: searchRegex },
-        { 'data.model': searchRegex },
-      ];
-      if (query.$or) {
-        query.$and = [{ $or: query.$or }, { $or: searchClause }];
-        delete query.$or;
-      } else {
-        query.$or = searchClause;
-      }
+      andConditions.push({
+        $or: [
+          { customerName: searchRegex },
+          { customerPhone: searchRegex },
+          { customerCity: searchRegex },
+          { baseOfferNo: searchRegex },
+          { offerNo: searchRegex },
+          { bdmName: searchRegex },
+          { 'data.model': searchRegex },
+        ],
+      });
+    }
+
+    if (andConditions.length > 0) {
+      query.$and = andConditions;
     }
 
     const quotations = await Quotation.find(query).sort({ updatedAt: -1 });
@@ -463,8 +579,17 @@ quotationRouter.get('/bdm-stage-wise', async (req: any, res: Response) => {
       customerQuotations.push(item);
     }
 
-    // Fetch active BDM users
-    const bdmUsers = await User.find({ role: 'BDM', isActive: true }).select('_id name email phone');
+    // Fetch active BDM users (for BDM role, strictly return only the logged-in BDM)
+    const bdmUsers = isBdmRequester
+      ? [
+          {
+            _id: req.user._id,
+            name: req.user.name,
+            email: req.user.email,
+            phone: req.user.phone || '',
+          },
+        ]
+      : await User.find({ role: 'BDM', isActive: true }).select('_id name email phone');
 
     // Extract available year-months and per-date counts for calendar filter (scoped to active non-date filters)
     const calendarCountQuery: any = { ...query };
@@ -579,7 +704,7 @@ async function getSharedManualPdfEditsForBaseOffer(baseOfferNo: string): Promise
  * PATCH /api/quotations/manual-edits
  * Persists manual "Edit on PDF" patches for a specific customer (baseOfferNo) across all its stages (1-4).
  */
-quotationRouter.patch('/manual-edits', async (req: Request, res: Response) => {
+quotationRouter.patch('/manual-edits', async (req: any, res: Response) => {
   try {
     const { baseOfferNo: inputBase, offerNo: inputOffer, manualPdfEdits } = req.body || {};
     const rawOffer = inputBase || inputOffer || '';
@@ -587,6 +712,15 @@ quotationRouter.patch('/manual-edits', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'baseOfferNo or offerNo is required' });
     }
     const { baseOfferNo } = extractBaseOfferNo(rawOffer);
+    if (isBdmRoleUser(req.user)) {
+      const existingAny = await Quotation.findOne({ baseOfferNo }).lean();
+      if (existingAny && !isQuotationOwnedByBdm(existingAny, req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: you can only modify quotations created by your own BDM account.',
+        });
+      }
+    }
     const normalizedPayload = hasNonEmptyManualPdfEdits(manualPdfEdits) ? manualPdfEdits : null;
     const result: any = await syncManualPdfEditsAcrossStages(baseOfferNo, normalizedPayload);
 
@@ -633,6 +767,16 @@ quotationRouter.post('/save-stage', async (req: any, res: Response) => {
     const rawOffer = inputOffer || data.offerNo || '';
     const { baseOfferNo } = extractBaseOfferNo(inputBase || rawOffer);
     const finalOfferNo = formatStageOfferNo(baseOfferNo, stageNum);
+
+    if (isBdmRoleUser(req.user)) {
+      const existingForBase = await Quotation.findOne({ baseOfferNo }).lean();
+      if (existingForBase && !isQuotationOwnedByBdm(existingForBase, req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: this offer number belongs to another BDM.',
+        });
+      }
+    }
 
     const bdmData = await resolveBdmData(
       req,
@@ -715,7 +859,7 @@ quotationRouter.post('/save-stage', async (req: any, res: Response) => {
  * GET /api/quotations/by-offer/:offerNo
  * Find quotation by full offerNo (with suffix) or baseOfferNo and optional ?stage=1|2|3
  */
-quotationRouter.get('/by-offer/:offerNo', async (req: Request, res: Response) => {
+quotationRouter.get('/by-offer/:offerNo', async (req: any, res: Response) => {
   try {
     const rawOffer = decodeURIComponent(req.params.offerNo);
     const stageQuery = req.query.stage ? Number(req.query.stage) : undefined;
@@ -745,6 +889,13 @@ quotationRouter.get('/by-offer/:offerNo', async (req: Request, res: Response) =>
       });
     }
 
+    if (isBdmRoleUser(req.user) && !isQuotationOwnedByBdm(quotation, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: you can only view quotations created by your own BDM account.',
+      });
+    }
+
     const quotationObj = quotation.toObject ? quotation.toObject() : { ...quotation };
     if (!hasNonEmptyManualPdfEdits(quotationObj?.data?.manualPdfEdits)) {
       const sharedEdits = await getSharedManualPdfEditsForBaseOffer(quotationObj.baseOfferNo || baseOfferNo);
@@ -769,13 +920,27 @@ quotationRouter.get('/by-offer/:offerNo', async (req: Request, res: Response) =>
  * GET /api/quotations/stage-history/:offerNo
  * Returns all stages (1, 2, 3, 4) available for this quotation
  */
-quotationRouter.get('/stage-history/:offerNo', async (req: Request, res: Response) => {
+quotationRouter.get('/stage-history/:offerNo', async (req: any, res: Response) => {
   try {
     const rawOffer = decodeURIComponent(req.params.offerNo);
     const { baseOfferNo } = extractBaseOfferNo(rawOffer);
 
-    const stages = await Quotation.find({ baseOfferNo }).sort({ stage: 1 });
-    const sharedEdits = await getSharedManualPdfEditsForBaseOffer(baseOfferNo);
+    const historyQuery: any = isBdmRoleUser(req.user)
+      ? { $and: [{ baseOfferNo }, buildStrictBdmQuotationFilter(req.user)] }
+      : { baseOfferNo };
+
+    const stages = await Quotation.find(historyQuery).sort({ stage: 1 });
+    if (isBdmRoleUser(req.user) && stages.length === 0) {
+      const existsForOther = await Quotation.exists({ baseOfferNo });
+      if (existsForOther) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: you can only view quotations created by your own BDM account.',
+        });
+      }
+    }
+
+    const sharedEdits = stages.length > 0 ? await getSharedManualPdfEditsForBaseOffer(baseOfferNo) : undefined;
     const enrichedStages = stages.map((doc) => {
       const obj = doc.toObject ? doc.toObject() : { ...(doc as any) };
       if (sharedEdits && !hasNonEmptyManualPdfEdits(obj?.data?.manualPdfEdits)) {
@@ -810,6 +975,16 @@ quotationRouter.post('/finalize', async (req: any, res: Response) => {
     const rawOffer = inputOffer || data?.offerNo || '';
     const { baseOfferNo } = extractBaseOfferNo(rawOffer);
     const finalOfferNo = formatStageOfferNo(baseOfferNo, stageNum);
+
+    if (isBdmRoleUser(req.user)) {
+      const existingForBase = await Quotation.findOne({ baseOfferNo }).lean();
+      if (existingForBase && !isQuotationOwnedByBdm(existingForBase, req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: this offer number belongs to another BDM.',
+        });
+      }
+    }
 
     const updatedData: Record<string, any> = {
       ...(data || {}),
@@ -884,6 +1059,16 @@ quotationRouter.post('/whatsapp-send', async (req: Request, res: Response) => {
     const { baseOfferNo } = extractBaseOfferNo(offerNo);
     const stageNum = (Number(stage) === 2 ? 2 : Number(stage) === 3 ? 3 : Number(stage) === 4 ? 4 : 1) as 1 | 2 | 3 | 4;
     const finalOfferNo = formatStageOfferNo(baseOfferNo, stageNum);
+
+    if (isBdmRoleUser((req as any).user)) {
+      const existingForBase = await Quotation.findOne({ baseOfferNo }).lean();
+      if (existingForBase && !isQuotationOwnedByBdm(existingForBase, (req as any).user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied: you can only send quotations created by your own BDM account.',
+        });
+      }
+    }
 
     // Format phone to clean international digits
     const cleanedDigits = customerPhone.replace(/\D/g, '');
@@ -1069,6 +1254,13 @@ quotationRouter.post('/request-approval', async (req: any, res: Response) => {
 
     if (!quotation) {
       return res.status(404).json({ success: false, message: 'Quotation not found for approval request' });
+    }
+
+    if (isBdmRoleUser(req.user) && !isQuotationOwnedByBdm(quotation, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: you can only request approval for quotations created by your own BDM account.',
+      });
     }
 
     if (quotation.status === 'CRM_APPROVED') {
@@ -1677,14 +1869,27 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
  * GET /api/quotations/export-excel/:offerNo
  * Exports an Excel (.xlsx) file comparing Stage 1, Stage 2, and Stage 3 side-by-side
  */
-quotationRouter.get('/export-excel/:offerNo', async (req: Request, res: Response) => {
+quotationRouter.get('/export-excel/:offerNo', async (req: any, res: Response) => {
   try {
     const rawOffer = decodeURIComponent(req.params.offerNo);
     const { baseOfferNo } = extractBaseOfferNo(rawOffer);
 
-    const stages = await Quotation.find({ baseOfferNo }).sort({ stage: 1 });
+    const exportQuery: any = isBdmRoleUser(req.user)
+      ? { $and: [{ baseOfferNo }, buildStrictBdmQuotationFilter(req.user)] }
+      : { baseOfferNo };
+
+    const stages = await Quotation.find(exportQuery).sort({ stage: 1 });
 
     if (stages.length === 0) {
+      if (isBdmRoleUser(req.user)) {
+        const existsForOther = await Quotation.exists({ baseOfferNo });
+        if (existsForOther) {
+          return res.status(403).json({
+            success: false,
+            message: 'Access denied: you can only export quotations created by your own BDM account.',
+          });
+        }
+      }
       return res.status(404).json({
         success: false,
         message: `No quotation history found for "${rawOffer}"`,

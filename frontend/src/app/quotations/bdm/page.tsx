@@ -318,11 +318,15 @@ export default function BdmQuotationsPage() {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [isCalendarOpen]);
 
+  const isBdmRole =
+    String(currentUser?.role || '').toUpperCase() === 'BDM' ||
+    /^balaji@/i.test(String(currentUser?.email || '').trim());
+
   // Load user on mount
   useEffect(() => {
     const user = getStoredUser();
     setCurrentUser(user);
-    if (user?.role === 'BDM') {
+    if (user?.role === 'BDM' || /^balaji@/i.test(String(user?.email || '').trim())) {
       setViewMyOnly(true);
       setSelectedBdm(user.name || 'ALL');
     }
@@ -331,6 +335,10 @@ export default function BdmQuotationsPage() {
       .then((res: any) => {
         if (res?.user) {
           setCurrentUser(res.user);
+          if (res.user.role === 'BDM' || /^balaji@/i.test(String(res.user.email || '').trim())) {
+            setViewMyOnly(true);
+            setSelectedBdm(res.user.name || 'ALL');
+          }
         }
       })
       .catch(() => {});
@@ -342,7 +350,10 @@ export default function BdmQuotationsPage() {
     try {
       const params: any = {};
       if (searchTerm.trim()) params.search = searchTerm.trim();
-      if (selectedBdm !== 'ALL') params.bdmName = selectedBdm;
+      // Strictly enforce BDM isolation: never send other BDM filters or `all=true` for BDM role
+      if (!isBdmRole && selectedBdm !== 'ALL') {
+        params.bdmName = selectedBdm;
+      }
       if (selectedDate) {
         params.fromDate = selectedDate;
         params.toDate = selectedDate;
@@ -357,9 +368,6 @@ export default function BdmQuotationsPage() {
         params.stage = Number(selectedStage);
       }
       if (selectedStatus !== 'ALL') params.status = selectedStatus;
-      if (currentUser?.role === 'BDM' && !viewMyOnly) {
-        params.all = true;
-      }
 
       const res = await api.quotations.getBdmStageWiseQuotations(params);
       if (res?.success) {
@@ -588,7 +596,9 @@ export default function BdmQuotationsPage() {
             <div className="text-xl sm:text-2xl font-black text-white">
               {metrics.totalBaseQuotations || 0}
             </div>
-            <div className="text-[10px] text-slate-500">Across all customers</div>
+            <div className="text-[10px] text-slate-500">
+              {isBdmRole ? 'Your created quotations' : 'Across all customers'}
+            </div>
           </div>
 
           {/* Stage 1 Count */}
@@ -687,42 +697,32 @@ export default function BdmQuotationsPage() {
               )}
             </div>
 
-            {/* BDM Selector Dropdown */}
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-bold text-slate-400 whitespace-nowrap flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-sky-400" />
-                <span>BDM Rep:</span>
-              </label>
-              <select
-                value={selectedBdm}
-                onChange={(e) => setSelectedBdm(e.target.value)}
-                className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
-              >
-                <option value="ALL">All BDM Representatives</option>
-                {availableBdms.map((b) => (
-                  <option key={b._id} value={b.name}>
-                    {b.name} ({b.phone || 'BDM'})
-                  </option>
-                ))}
-              </select>
-
-              {currentUser?.role === 'BDM' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMyOnly(!viewMyOnly);
-                    setSelectedBdm(!viewMyOnly ? currentUser.name : 'ALL');
-                  }}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all ${
-                    viewMyOnly
-                      ? 'bg-sky-600/30 text-sky-300 border-sky-500/50'
-                      : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
-                  }`}
+            {/* BDM Selector Dropdown (Hidden for BDM role — strictly scoped to own quotations only) */}
+            {isBdmRole ? (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-sky-600/15 border border-sky-500/40 text-xs font-bold text-sky-200 whitespace-nowrap">
+                <User className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span>My Quotations Only{currentUser?.name ? ` (${currentUser.name})` : ''}</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-bold text-slate-400 whitespace-nowrap flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-sky-400" />
+                  <span>BDM Rep:</span>
+                </label>
+                <select
+                  value={selectedBdm}
+                  onChange={(e) => setSelectedBdm(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
                 >
-                  {viewMyOnly ? '✓ My Quotes' : 'All Quotes'}
-                </button>
-              )}
-            </div>
+                  <option value="ALL">All BDM Representatives</option>
+                  {availableBdms.map((b) => (
+                    <option key={b._id} value={b.name}>
+                      {b.name} ({b.phone || 'BDM'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Status Dropdown */}
             <div className="flex items-center gap-2">

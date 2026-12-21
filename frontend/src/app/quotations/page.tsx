@@ -941,6 +941,9 @@ export default function QuotationCreatorPage() {
           })
           .catch((e: any) => {
             console.warn('Could not load query quotation:', e);
+            if (e?.message) {
+              toast.error(e.message);
+            }
           });
       }
     }
