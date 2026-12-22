@@ -554,10 +554,43 @@ export default function ProjectsPage() {
     });
   }, [projects, search, selectedDate, dateRangeFrom, dateRangeTo, selectedMonth, currentYm, lastYm]);
 
-  const filteredTotalOrderValue = useMemo(
-    () => filteredProjects.reduce((sum, p) => sum + Number(p.orderValue || 0), 0),
-    [filteredProjects]
-  );
+  const projectMetrics = useMemo(() => {
+    let totalOrderValue = 0;
+    let totalPaid = 0;
+    let totalBalance = 0;
+    let fullyPaidCount = 0;
+    let whatsappLinkedCount = 0;
+
+    filteredProjects.forEach((p) => {
+      const orderVal = Number(p.orderValue || 0);
+      const paidVal = Number(p.totalPaid || 0);
+      const balVal =
+        p.balanceAmount !== undefined && p.balanceAmount !== null
+          ? Number(p.balanceAmount)
+          : Math.max(0, orderVal - paidVal);
+
+      totalOrderValue += orderVal;
+      totalPaid += paidVal;
+      totalBalance += Math.max(0, balVal);
+      if (p.paymentStatus === 'FULLY_PAID' || (orderVal > 0 && paidVal >= orderVal)) {
+        fullyPaidCount += 1;
+      }
+      if (p.whatsappGroupId || p.whatsapp?.groupId) {
+        whatsappLinkedCount += 1;
+      }
+    });
+
+    return {
+      count: filteredProjects.length,
+      totalOrderValue,
+      totalPaid,
+      totalBalance,
+      fullyPaidCount,
+      whatsappLinkedCount,
+    };
+  }, [filteredProjects]);
+
+  const filteredTotalOrderValue = projectMetrics.totalOrderValue;
 
   const calcTotalAmount = (liftWithGst: string | number, shaftWithGst: string | number, shaftModel: string) => {
     const lift = Number(liftWithGst || 0);
@@ -688,6 +721,108 @@ export default function ProjectsPage() {
               <span>New Customer Project</span>
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Top KPI Count Cards (dynamically reflect active Month / Calendar & Filters) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Projects Count Card */}
+        <div
+          className={`rounded-2xl p-4 shadow-sm border transition-all space-y-1.5 ${
+            hasDateFilterActive
+              ? 'bg-gradient-to-br from-indigo-600 via-indigo-600 to-sky-600 border-indigo-500 text-white shadow-indigo-950/15'
+              : 'bg-white border-slate-200 text-slate-900'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`text-[11px] font-bold uppercase tracking-wider ${
+                hasDateFilterActive ? 'text-indigo-100' : 'text-slate-500'
+              }`}
+            >
+              {hasDateFilterActive ? 'Month / Filter Count' : 'Active Projects'}
+            </span>
+            <div
+              className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
+                hasDateFilterActive ? 'bg-white/15 text-white' : 'bg-indigo-50 text-indigo-600'
+              }`}
+            >
+              <Building2 className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="text-2xl sm:text-3xl font-black tracking-tight">
+              {projectMetrics.count}
+            </span>
+            {hasDateFilterActive && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/20 text-white truncate max-w-[170px]">
+                {activeCalendarSummaryLabel}
+              </span>
+            )}
+          </div>
+          <div
+            className={`text-[11px] font-medium truncate ${
+              hasDateFilterActive ? 'text-indigo-100/95' : 'text-slate-400'
+            }`}
+          >
+            {hasDateFilterActive
+              ? `Out of ${projects.length} total active projects`
+              : 'Across all months & dates'}
+          </div>
+        </div>
+
+        {/* Total Order Value Card */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Order Value
+            </span>
+            <div className="w-7 h-7 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+              <IndianRupee className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-slate-900 truncate">
+            ₹{projectMetrics.totalOrderValue.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[11px] text-slate-400 font-medium truncate">
+            {hasDateFilterActive ? activeCalendarSummaryLabel : 'Combined contract value'}
+          </div>
+        </div>
+
+        {/* Payment Collected Card */}
+        <div className="bg-white border border-emerald-200/80 rounded-2xl p-4 shadow-sm space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+              Payment Collected
+            </span>
+            <div className="w-7 h-7 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-emerald-700 truncate">
+            ₹{projectMetrics.totalPaid.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[11px] text-slate-500 font-medium truncate">
+            {projectMetrics.fullyPaidCount} of {projectMetrics.count} fully paid
+          </div>
+        </div>
+
+        {/* Pending Balance Card */}
+        <div className="bg-white border border-amber-200/80 rounded-2xl p-4 shadow-sm space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+              Pending Balance
+            </span>
+            <div className="w-7 h-7 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <AlertCircle className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-amber-700 truncate">
+            ₹{projectMetrics.totalBalance.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[11px] text-slate-500 font-medium truncate">
+            {projectMetrics.whatsappLinkedCount} / {projectMetrics.count} WhatsApp linked
+          </div>
         </div>
       </div>
 
