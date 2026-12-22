@@ -1014,7 +1014,7 @@ export const api = {
     fetchWithAuth('/api/customers/resequence', { method: 'POST' }),
 
   // Projects
-  getProjects: async (params?: { status?: string; paymentStatus?: string; search?: string; updateDue?: string; excludeHandover?: boolean }) => {
+  getProjects: async (params?: { status?: string; paymentStatus?: string; search?: string; updateDue?: string; excludeHandover?: boolean; month?: string; year?: number | string; fromDate?: string; toDate?: string }) => {
     const q = new URLSearchParams();
     const requestedStatus = params?.status;
     const isExpandedStageFilter =
@@ -1029,6 +1029,10 @@ export const api = {
     if (params?.search) q.append('search', params.search);
     if (params?.updateDue) q.append('updateDue', params.updateDue);
     if (params?.excludeHandover) q.append('excludeHandover', 'true');
+    if (params?.month) q.append('month', params.month);
+    if (params?.year) q.append('year', String(params.year));
+    if (params?.fromDate) q.append('fromDate', params.fromDate);
+    if (params?.toDate) q.append('toDate', params.toDate);
     const res = await fetchWithAuth(`/api/projects?${q.toString()}`);
     if (res && Array.isArray(res.data)) {
       res.data = res.data.map(applyTlOverrideToProject);
@@ -1047,12 +1051,16 @@ export const api = {
     }
     return res;
   },
-  exportProjectsExcel: async (params?: { status?: string; paymentStatus?: string; search?: string; excludeHandover?: boolean }): Promise<Blob> => {
+  exportProjectsExcel: async (params?: { status?: string; paymentStatus?: string; search?: string; excludeHandover?: boolean; month?: string; year?: number | string; fromDate?: string; toDate?: string }): Promise<Blob> => {
     const q = new URLSearchParams();
     if (params?.status) q.append('status', params.status);
     if (params?.paymentStatus) q.append('paymentStatus', params.paymentStatus);
     if (params?.search) q.append('search', params.search);
     if (params?.excludeHandover) q.append('excludeHandover', 'true');
+    if (params?.month) q.append('month', params.month);
+    if (params?.year) q.append('year', String(params.year));
+    if (params?.fromDate) q.append('fromDate', params.fromDate);
+    if (params?.toDate) q.append('toDate', params.toDate);
 
     const token = getAuthToken();
     const headers: Record<string, string> = {};

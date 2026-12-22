@@ -20,6 +20,8 @@ import {
   Edit2,
   Upload,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Check,
 } from 'lucide-react';
 import { api, getStoredUser } from '../../lib/api';
@@ -36,6 +38,287 @@ export default function ProjectsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
+
+  // Calendar / Month Filter State (matching BDM Quotation Pipeline format)
+  const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [dateRangeFrom, setDateRangeFrom] = useState<string>('');
+  const [dateRangeTo, setDateRangeTo] = useState<string>('');
+  const [calendarMode, setCalendarMode] = useState<'date' | 'month' | 'range'>('date');
+  const [isCalendarOpen, setIsCalendarOpen] = useState<boolean>(false);
+  const [calendarViewYear, setCalendarViewYear] = useState<number>(() => new Date().getFullYear());
+  const [calendarViewMonth, setCalendarViewMonth] = useState<number>(() => new Date().getMonth());
+  const calendarContainerRef = useRef<HTMLDivElement>(null);
+  const calendarQuickToggleRef = useRef<HTMLButtonElement>(null);
+
+  // Date helpers for calendar & month filters
+  const MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const now = new Date();
+  const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const lastYm = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  const currentMonthLabel = now.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  const lastMonthLabel = lastMonthDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+
+  const toYmd = (y: number, mZeroIdx: number, d: number) =>
+    `${y}-${String(mZeroIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  const getProjectOrderYmd = (p: any): string => {
+    const raw = p?.orderDate || p?.createdAt;
+    if (!raw) return '';
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const dmy = str.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+    if (dmy) {
+      let y = parseInt(dmy[3], 10);
+      if (y < 100) y += 2000;
+      return `${y}-${String(parseInt(dmy[2], 10)).padStart(2, '0')}-${String(parseInt(dmy[1], 10)).padStart(2, '0')}`;
+    }
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return '';
+    return toYmd(d.getFullYear(), d.getMonth(), d.getDate());
+  };
+
+  const formatShortOrderDate = (ymd: string) => {
+    if (!ymd) return '—';
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
+
+  const formatFullDayDate = (ymd: string) => {
+    if (!ymd) return '';
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString('en-IN', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
+
+  const formatLongDayDate = (ymd: string) => {
+    if (!ymd) return '';
+    const parts = ymd.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return ymd;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString('en-IN', {
+      weekday: 'long',
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    });
+  };
+
+  const formatMonthName = (ym: string) => {
+    if (!ym || ym === 'ALL') return 'All Months';
+    if (ym === 'THIS_MONTH') return `This Month (${currentMonthLabel})`;
+    if (ym === 'LAST_MONTH') return `Last Month (${lastMonthLabel})`;
+    try {
+      const [y, m] = ym.split('-');
+      const d = new Date(parseInt(y, 10), parseInt(m, 10) - 1, 1);
+      return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    } catch {
+      return ym;
+    }
+  };
+
+  const hasDateFilterActive =
+    Boolean(selectedDate) || Boolean(dateRangeFrom) || Boolean(dateRangeTo) || selectedMonth !== 'ALL';
+
+  const activeCalendarSummaryLabel = useMemo(() => {
+    if (selectedDate) return formatFullDayDate(selectedDate);
+    if (dateRangeFrom && dateRangeTo) {
+      return dateRangeFrom === dateRangeTo
+        ? formatFullDayDate(dateRangeFrom)
+        : `${formatFullDayDate(dateRangeFrom)} – ${formatFullDayDate(dateRangeTo)}`;
+    }
+    if (dateRangeFrom) return `From ${formatFullDayDate(dateRangeFrom)}`;
+    if (selectedMonth !== 'ALL') return formatMonthName(selectedMonth);
+    return 'All Months & Dates';
+  }, [selectedDate, dateRangeFrom, dateRangeTo, selectedMonth]);
+
+  const clearAllDateFilters = () => {
+    setSelectedDate('');
+    setDateRangeFrom('');
+    setDateRangeTo('');
+    setSelectedMonth('ALL');
+  };
+
+  const selectWholeMonth = (ymValue: string) => {
+    setSelectedDate('');
+    setDateRangeFrom('');
+    setDateRangeTo('');
+    setSelectedMonth(ymValue);
+    if (ymValue === 'THIS_MONTH') {
+      setCalendarViewYear(now.getFullYear());
+      setCalendarViewMonth(now.getMonth());
+    } else if (ymValue === 'LAST_MONTH') {
+      setCalendarViewYear(lastMonthDate.getFullYear());
+      setCalendarViewMonth(lastMonthDate.getMonth());
+    } else if (/^\d{4}-\d{2}$/.test(ymValue)) {
+      const [y, m] = ymValue.split('-').map(Number);
+      setCalendarViewYear(y);
+      setCalendarViewMonth(m - 1);
+    }
+  };
+
+  const handleCalendarDayClick = (ymd: string) => {
+    const parts = ymd.split('-').map(Number);
+    if (parts.length === 3 && !parts.some(isNaN)) {
+      setCalendarViewYear(parts[0]);
+      setCalendarViewMonth(parts[1] - 1);
+    }
+
+    if (calendarMode === 'range') {
+      setSelectedDate('');
+      setSelectedMonth('ALL');
+      if (!dateRangeFrom || (dateRangeFrom && dateRangeTo)) {
+        setDateRangeFrom(ymd);
+        setDateRangeTo('');
+      } else if (ymd < dateRangeFrom) {
+        setDateRangeTo(dateRangeFrom);
+        setDateRangeFrom(ymd);
+      } else {
+        setDateRangeTo(ymd);
+      }
+      return;
+    }
+
+    setDateRangeFrom('');
+    setDateRangeTo('');
+    setSelectedMonth('ALL');
+    setCalendarMode('date');
+    setSelectedDate((prev) => (prev === ymd ? '' : ymd));
+  };
+
+  const handlePrevCalendarMonth = () => {
+    const nextYear = calendarViewMonth === 0 ? calendarViewYear - 1 : calendarViewYear;
+    const nextMonth = calendarViewMonth === 0 ? 11 : calendarViewMonth - 1;
+    setCalendarViewYear(nextYear);
+    setCalendarViewMonth(nextMonth);
+    if (calendarMode === 'month') {
+      selectWholeMonth(`${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`);
+    }
+  };
+
+  const handleNextCalendarMonth = () => {
+    const nextYear = calendarViewMonth === 11 ? calendarViewYear + 1 : calendarViewYear;
+    const nextMonth = calendarViewMonth === 11 ? 0 : calendarViewMonth + 1;
+    setCalendarViewYear(nextYear);
+    setCalendarViewMonth(nextMonth);
+    if (calendarMode === 'month') {
+      selectWholeMonth(`${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`);
+    }
+  };
+
+  const projectDateCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    projects.forEach((p) => {
+      const ymd = getProjectOrderYmd(p);
+      if (ymd) counts[ymd] = (counts[ymd] || 0) + 1;
+    });
+    return counts;
+  }, [projects]);
+
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    projects.forEach((p) => {
+      const ymd = getProjectOrderYmd(p);
+      if (ymd && ymd.length >= 7) set.add(ymd.slice(0, 7));
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [projects]);
+
+  const calendarGridCells = useMemo(() => {
+    const firstDayOfWeek = new Date(calendarViewYear, calendarViewMonth, 1).getDay();
+    const daysInMonth = new Date(calendarViewYear, calendarViewMonth + 1, 0).getDate();
+    const daysInPrevMonth = new Date(calendarViewYear, calendarViewMonth, 0).getDate();
+    const cells: Array<{
+      ymd: string;
+      dayNum: number;
+      inCurrentMonth: boolean;
+      weekdayIdx: number;
+    }> = [];
+
+    for (let i = firstDayOfWeek - 1; i >= 0; i--) {
+      const prevDay = daysInPrevMonth - i;
+      const d = new Date(calendarViewYear, calendarViewMonth - 1, prevDay);
+      cells.push({
+        ymd: toYmd(d.getFullYear(), d.getMonth(), d.getDate()),
+        dayNum: prevDay,
+        inCurrentMonth: false,
+        weekdayIdx: d.getDay(),
+      });
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(calendarViewYear, calendarViewMonth, day);
+      cells.push({
+        ymd: toYmd(calendarViewYear, calendarViewMonth, day),
+        dayNum: day,
+        inCurrentMonth: true,
+        weekdayIdx: d.getDay(),
+      });
+    }
+
+    const remaining = cells.length % 7 === 0 ? 0 : 7 - (cells.length % 7);
+    for (let nextDay = 1; nextDay <= remaining; nextDay++) {
+      const d = new Date(calendarViewYear, calendarViewMonth + 1, nextDay);
+      cells.push({
+        ymd: toYmd(d.getFullYear(), d.getMonth(), d.getDate()),
+        dayNum: nextDay,
+        inCurrentMonth: false,
+        weekdayIdx: d.getDay(),
+      });
+    }
+
+    return cells;
+  }, [calendarViewYear, calendarViewMonth]);
+
+  const activeMonthYmForHighlight = useMemo(() => {
+    if (selectedDate || dateRangeFrom || dateRangeTo) return '';
+    if (selectedMonth === 'THIS_MONTH') return currentYm;
+    if (selectedMonth === 'LAST_MONTH') return lastYm;
+    if (/^\d{4}-\d{2}$/.test(selectedMonth)) return selectedMonth;
+    return '';
+  }, [selectedMonth, selectedDate, dateRangeFrom, dateRangeTo, currentYm, lastYm]);
+
+  const calendarYearOptions = useMemo(() => {
+    const baseYear = now.getFullYear();
+    const set = new Set<number>([baseYear - 2, baseYear - 1, baseYear, baseYear + 1, baseYear + 2, calendarViewYear]);
+    availableMonths.forEach((ym) => {
+      const y = parseInt(ym.split('-')[0], 10);
+      if (!isNaN(y)) set.add(y);
+    });
+    return Array.from(set).sort((a, b) => b - a);
+  }, [availableMonths, calendarViewYear]);
+
+  useEffect(() => {
+    if (!isCalendarOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inContainer = calendarContainerRef.current?.contains(target);
+      const inQuickToggle = calendarQuickToggleRef.current?.contains(target);
+      if (!inContainer && !inQuickToggle) {
+        setIsCalendarOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isCalendarOpen]);
 
   // User role
   const [currentUser, setCurrentUser] = useState<any>(null);
@@ -109,6 +392,7 @@ export default function ProjectsPage() {
   const [newProject, setNewProject] = useState({
     customerId: '',
     projectName: '',
+    orderDate: todayYmd,
     siteAddress: '',
     liftModel: 'AE 01 - Hydralic Home Series',
     liftType: 'Home Lift',
@@ -142,11 +426,21 @@ export default function ProjectsPage() {
   const handleExportExcel = async () => {
     try {
       setExporting(true);
-      const blob = await api.exportProjectsExcel({
+      const exportParams: any = {
         search: search || undefined,
         status: statusFilter || undefined,
         paymentStatus: paymentFilter || undefined,
-      });
+      };
+      if (selectedDate) {
+        exportParams.fromDate = selectedDate;
+        exportParams.toDate = selectedDate;
+      } else if (dateRangeFrom || dateRangeTo) {
+        if (dateRangeFrom) exportParams.fromDate = dateRangeFrom;
+        if (dateRangeTo) exportParams.toDate = dateRangeTo;
+      } else if (selectedMonth !== 'ALL') {
+        exportParams.month = selectedMonth;
+      }
+      const blob = await api.exportProjectsExcel(exportParams);
 
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -208,8 +502,31 @@ export default function ProjectsPage() {
 
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return projects;
+    const targetMonthYm =
+      selectedMonth === 'THIS_MONTH'
+        ? currentYm
+        : selectedMonth === 'LAST_MONTH'
+        ? lastYm
+        : /^\d{4}-\d{2}$/.test(selectedMonth)
+        ? selectedMonth
+        : '';
+
     return projects.filter((p) => {
+      // 1. Calendar / Month filter based on project Order Date (fallback createdAt)
+      if (selectedDate || dateRangeFrom || dateRangeTo || targetMonthYm) {
+        const orderYmd = getProjectOrderYmd(p);
+        if (!orderYmd) return false;
+        if (selectedDate) {
+          if (orderYmd !== selectedDate) return false;
+        } else if (dateRangeFrom || dateRangeTo) {
+          if (dateRangeFrom && orderYmd < dateRangeFrom) return false;
+          if (dateRangeTo && orderYmd > dateRangeTo) return false;
+        } else if (targetMonthYm) {
+          if (orderYmd.slice(0, 7) !== targetMonthYm) return false;
+        }
+      }
+
+      if (!q) return true;
       const customer = p.customerId || {};
       const customerName = String(customer.fullName || customer.name || p.customerName || '').toLowerCase();
       const customerCode = String(customer.customerId || p.customerCode || '').toLowerCase();
@@ -235,7 +552,12 @@ export default function ProjectsPage() {
         whatsappGroup.includes(q)
       );
     });
-  }, [projects, search]);
+  }, [projects, search, selectedDate, dateRangeFrom, dateRangeTo, selectedMonth, currentYm, lastYm]);
+
+  const filteredTotalOrderValue = useMemo(
+    () => filteredProjects.reduce((sum, p) => sum + Number(p.orderValue || 0), 0),
+    [filteredProjects]
+  );
 
   const calcTotalAmount = (liftWithGst: string | number, shaftWithGst: string | number, shaftModel: string) => {
     const lift = Number(liftWithGst || 0);
@@ -262,12 +584,18 @@ export default function ProjectsPage() {
 
       const computedOrderValue = computedLiftAmount + computedShaftAmount;
 
-      const defaultDelivery = new Date();
+      const baseOrderDate = newProject.orderDate ? new Date(`${newProject.orderDate}T12:00:00`) : new Date();
+      const defaultDelivery = new Date(isNaN(baseOrderDate.getTime()) ? Date.now() : baseOrderDate.getTime());
       defaultDelivery.setDate(defaultDelivery.getDate() + 120);
-      const formattedDefaultDelivery = defaultDelivery.toISOString().split('T')[0];
+      const formattedDefaultDelivery = toYmd(
+        defaultDelivery.getFullYear(),
+        defaultDelivery.getMonth(),
+        defaultDelivery.getDate()
+      );
 
       await api.createProject({ 
         ...newProject, 
+        orderDate: newProject.orderDate || undefined,
         expectedDeliveryDate: newProject.expectedDeliveryDate || formattedDefaultDelivery,
         dispatchMaterialsPercent: isCrm ? '0' : newProject.dispatchMaterialsPercent,
         afterInstallationPercent: isCrm ? '0' : newProject.afterInstallationPercent,
@@ -285,6 +613,7 @@ export default function ProjectsPage() {
       setNewProject({
         customerId: '',
         projectName: '',
+        orderDate: todayYmd,
         siteAddress: '',
         liftModel: 'AE 01 - Hydralic Home Series',
         liftType: 'Home Lift',
@@ -390,54 +719,446 @@ export default function ProjectsPage() {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row gap-3">
-        <form onSubmit={handleSearchSubmit} className="flex-1 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            placeholder="Search by customer name, project name, code (ALP-001), phone, site address..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-8 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-              title="Clear search"
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+        <div className="flex flex-col lg:flex-row gap-3">
+          <form onSubmit={handleSearchSubmit} className="flex-1 relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              placeholder="Search by customer name, project name, code (ALP-001), phone, site address..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-8 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                title="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </form>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none bg-white text-slate-700 font-medium"
             >
-              <X className="w-3.5 h-3.5" />
+              <option value="">Active Execution Stages (Pre-Handover)</option>
+              {STAGES_ORDER.filter((s) => s.key !== 'TESTING' && s.key !== 'COMPLETED').map((stage) => (
+                <option key={stage.key} value={stage.key}>
+                  {stage.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={paymentFilter}
+              onChange={(e) => setPaymentFilter(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none bg-white text-slate-700"
+            >
+              <option value="">All Payments</option>
+              <option value="ADVANCE_PAID">30% Advance Paid</option>
+              <option value="PARTIAL_PAID">Partially Paid</option>
+              <option value="FULLY_PAID">Fully Paid</option>
+            </select>
+
+            {/* Interactive Calendar Filter Trigger (Month, Day & Date — BDM Pipeline format) */}
+            <div className="relative" ref={calendarContainerRef}>
+              <button
+                type="button"
+                onClick={() => setIsCalendarOpen((prev) => !prev)}
+                className={`w-full lg:w-auto flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  hasDateFilterActive
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-950/20'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-400 hover:text-indigo-700'
+                }`}
+                title="Open Calendar Filter (Month, Day & Date)"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Calendar className={`w-3.5 h-3.5 shrink-0 ${hasDateFilterActive ? 'text-indigo-100' : 'text-indigo-600'}`} />
+                  <span className="whitespace-nowrap">{activeCalendarSummaryLabel}</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    hasDateFilterActive ? 'text-indigo-100' : 'text-slate-400'
+                  } ${isCalendarOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {/* Calendar Popover showing Month, Day (Sun-Sat), and Date (1-31) */}
+              {isCalendarOpen && (
+                <div className="absolute left-0 lg:left-auto lg:right-0 top-full mt-2 z-50 w-[330px] sm:w-[360px] max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-slate-900/20 p-4 space-y-3.5 animate-fade-in">
+                  {/* Calendar Top Header & Mode Switcher */}
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-indigo-600" />
+                      <span className="text-xs font-black text-slate-900 tracking-tight">
+                        Calendar Filter
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[10px] font-bold">
+                      {[
+                        { id: 'date', label: 'Day / Date' },
+                        { id: 'month', label: 'Month' },
+                        { id: 'range', label: 'Range' },
+                      ].map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => {
+                            const nextMode = mode.id as 'date' | 'month' | 'range';
+                            setCalendarMode(nextMode);
+                            if (nextMode === 'month') {
+                              selectWholeMonth(
+                                `${calendarViewYear}-${String(calendarViewMonth + 1).padStart(2, '0')}`
+                              );
+                            }
+                          }}
+                          className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
+                            calendarMode === mode.id
+                              ? 'bg-indigo-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Month & Year Navigation Controls */}
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePrevCalendarMonth}
+                      className="p-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+                      title="Previous Month"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    <div className="flex items-center gap-1.5 flex-1 justify-center">
+                      <select
+                        value={calendarViewMonth}
+                        onChange={(e) => {
+                          const mIdx = Number(e.target.value);
+                          setCalendarViewMonth(mIdx);
+                          if (calendarMode === 'month') {
+                            selectWholeMonth(`${calendarViewYear}-${String(mIdx + 1).padStart(2, '0')}`);
+                          }
+                        }}
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                      >
+                        {MONTH_NAMES.map((mName, idx) => (
+                          <option key={mName} value={idx}>
+                            {mName}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={calendarViewYear}
+                        onChange={(e) => {
+                          const yr = Number(e.target.value);
+                          setCalendarViewYear(yr);
+                          if (calendarMode === 'month') {
+                            selectWholeMonth(`${yr}-${String(calendarViewMonth + 1).padStart(2, '0')}`);
+                          }
+                        }}
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                      >
+                        {calendarYearOptions.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleNextCalendarMonth}
+                      className="p-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+                      title="Next Month"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Weekday (Day) Column Headers */}
+                  <div className="grid grid-cols-7 gap-1 text-center">
+                    {WEEKDAY_NAMES.map((wd, idx) => (
+                      <div
+                        key={wd}
+                        className={`text-[10px] font-extrabold uppercase tracking-wider py-1 ${
+                          idx === 0 || idx === 6 ? 'text-amber-600' : 'text-slate-500'
+                        }`}
+                      >
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Calendar Dates Grid (1..31) */}
+                  <div className="grid grid-cols-7 gap-1">
+                    {calendarGridCells.map((cell) => {
+                      const count = projectDateCounts[cell.ymd] || 0;
+                      const isToday = cell.ymd === todayYmd;
+                      const isSelectedSingle = selectedDate === cell.ymd;
+                      const isRangeStart = Boolean(dateRangeFrom) && cell.ymd === dateRangeFrom;
+                      const isRangeEnd = Boolean(dateRangeTo) && cell.ymd === dateRangeTo;
+                      const isInRange =
+                        Boolean(dateRangeFrom && dateRangeTo) &&
+                        cell.ymd > dateRangeFrom &&
+                        cell.ymd < dateRangeTo;
+                      const cellYm = cell.ymd.slice(0, 7);
+                      const isInSelectedMonth =
+                        Boolean(activeMonthYmForHighlight) && cell.inCurrentMonth && cellYm === activeMonthYmForHighlight;
+
+                      return (
+                        <button
+                          key={cell.ymd}
+                          type="button"
+                          onClick={() => handleCalendarDayClick(cell.ymd)}
+                          title={`${formatLongDayDate(cell.ymd)}${count > 0 ? ` — ${count} project(s)` : ''}`}
+                          className={`relative h-9 rounded-xl flex flex-col items-center justify-center text-xs font-bold transition-all cursor-pointer ${
+                            isSelectedSingle || isRangeStart || isRangeEnd
+                              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/30 ring-2 ring-indigo-300'
+                              : isInRange
+                              ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                              : isInSelectedMonth
+                              ? 'bg-indigo-50 text-indigo-900 border border-indigo-200/80 hover:bg-indigo-600 hover:text-white'
+                              : cell.inCurrentMonth
+                              ? 'bg-slate-50 text-slate-800 hover:bg-slate-100 border border-slate-200/70'
+                              : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'
+                          } ${isToday && !isSelectedSingle && !isRangeStart && !isRangeEnd ? 'ring-1 ring-emerald-500' : ''}`}
+                        >
+                          <span className="leading-none">{cell.dayNum}</span>
+                          {count > 0 && (
+                            <span
+                              className={`mt-0.5 text-[8px] leading-none font-black px-1 rounded-full ${
+                                isSelectedSingle || isRangeStart || isRangeEnd
+                                  ? 'bg-white/25 text-white'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Active Selection Info (Shows Month, Day & Date) */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] flex items-center justify-between gap-2">
+                    <div className="truncate">
+                      <span className="text-slate-500 mr-1">Selected:</span>
+                      <strong className="text-indigo-800 font-bold">
+                        {selectedDate
+                          ? formatLongDayDate(selectedDate)
+                          : dateRangeFrom && dateRangeTo
+                          ? `${formatFullDayDate(dateRangeFrom)} → ${formatFullDayDate(dateRangeTo)}`
+                          : dateRangeFrom
+                          ? `${formatFullDayDate(dateRangeFrom)} → Pick end date`
+                          : selectedMonth !== 'ALL'
+                          ? `${formatMonthName(selectedMonth)} (Full Month)`
+                          : 'All Months & Dates'}
+                      </strong>
+                    </div>
+                    {hasDateFilterActive && (
+                      <button
+                        type="button"
+                        onClick={clearAllDateFilters}
+                        className="text-rose-600 hover:text-rose-700 font-bold shrink-0 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quick Shortcuts Footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarMode('date');
+                          setCalendarViewYear(now.getFullYear());
+                          setCalendarViewMonth(now.getMonth());
+                          setDateRangeFrom('');
+                          setDateRangeTo('');
+                          setSelectedMonth('ALL');
+                          setSelectedDate(todayYmd);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold cursor-pointer"
+                      >
+                        Today
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarMode('month');
+                          selectWholeMonth(
+                            `${calendarViewYear}-${String(calendarViewMonth + 1).padStart(2, '0')}`
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold cursor-pointer"
+                      >
+                        Full {MONTH_NAMES[calendarViewMonth].slice(0, 3)} {calendarViewYear}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearAllDateFilters}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                      >
+                        All Dates
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsCalendarOpen(false)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Month & Calendar Quick Pills */}
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 text-xs">
+          <span className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider mr-1 flex items-center gap-1">
+            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+            Calendar / Month:
+          </span>
+          <button
+            type="button"
+            onClick={clearAllDateFilters}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              !hasDateFilterActive
+                ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/20'
+                : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            All Dates
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCalendarMode('date');
+              setCalendarViewYear(now.getFullYear());
+              setCalendarViewMonth(now.getMonth());
+              setDateRangeFrom('');
+              setDateRangeTo('');
+              setSelectedMonth('ALL');
+              setSelectedDate(todayYmd);
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+              selectedDate === todayYmd
+                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/20'
+                : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full animate-pulse ${selectedDate === todayYmd ? 'bg-emerald-200' : 'bg-emerald-500'}`}></span>
+            Today ({formatFullDayDate(todayYmd)})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCalendarMode('month');
+              selectWholeMonth('THIS_MONTH');
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              !selectedDate && !dateRangeFrom && (selectedMonth === 'THIS_MONTH' || selectedMonth === currentYm)
+                ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/20'
+                : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            This Month ({currentMonthLabel})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCalendarMode('month');
+              selectWholeMonth('LAST_MONTH');
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              !selectedDate && !dateRangeFrom && (selectedMonth === 'LAST_MONTH' || selectedMonth === lastYm)
+                ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/20'
+                : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            Last Month ({lastMonthLabel})
+          </button>
+
+          {/* Open Interactive Calendar Button */}
+          <div className="flex items-center gap-1.5 sm:ml-auto">
+            <button
+              ref={calendarQuickToggleRef}
+              type="button"
+              onClick={() => setIsCalendarOpen((prev) => !prev)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+              <span>{isCalendarOpen ? 'Hide Calendar' : 'Open Calendar (Month / Day / Date)'}</span>
             </button>
-          )}
-        </form>
-
-        <div className="flex items-center gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none bg-white text-slate-700 font-medium"
-          >
-            <option value="">Active Execution Stages (Pre-Handover)</option>
-            {STAGES_ORDER.filter((s) => s.key !== 'TESTING' && s.key !== 'COMPLETED').map((stage) => (
-              <option key={stage.key} value={stage.key}>
-                {stage.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={paymentFilter}
-            onChange={(e) => setPaymentFilter(e.target.value)}
-            className="px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none bg-white text-slate-700"
-          >
-            <option value="">All Payments</option>
-            <option value="ADVANCE_PAID">30% Advance Paid</option>
-            <option value="PARTIAL_PAID">Partially Paid</option>
-            <option value="FULLY_PAID">Fully Paid</option>
-          </select>
+            {hasDateFilterActive && (
+              <button
+                type="button"
+                onClick={clearAllDateFilters}
+                className="px-2 py-1.5 text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 border border-rose-200 rounded-xl transition-colors cursor-pointer"
+                title="Clear calendar filter"
+              >
+                ✕ Clear
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Active Calendar / Month Filter Badge Banner */}
+      {hasDateFilterActive && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 bg-gradient-to-r from-indigo-50 via-sky-50 to-indigo-50 border border-indigo-200/90 rounded-2xl text-xs shadow-sm">
+          <div className="flex items-center gap-2.5 text-indigo-900">
+            <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <div>
+              <span>
+                Calendar Filter (Order Date):{' '}
+                <strong className="text-slate-900 font-black">
+                  {selectedDate
+                    ? formatLongDayDate(selectedDate)
+                    : dateRangeFrom && dateRangeTo
+                    ? `${formatFullDayDate(dateRangeFrom)} – ${formatFullDayDate(dateRangeTo)}`
+                    : dateRangeFrom
+                    ? `From ${formatFullDayDate(dateRangeFrom)}`
+                    : formatMonthName(selectedMonth)}
+                </strong>
+              </span>
+              <span className="text-slate-600 text-[11px] ml-2">
+                ({filteredProjects.length} {filteredProjects.length === 1 ? 'Project' : 'Projects'} • Order Value: ₹{filteredTotalOrderValue.toLocaleString('en-IN')})
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={clearAllDateFilters}
+            className="px-3 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold border border-indigo-200 transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            ✕ Reset Filter
+          </button>
+        </div>
+      )}
 
       {/* Projects Table / Cards */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
@@ -455,6 +1176,7 @@ export default function ProjectsPage() {
                 <tr>
                   <th className="py-3 px-4 font-bold">Project / Code</th>
                   <th className="py-3 px-4 font-bold">Customer</th>
+                  <th className="py-3 px-4 font-bold">Order Date</th>
                   <th className="py-3 px-4 font-bold">Stage</th>
                   <th className="py-3 px-4 font-bold">Payment</th>
                   {isLogisticsOrInspector ? (
@@ -485,6 +1207,21 @@ export default function ProjectsPage() {
                       <td className="py-4 px-4">
                         <span className="font-semibold text-slate-800 block">{customer.fullName || 'Client'}</span>
                         <span className="text-[10px] text-slate-400">{customer.phoneNumber}</span>
+                      </td>
+
+                      <td className="py-4 px-4 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5 text-slate-700 font-semibold text-xs">
+                          <Calendar className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                          <span>{formatShortOrderDate(getProjectOrderYmd(p))}</span>
+                        </div>
+                        {p.quotationOfferNo && (
+                          <span
+                            className="block text-[9.5px] text-indigo-600 font-mono mt-0.5 truncate max-w-[130px]"
+                            title={`From Quotation ${p.quotationOfferNo}`}
+                          >
+                            {p.quotationOfferNo}
+                          </span>
+                        )}
                       </td>
 
                       <td className="py-4 px-4">
@@ -729,19 +1466,33 @@ export default function ProjectsPage() {
                 </div>
               </div>
 
-              {/* Site Address */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Site Address: *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newProject.siteAddress}
-                  onChange={(e) => setNewProject({ ...newProject, siteAddress: e.target.value })}
-                  placeholder="e.g. Plot 42, Palm Meadows, Whitefield, Bengaluru"
-                  className="w-full p-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:outline-none"
-                />
+              {/* Site Address & Order Date */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Site Address: *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newProject.siteAddress}
+                    onChange={(e) => setNewProject({ ...newProject, siteAddress: e.target.value })}
+                    placeholder="e.g. Plot 42, Palm Meadows, Whitefield, Bengaluru"
+                    className="w-full p-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Order Date:</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={newProject.orderDate}
+                    onChange={(e) => setNewProject({ ...newProject, orderDate: e.target.value })}
+                    className="w-full p-2.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white font-medium"
+                  />
+                </div>
               </div>
 
               {/* Lift & Shaft Info */}

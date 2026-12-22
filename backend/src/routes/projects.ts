@@ -572,6 +572,96 @@ projectRouter.post('/import-excel', excelUpload.single('file'), async (req: Auth
   }
 });
 
+function parseProjectInputDate(raw?: any): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date && !isNaN(raw.getTime())) return raw;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const ymd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (ymd) {
+    const d = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10), 12, 0, 0, 0);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+  if (dmy) {
+    let yr = parseInt(dmy[3], 10);
+    if (yr < 100) yr += 2000;
+    const d = new Date(yr, parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10), 12, 0, 0, 0);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const parsed = new Date(s);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function resolveProjectDateRange(queryParams: any): { start: Date; end: Date } | null {
+  const { month, year, fromDate, toDate } = queryParams || {};
+  const now = new Date();
+  const parseBoundary = (raw: string, isEndOfDay: boolean): Date | null => {
+    const s = String(raw || '').trim();
+    const ymdMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (ymdMatch) {
+      const y = parseInt(ymdMatch[1], 10);
+      const m = parseInt(ymdMatch[2], 10) - 1;
+      const d = parseInt(ymdMatch[3], 10);
+      return isEndOfDay ? new Date(y, m, d, 23, 59, 59, 999) : new Date(y, m, d, 0, 0, 0, 0);
+    }
+    const parsed = new Date(s);
+    if (isNaN(parsed.getTime())) return null;
+    if (isEndOfDay) parsed.setHours(23, 59, 59, 999);
+    else parsed.setHours(0, 0, 0, 0);
+    return parsed;
+  };
+
+  if (fromDate || toDate) {
+    const start = (fromDate && parseBoundary(String(fromDate), false)) || new Date(0);
+    const end = (toDate && parseBoundary(String(toDate), true)) || new Date(2100, 0, 1, 23, 59, 59, 999);
+    return { start, end };
+  }
+  if (month && month !== 'ALL') {
+    const mStr = String(month).trim();
+    if (mStr === 'THIS_MONTH' || mStr === 'current') {
+      const y = now.getFullYear();
+      const m = now.getMonth();
+      return { start: new Date(y, m, 1, 0, 0, 0, 0), end: new Date(y, m + 1, 0, 23, 59, 59, 999) };
+    }
+    if (mStr === 'LAST_MONTH' || mStr === 'previous') {
+      const y = now.getFullYear();
+      const m = now.getMonth() - 1;
+      return { start: new Date(y, m, 1, 0, 0, 0, 0), end: new Date(y, m + 1, 0, 23, 59, 59, 999) };
+    }
+    if (/^\d{4}-\d{1,2}$/.test(mStr)) {
+      const [yStr, mVal] = mStr.split('-');
+      const y = parseInt(yStr, 10);
+      const m = parseInt(mVal, 10) - 1;
+      return { start: new Date(y, m, 1, 0, 0, 0, 0), end: new Date(y, m + 1, 0, 23, 59, 59, 999) };
+    }
+    if (!isNaN(Number(mStr)) && Number(mStr) >= 1 && Number(mStr) <= 12) {
+      const m = Number(mStr) - 1;
+      const y = year ? Number(year) : now.getFullYear();
+      return { start: new Date(y, m, 1, 0, 0, 0, 0), end: new Date(y, m + 1, 0, 23, 59, 59, 999) };
+    }
+  }
+  if (year && year !== 'ALL' && !isNaN(Number(year))) {
+    const y = Number(year);
+    return { start: new Date(y, 0, 1, 0, 0, 0, 0), end: new Date(y, 11, 31, 23, 59, 59, 999) };
+  }
+  return null;
+}
+
+function buildOrderDateRangeClause(dateRange: { start: Date; end: Date }): Record<string, any> {
+  return {
+    $or: [
+      { orderDate: { $gte: dateRange.start, $lte: dateRange.end } },
+      {
+        $and: [
+          { $or: [{ orderDate: { $exists: false } }, { orderDate: null }] },
+          { createdAt: { $gte: dateRange.start, $lte: dateRange.end } },
+        ],
+      },
+    ],
+  };
+}
+
 /**
  * GET /api/projects
  */
@@ -653,6 +743,11 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
         query.assignedEmployee = employee;
       }
 
+      const projectDateRange = resolveProjectDateRange(req.query);
+      if (projectDateRange) {
+        andConditions.push(buildOrderDateRangeClause(projectDateRange));
+      }
+
       if (updateDue === 'today') {
         const endOfDay = new Date();
         endOfDay.setHours(23, 59, 59, 999);
@@ -720,7 +815,7 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
           ],
         })
           .select(
-            'offerNo stage status customerName customerPhone createdProjectId createdProjectCode createdCustomerId createdCustomerCode data.warranty data.motorWarranty data.manufacturingWarranty data.freeMaintenance'
+            'offerNo stage status customerName customerPhone createdAt createdProjectId createdProjectCode createdCustomerId createdCustomerCode data.offerDate data.clientSignDate data.alphaSignDate data.warranty data.motorWarranty data.manufacturingWarranty data.freeMaintenance'
           )
           .sort({ stage: -1, updatedAt: -1 })
           .batchSize(1000)
@@ -774,8 +869,30 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
               'Lifetime- MOTOR WARRANTY, 5 years - manufacturing warranty + 1 Years Free Maintenance'
             : undefined);
 
+        const isLinkedQuotationProject = Boolean(
+          p.quotationOfferNo ||
+            (matchedQuote &&
+              ((projIdStr && String(matchedQuote.createdProjectId || '') === projIdStr) ||
+                (projCodeStr && String(matchedQuote.createdProjectCode || '').toUpperCase() === projCodeStr)))
+        );
+        const quotationOrderDate = matchedQuote
+          ? parseProjectInputDate(qData.offerDate) ||
+            parseProjectInputDate(qData.clientSignDate) ||
+            parseProjectInputDate(qData.alphaSignDate) ||
+            matchedQuote.createdAt
+          : undefined;
+        const isDefaultOrderDate =
+          !p.orderDate ||
+          (p.createdAt &&
+            Math.abs(new Date(p.orderDate).getTime() - new Date(p.createdAt).getTime()) < 5000);
+        const resolvedOrderDate =
+          isLinkedQuotationProject && isDefaultOrderDate && quotationOrderDate
+            ? quotationOrderDate
+            : p.orderDate || quotationOrderDate || p.createdAt;
+
         return {
           ...p,
+          orderDate: resolvedOrderDate,
           customerId: custObj,
           amcWarranty: resolvedWarranty,
           motorWarranty: p.motorWarranty || (matchedQuote ? qData.motorWarranty || 'Lifetime' : undefined),
@@ -831,6 +948,7 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
       readinessNotificationPercent = 20,
       dispatchMaterialsPercent = 5,
       afterInstallationPercent = 5,
+      orderDate,
       expectedDeliveryDate,
       assignedEmployee,
       projectManager,
@@ -875,6 +993,7 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
 
     // Next update date defaulted to frequency days from now
     const nextUpdate = calculateNextUpdateDate(Number(updateFrequencyDays), new Date());
+    const resolvedOrderDate = parseProjectInputDate(orderDate) || new Date();
 
     const newProject = await Project.create({
       projectId,
@@ -903,9 +1022,9 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
       totalPaid: 0,
       balanceAmount: numOrderValue,
       paymentStatus: 'PENDING',
-      orderDate: new Date(),
-      expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : (() => {
-        const d = new Date();
+      orderDate: resolvedOrderDate,
+      expectedDeliveryDate: expectedDeliveryDate ? (parseProjectInputDate(expectedDeliveryDate) || new Date(expectedDeliveryDate)) : (() => {
+        const d = new Date(resolvedOrderDate);
         d.setDate(d.getDate() + 120);
         return d;
       })(),
@@ -1100,6 +1219,11 @@ projectRouter.get('/export-excel', async (req: AuthRequest, res: Response) => {
 
     if (employee && typeof employee === 'string') {
       query.assignedEmployee = employee;
+    }
+
+    const exportDateRange = resolveProjectDateRange(req.query);
+    if (exportDateRange) {
+      andConditions.push(buildOrderDateRangeClause(exportDateRange));
     }
 
     if (search && typeof search === 'string' && search.trim()) {
@@ -1749,6 +1873,32 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
 
     await ensureProjectCustomerPopulated(project);
 
+    const isDefaultProjectOrderDate =
+      !project.orderDate ||
+      (project.createdAt &&
+        Math.abs(new Date(project.orderDate).getTime() - new Date(project.createdAt).getTime()) < 5000);
+
+    if (isDefaultProjectOrderDate) {
+      const quoteLookupOr: any[] = [{ createdProjectId: project._id }];
+      if (project.quotationOfferNo) quoteLookupOr.push({ offerNo: project.quotationOfferNo });
+      if (project.projectId) quoteLookupOr.push({ createdProjectCode: project.projectId });
+      const linkedQuote: any = await Quotation.findOne({ $or: quoteLookupOr })
+        .select('createdAt data.offerDate data.clientSignDate data.alphaSignDate')
+        .sort({ stage: -1, updatedAt: -1 })
+        .lean();
+      const linkedQData = linkedQuote?.data || {};
+      const resolvedFallbackOrderDate =
+        parseProjectInputDate(linkedQData.offerDate) ||
+        parseProjectInputDate(linkedQData.clientSignDate) ||
+        parseProjectInputDate(linkedQData.alphaSignDate) ||
+        linkedQuote?.createdAt ||
+        project.orderDate ||
+        project.createdAt;
+      if (resolvedFallbackOrderDate) {
+        project.orderDate = resolvedFallbackOrderDate;
+      }
+    }
+
     if (autoFillExecutedDatesForCompletedStages(project)) {
       project.save().catch(() => { });
     }
@@ -1825,6 +1975,7 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       autoWelcomeEnabled,
       liftDiscountAmount: _ignoredLiftDiscount,
       shaftDiscountAmount: _ignoredShaftDiscount,
+      orderDate: incomingOrderDate,
       ...restBody
     } = req.body;
     const rawIncomingCustId =
@@ -1841,6 +1992,13 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     }
 
     Object.assign(project, restBody);
+
+    if (incomingOrderDate !== undefined && incomingOrderDate !== null && String(incomingOrderDate).trim() !== '') {
+      const parsedOrderDate = parseProjectInputDate(incomingOrderDate);
+      if (parsedOrderDate) {
+        project.orderDate = parsedOrderDate;
+      }
+    }
 
     if (typeof req.body.whatsappGroupId === 'string' && /chat\.whatsapp\.com/i.test(req.body.whatsappGroupId.trim())) {
       const cleanInvite = req.body.whatsappGroupId.trim();

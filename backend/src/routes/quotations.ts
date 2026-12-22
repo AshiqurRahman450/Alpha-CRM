@@ -1683,6 +1683,44 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
     const quotationFreeMaint =
       (typeof qData.freeMaintenance === 'string' && qData.freeMaintenance.trim()) || '1 Years';
 
+    const parseQuotationDate = (raw?: any): Date | null => {
+      if (!raw) return null;
+      if (raw instanceof Date && !isNaN(raw.getTime())) return raw;
+      const str = String(raw).trim();
+      if (!str) return null;
+      // Handle DD/MM/YYYY, DD-MM-YYYY, or DD.MM.YYYY (Quotation Offer Date / Signing Date format)
+      const dmyMatch = str.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+      if (dmyMatch) {
+        const d = parseInt(dmyMatch[1], 10);
+        const m = parseInt(dmyMatch[2], 10) - 1;
+        let y = parseInt(dmyMatch[3], 10);
+        if (y < 100) y += 2000;
+        const parsed = new Date(y, m, d, 12, 0, 0, 0);
+        if (!isNaN(parsed.getTime()) && parsed.getDate() === d && parsed.getMonth() === m) {
+          return parsed;
+        }
+      }
+      // Handle ISO YYYY-MM-DD
+      const ymdMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (ymdMatch) {
+        const y = parseInt(ymdMatch[1], 10);
+        const m = parseInt(ymdMatch[2], 10) - 1;
+        const d = parseInt(ymdMatch[3], 10);
+        const parsed = new Date(y, m, d, 12, 0, 0, 0);
+        if (!isNaN(parsed.getTime())) return parsed;
+      }
+      const fallback = new Date(str);
+      return isNaN(fallback.getTime()) ? null : fallback;
+    };
+
+    // Auto-fill Project Order Date from Quotation (Offer Date -> Client Sign Date -> Alpha Sign Date -> Quotation Created/Now)
+    const resolvedQuotationOrderDate =
+      parseQuotationDate(qData.offerDate) ||
+      parseQuotationDate(qData.clientSignDate) ||
+      parseQuotationDate(qData.alphaSignDate) ||
+      parseQuotationDate(quotation.createdAt) ||
+      new Date();
+
     if (!newProject) {
       const advPct = 30;
       const advanceAmount = Math.round((orderValue * advPct) / 100);
@@ -1715,8 +1753,8 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         balanceAmount: orderValue,
         totalPaid: 0,
         paymentStatus: 'PENDING',
-        orderDate: new Date(),
-        expectedDeliveryDate: new Date(Date.now() + approvedDeliveryDays * 24 * 60 * 60 * 1000),
+        orderDate: resolvedQuotationOrderDate,
+        expectedDeliveryDate: new Date(resolvedQuotationOrderDate.getTime() + approvedDeliveryDays * 24 * 60 * 60 * 1000),
         projectStatus: 'PAYMENT_RECEIVED',
         assignedEmployee: targetBdmName || undefined,
         bdmId: targetBdmId || undefined,
@@ -1731,6 +1769,14 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       });
     } else {
       let projectUpdated = false;
+      const isUntouchedDefaultOrderDate =
+        !newProject.orderDate ||
+        (newProject.createdAt &&
+          Math.abs(new Date(newProject.orderDate).getTime() - new Date(newProject.createdAt).getTime()) < 5000);
+      if (isUntouchedDefaultOrderDate && resolvedQuotationOrderDate) {
+        newProject.orderDate = resolvedQuotationOrderDate;
+        projectUpdated = true;
+      }
       if (!newProject.liftBaseAmount && (pricing.elvSpecial > 0 || pricing.elvBase > 0)) {
         newProject.liftBaseAmount = pricing.elvSpecial > 0 ? pricing.elvSpecial : pricing.elvBase;
         newProject.liftDiscountAmount = pricing.elvDiscount;
