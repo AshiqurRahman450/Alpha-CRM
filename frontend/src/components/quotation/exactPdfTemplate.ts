@@ -607,12 +607,13 @@ export function buildPage10BillingShippingHtml(data?: QuotationData): string {
     : 'Unregistered Consumer / Residential Project (B2C)';
   const gstNumber = hasGst ? safeData.gstNumber : 'Not Applicable (Non-GST)';
 
-  const billingAddress =
-    safeData.billingAddress || safeData.siteAddress || 'No. 42, 2nd Avenue, Anna Nagar East, Chennai - 600102, Tamil Nadu';
-  const shippingAddress =
-    (safeData.sameAsBilling !== false
-      ? safeData.billingAddress || safeData.siteAddress
-      : safeData.shippingAddress || safeData.siteAddress) || billingAddress;
+  const rawBilling = (safeData.billingAddress || '').trim();
+  const rawShipping =
+    safeData.sameAsBilling !== false
+      ? rawBilling
+      : (safeData.shippingAddress || '').trim();
+  const billingAddress = rawBilling || 'None';
+  const shippingAddress = rawShipping || 'None';
 
   let html = EXACT_PDF_PAGES_RAW[9] || '';
   if (!html) return '';

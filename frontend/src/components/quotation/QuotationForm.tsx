@@ -1326,7 +1326,7 @@ export default function QuotationForm({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Full Billing Address: <span className="text-rose-500">*</span>
+                  Full Billing Address: <span className="text-[10px] font-normal text-slate-400">(Optional — shows &quot;None&quot; if blank)</span>
                 </label>
                 <textarea
                   rows={2}
@@ -1356,7 +1356,7 @@ export default function QuotationForm({
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-bold text-slate-700 flex items-center gap-1">
                     <Truck className="w-3.5 h-3.5 text-teal-600" />
-                    <span>Shipping / Site Delivery Address:</span> <span className="text-rose-500">*</span>
+                    <span>Shipping / Site Delivery Address:</span> <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
                   </label>
                   <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-teal-700 bg-white hover:bg-teal-50 px-2.5 py-1 rounded-lg border border-teal-300 select-none shadow-2xs">
                     <input
@@ -3930,7 +3930,7 @@ export default function QuotationForm({
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
                   <Building className="w-3.5 h-3.5 text-teal-600" />
-                  <span>Full Billing Address:</span> <span className="text-rose-500">*</span>
+                  <span>Full Billing Address:</span> <span className="text-[10px] font-normal text-slate-400">(Optional — shows &quot;None&quot; if blank)</span>
                 </label>
                 <textarea
                   rows={3}
@@ -3960,7 +3960,7 @@ export default function QuotationForm({
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <Truck className="w-3.5 h-3.5 text-teal-600" />
-                    <span>Shipping / Site Delivery Address:</span> <span className="text-rose-500">*</span>
+                    <span>Shipping / Site Delivery Address:</span> <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
                   </label>
                   <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 px-2.5 py-1 rounded-lg border border-teal-200 select-none shadow-2xs">
                     <input

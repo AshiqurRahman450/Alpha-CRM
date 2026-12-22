@@ -992,8 +992,21 @@ export default function QuotationCreatorPage() {
             }
           }
 
+          const LEGACY_DUMMY_ADDR = 'No. 42, 2nd Avenue, Anna Nagar East, Chennai - 600102, Tamil Nadu';
+          let cleanedLegacyFields = false;
           if (parsed.clientEmail === 'info@rathishelevators.com') {
             parsed.clientEmail = '';
+            cleanedLegacyFields = true;
+          }
+          if (parsed.billingAddress === LEGACY_DUMMY_ADDR) {
+            parsed.billingAddress = '';
+            cleanedLegacyFields = true;
+          }
+          if (parsed.shippingAddress === LEGACY_DUMMY_ADDR) {
+            parsed.shippingAddress = '';
+            cleanedLegacyFields = true;
+          }
+          if (cleanedLegacyFields) {
             try {
               localStorage.setItem('alpha_quotation_draft', JSON.stringify(parsed));
             } catch {}
@@ -1068,6 +1081,8 @@ export default function QuotationCreatorPage() {
           clientSignDate: todayFormatted,
           alphaSignDate: todayFormatted,
           clientEmail: '',
+          billingAddress: '',
+          shippingAddress: '',
           manualPdfEdits: storedInitEdits,
           representativeName: initialLoggedInName || prev.representativeName,
           alphaSignatoryName: initialAlphaSignatory || prev.alphaSignatoryName,
@@ -1185,6 +1200,8 @@ export default function QuotationCreatorPage() {
         projectCity: customer.city || prev.projectCity,
         customerPhone: phone || prev.customerPhone,
         clientEmail: customer.email ? String(customer.email).trim() : (isDifferentCustomer ? '' : prev.clientEmail || ''),
+        billingAddress: isDifferentCustomer ? '' : prev.billingAddress || '',
+        shippingAddress: isDifferentCustomer ? '' : prev.shippingAddress || '',
         siteAddress: customer.address || prev.siteAddress,
         googleMapsLink:
           customer.googleMapsLink ||
