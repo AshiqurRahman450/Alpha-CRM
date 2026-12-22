@@ -69,7 +69,12 @@ export function authorize(...allowedRoles: UserRole[]) {
       return res.status(401).json({ success: false, message: 'Authentication required.' });
     }
 
-    if (!allowedRoles.includes(req.user.role)) {
+    // Technical Manager (Kishore) inherits all CRM permissions while retaining TECHNICAL_MANAGER approvals
+    const isAuthorized =
+      allowedRoles.includes(req.user.role) ||
+      (req.user.role === 'TECHNICAL_MANAGER' && allowedRoles.includes('CRM'));
+
+    if (!isAuthorized) {
       return res.status(403).json({
         success: false,
         message: `Forbidden: User role '${req.user.role}' is not authorized to access this resource. Required: ${allowedRoles.join(', ')}`,

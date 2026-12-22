@@ -61,7 +61,7 @@ export default function ProjectDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [user, setUser] = useState<any>(null);
-  const isCrm = user?.role === 'CRM';
+  const isCrm = user?.role === 'CRM' || user?.role === 'TECHNICAL_MANAGER';
   const isAccountant = user?.role === 'ACCOUNTANT';
   const isLogisticsRole =
     user?.role === 'LOGISTICS' ||

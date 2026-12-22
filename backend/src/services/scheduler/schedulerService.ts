@@ -978,9 +978,9 @@ export async function dispatchSiteVisitWhatsAppReminders(
     const customerLocation = customer?.city || customer?.address || 'Site Address';
     const amtStr = (paidAmount || project.totalPaid || 0).toLocaleString('en-IN');
 
-    // 1. Gather all active CRM & Admin users
+    // 1. Gather all active CRM, Admin & Technical Manager (Kishore) users
     const notifyUsers = await User.find({
-      role: { $in: ['CRM', 'ADMIN'] },
+      role: { $in: ['CRM', 'ADMIN', 'TECHNICAL_MANAGER'] },
       isActive: { $ne: false },
     });
 
@@ -1179,9 +1179,9 @@ export async function triggerAdvancePaymentReminderForCRMAndAdmin(projectId: any
     const customerPhone = customer?.phoneNumber || 'N/A';
     const amtStr = (paidAmount || project.totalPaid || 0).toLocaleString('en-IN');
 
-    // Notify all active CRM and Admin team members
+    // Notify all active CRM, Admin, and Technical Manager (Kishore) team members
     const notifyUsers = await User.find({
-      role: { $in: ['CRM', 'ADMIN'] },
+      role: { $in: ['CRM', 'ADMIN', 'TECHNICAL_MANAGER'] },
       isActive: { $ne: false },
     });
 
@@ -2064,7 +2064,7 @@ export async function checkScheduleDateReminders(force: boolean = false): Promis
     }).select('projectId projectName projectStatus stageDates');
 
     const notifyUsers = await User.find({
-      role: { $in: ['CRM', 'ADMIN'] },
+      role: { $in: ['CRM', 'ADMIN', 'TECHNICAL_MANAGER'] },
       isActive: { $ne: false },
     });
     if (!notifyUsers || notifyUsers.length === 0) return;

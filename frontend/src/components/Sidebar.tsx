@@ -117,7 +117,7 @@ export default function Sidebar() {
             if (user?.role === 'QC') {
               return ['QC Site Report', 'Customers', 'Projects'].includes(item.name);
             }
-            if (user?.role === 'TECHNICAL_LEAD' || user?.role === 'TECHNICAL_MANAGER') {
+            if (user?.role === 'TECHNICAL_LEAD') {
               return ['Dashboard', 'Projects', 'Customers', 'QC Site Report', 'WhatsApp Hub'].includes(item.name);
             }
             if (user?.role === 'BDM') {

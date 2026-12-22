@@ -224,7 +224,7 @@ paymentRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT'), asyn
           };
 
           const adminAndCrmUsers = await User.find({
-            role: { $in: ['ADMIN', 'CRM'] },
+            role: { $in: ['ADMIN', 'CRM', 'TECHNICAL_MANAGER'] },
             isActive: true,
           })
             .select('_id')

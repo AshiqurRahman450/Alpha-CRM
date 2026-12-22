@@ -1295,8 +1295,8 @@ quotationRouter.post('/request-approval', async (req: any, res: Response) => {
     if (notes) quotation.stageNotes = notes;
     await quotation.save();
 
-    // Create Reminder for all active CRM and Admin users
-    const notifyUsers = await User.find({ role: { $in: ['CRM', 'ADMIN'] }, isActive: true });
+    // Create Reminder for all active CRM, Admin, and Technical Manager (Kishore) users
+    const notifyUsers = await User.find({ role: { $in: ['CRM', 'ADMIN', 'TECHNICAL_MANAGER'] }, isActive: true });
     for (const u of notifyUsers) {
       const existing = await Reminder.findOne({
         userId: u._id,
@@ -1474,7 +1474,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       if (req.user.email) quotation.bdmEmail = req.user.email;
       await quotation.save();
 
-      const notifyUsers = await User.find({ role: { $in: ['CRM', 'ADMIN'] }, isActive: true });
+      const notifyUsers = await User.find({ role: { $in: ['CRM', 'ADMIN', 'TECHNICAL_MANAGER'] }, isActive: true });
       for (const u of notifyUsers) {
         const existing = await Reminder.findOne({
           userId: u._id,
@@ -1846,8 +1846,8 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       { status: 'DISMISSED' }
     );
 
-    // 5. Create initial "Next Work" reminder for CRM for this new project
-    const crmUsers = await User.find({ role: { $in: ['CRM', 'ADMIN'] }, isActive: true });
+    // 5. Create initial "Next Work" reminder for CRM, Admin, and Technical Manager (Kishore) for this new project
+    const crmUsers = await User.find({ role: { $in: ['CRM', 'ADMIN', 'TECHNICAL_MANAGER'] }, isActive: true });
     for (const u of crmUsers) {
       const existingWorkRem = await Reminder.findOne({
         userId: u._id,

@@ -217,10 +217,13 @@ reminderRouter.get('/', async (req: AuthRequest, res: Response) => {
   try {
     const { status } = req.query;
 
-    const isCrmOrAdmin = req.user?.role === 'CRM' || req.user?.role === 'ADMIN';
+    const isCrmOrAdmin =
+      req.user?.role === 'CRM' ||
+      req.user?.role === 'ADMIN' ||
+      req.user?.role === 'TECHNICAL_MANAGER';
     const isAdmin = req.user?.role === 'ADMIN' || req.user?.name?.toLowerCase().includes('nithesh');
 
-    // For CRM and Admin, keep active project next-work reminders synchronized in the background
+    // For CRM, Admin, and Technical Manager (Kishore), keep active project next-work reminders synchronized in the background
     if (isCrmOrAdmin && req.user?._id) {
       setImmediate(() => {
         syncProjectNextWorkReminders(req.user?._id).catch(() => {});
@@ -236,7 +239,6 @@ reminderRouter.get('/', async (req: AuthRequest, res: Response) => {
     ];
     if (isCrmOrAdmin) {
       orConditions.push({
-        userId: { $in: [null, undefined] },
         type: { $in: ['QUOTATION_APPROVAL', 'PROJECT_NEXT_WORK'] },
       });
     }
@@ -268,23 +270,23 @@ reminderRouter.get('/', async (req: AuthRequest, res: Response) => {
     const seenProjectNextWork = new Set<string>();
 
     const reminders = rawReminders.filter((rem: any) => {
-      if (rem.type === 'QUOTATION_APPROVAL' && rem.status === 'PENDING') {
-        const quotKey = String(
+      if (rem.type === 'QUOTATION_APPROVAL') {
+        const quotKey = `${rem.status}:${String(
           rem.relatedQuotationId?._id ||
           rem.relatedQuotationId ||
           rem.relatedQuotationOfferNo ||
           rem.customerName ||
           rem._id
-        );
+        )}`;
         if (seenApprovalQuotations.has(quotKey)) return false;
         seenApprovalQuotations.add(quotKey);
-      } else if (rem.type === 'PROJECT_NEXT_WORK' && rem.status === 'PENDING') {
-        const projKey = String(
+      } else if (rem.type === 'PROJECT_NEXT_WORK') {
+        const projKey = `${rem.status}:${String(
           rem.relatedProjectId?._id ||
           rem.relatedProjectId ||
           rem.title ||
           rem._id
-        );
+        )}`;
         if (seenProjectNextWork.has(projKey)) return false;
         seenProjectNextWork.add(projKey);
       } else if (rem.type === 'DELIVERY_APPROVAL') {
@@ -306,7 +308,10 @@ reminderRouter.get('/', async (req: AuthRequest, res: Response) => {
  */
 reminderRouter.get('/due', async (req: AuthRequest, res: Response) => {
   try {
-    const isCrmOrAdmin = req.user?.role === 'CRM' || req.user?.role === 'ADMIN';
+    const isCrmOrAdmin =
+      req.user?.role === 'CRM' ||
+      req.user?.role === 'ADMIN' ||
+      req.user?.role === 'TECHNICAL_MANAGER';
     const isAdmin = req.user?.role === 'ADMIN' || req.user?.name?.toLowerCase().includes('nithesh');
 
     const orConditions: any[] = [
@@ -318,7 +323,6 @@ reminderRouter.get('/due', async (req: AuthRequest, res: Response) => {
     ];
     if (isCrmOrAdmin) {
       orConditions.push({
-        userId: { $in: [null, undefined] },
         type: { $in: ['QUOTATION_APPROVAL', 'PROJECT_NEXT_WORK'] },
       });
     }
@@ -449,7 +453,11 @@ reminderRouter.post('/', async (req: AuthRequest, res: Response) => {
 reminderRouter.patch('/:id/dismiss', async (req: AuthRequest, res: Response) => {
   try {
     let reminder;
-    if (req.user?.role === 'CRM' || req.user?.role === 'ADMIN') {
+    if (
+      req.user?.role === 'CRM' ||
+      req.user?.role === 'ADMIN' ||
+      req.user?.role === 'TECHNICAL_MANAGER'
+    ) {
       reminder = await Reminder.findById(req.params.id);
     } else {
       reminder = await Reminder.findOne({ _id: req.params.id, userId: req.user?._id });

@@ -116,7 +116,7 @@ export default function NotificationProvider() {
   };
 
   const showShortfallToastForAdminAndCrm = (user: any, item: ShortfallToastItem) => {
-    if (!user || (user.role !== 'ADMIN' && user.role !== 'CRM')) return;
+    if (!user || (user.role !== 'ADMIN' && user.role !== 'CRM' && user.role !== 'TECHNICAL_MANAGER')) return;
     const seen = getSeenSet(user);
     if (seen.has(item.id) || activeToastIdsRef.current.has(item.id)) return;
 
@@ -202,7 +202,7 @@ export default function NotificationProvider() {
 
     const checkRecentShortfallPayments = async () => {
       const user = getStoredUser();
-      if (!user || (user.role !== 'ADMIN' && user.role !== 'CRM')) return;
+      if (!user || (user.role !== 'ADMIN' && user.role !== 'CRM' && user.role !== 'TECHNICAL_MANAGER')) return;
 
       try {
         const res = await api.getPayments();
@@ -233,7 +233,7 @@ export default function NotificationProvider() {
 
     const handleLiveRecorded = (ev: Event) => {
       const user = getStoredUser();
-      if (!user || (user.role !== 'ADMIN' && user.role !== 'CRM')) return;
+      if (!user || (user.role !== 'ADMIN' && user.role !== 'CRM' && user.role !== 'TECHNICAL_MANAGER')) return;
       const customEv = ev as CustomEvent;
       const detail = customEv.detail;
       if (detail?.payment) {

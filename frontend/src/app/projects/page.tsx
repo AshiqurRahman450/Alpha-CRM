@@ -349,7 +349,7 @@ export default function ProjectsPage() {
     }
   }, []);
 
-  const isCrm = currentUser?.role === 'CRM';
+  const isCrm = currentUser?.role === 'CRM' || currentUser?.role === 'TECHNICAL_MANAGER';
   const isLogisticsOrInspector =
     currentUser?.role === 'LOGISTICS' ||
     currentUser?.role === 'LOGISTICS_TL' ||
