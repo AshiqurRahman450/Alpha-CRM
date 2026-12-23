@@ -766,7 +766,7 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
         endOfDay.setHours(23, 59, 59, 999);
         query.automationEnabled = true;
         query.whatsappGroupId = { $exists: true, $ne: '' };
-        query.projectStatus = { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] };
+        query.projectStatus = { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD', 'QUALITY_CHECK'] };
         andConditions.push({
           $or: [
             { nextUpdateAt: { $lte: endOfDay } },
@@ -2400,6 +2400,17 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       project.paymentStatus = 'PENDING';
     }
 
+    // Readiness Payment (QUALITY_CHECK) must never send or keep Production stage interval updates scheduled
+    if (project.projectStatus === 'QUALITY_CHECK') {
+      project.nextUpdateAt = undefined;
+      if (project.whatsapp) {
+        project.whatsapp.nextUpdateAt = undefined;
+      }
+      project.productionPaymentReminderStopped = true;
+      project.productionPaymentReminderNextDueAt = undefined;
+      project.productionPaymentReminderScheduledAt = undefined;
+    }
+
     autoFillExecutedDatesForCompletedStages(project);
     await project.save();
     invalidateApiCache('projects:');
@@ -2627,16 +2638,24 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       project.productionTimelineDays = days;
     }
 
-    // Reset nextUpdateAt: production interval updates apply after Production Payment (in any post-production stage)
+    // Reset nextUpdateAt: production interval updates apply after Production Payment
+    // EXCEPT during Readiness Payment (QUALITY_CHECK), where Production stage messages must not be sent
     const intervalDays = project.whatsapp?.intervalDays || project.updateFrequencyDays || 10;
-    const isPostProduction = POST_PRODUCTION_PAYMENT_STAGES.includes(effectiveStatus);
+    const isAfterProductionPayment =
+      POST_PRODUCTION_PAYMENT_STAGES.includes(effectiveStatus) ||
+      effectiveStatus === 'QUALITY_CHECK' ||
+      effectiveStatus === 'COMPLETED';
+    const isEligibleForProductionStageMessages =
+      effectiveStatus !== 'QUALITY_CHECK' && POST_PRODUCTION_PAYMENT_STAGES.includes(effectiveStatus);
 
-    if (isPostProduction) {
-      // Stop production payment reminders once in manufacturing or beyond
+    if (isAfterProductionPayment) {
+      // Stop production payment reminders once in manufacturing, readiness payment, or beyond
       project.productionPaymentReminderStopped = true;
       project.productionPaymentReminderNextDueAt = undefined;
       project.productionPaymentReminderScheduledAt = undefined;
+    }
 
+    if (isEligibleForProductionStageMessages) {
       if (!project.productionStage || project.productionStage < 1) {
         project.productionStage = 1;
       }
@@ -2652,7 +2671,7 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
         }
       }
     } else {
-      // Pre-production stages do not run production interval updates
+      // Pre-production stages and Readiness Payment (QUALITY_CHECK) do not run production stage interval updates
       project.nextUpdateAt = undefined;
       if (project.whatsapp) {
         project.whatsapp.nextUpdateAt = undefined;
@@ -3043,6 +3062,17 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
       }
     }
 
+    // Readiness Payment (QUALITY_CHECK) must never send or keep Production stage interval updates scheduled
+    if (project.projectStatus === 'QUALITY_CHECK') {
+      project.nextUpdateAt = undefined;
+      if (project.whatsapp) {
+        project.whatsapp.nextUpdateAt = undefined;
+      }
+      project.productionPaymentReminderStopped = true;
+      project.productionPaymentReminderNextDueAt = undefined;
+      project.productionPaymentReminderScheduledAt = undefined;
+    }
+
     autoFillExecutedDatesForCompletedStages(project);
     await project.save();
     invalidateApiCache('projects:');
@@ -3182,6 +3212,17 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
       (!project.projectStatus || project.projectStatus === 'PAYMENT_RECEIVED')
     ) {
       project.projectStatus = 'SITE_MEASUREMENT';
+    }
+
+    // Readiness Payment (QUALITY_CHECK) must never send or keep Production stage interval updates scheduled
+    if (project.projectStatus === 'QUALITY_CHECK') {
+      project.nextUpdateAt = undefined;
+      if (project.whatsapp) {
+        project.whatsapp.nextUpdateAt = undefined;
+      }
+      project.productionPaymentReminderStopped = true;
+      project.productionPaymentReminderNextDueAt = undefined;
+      project.productionPaymentReminderScheduledAt = undefined;
     }
 
     autoFillExecutedDatesForCompletedStages(project);

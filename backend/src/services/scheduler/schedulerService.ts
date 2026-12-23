@@ -345,11 +345,11 @@ Alpha Elevators Team`,
  * Generates verified, fact-checked project update message text from database attributes
  * using the 20 approved Alpha Elevators WhatsApp templates.
  */
-// Stages working after the Production Payment stage
+// Stages eligible for automated Production Stage 1-6 interval messages
+// Note: QUALITY_CHECK (Readiness Payment) is explicitly excluded so Production stage messages are never sent during Readiness Payment
 export const POST_PRODUCTION_PAYMENT_STAGES: string[] = [
   'MANUFACTURING',
   'PRODUCTION_IN_PROGRESS',
-  'QUALITY_CHECK',
   'DISPATCH',
   'MATERIAL_DISPATCHED',
   'MATERIAL_IN_TRANSIT',
@@ -560,6 +560,17 @@ export async function processDueWhatsAppUpdates(): Promise<{
     console.log(`[Scheduler] Evaluated ${dueProjects.length} candidate projects due for WhatsApp update at ${now.toISOString()}`);
 
     for (const project of dueProjects) {
+      // Never send Production stage messages while project is in Readiness Payment (QUALITY_CHECK)
+      if (project.projectStatus === 'QUALITY_CHECK') {
+        skippedCount++;
+        results.push({
+          projectId: project.projectId,
+          status: 'SKIPPED',
+          reason: 'Readiness Payment stage does not send Production stage messages',
+        });
+        continue;
+      }
+
       const customer = project.customerId as any;
       const groupId = project.whatsapp?.groupId || project.whatsappGroupId || project.whatsapp?.inviteLink;
       const intervalDays = project.whatsapp?.intervalDays || project.updateFrequencyDays || 10;
@@ -1829,6 +1840,12 @@ export async function handleSixStageProductionCompletedWorkflow(
         userId,
         userName,
       });
+    }
+
+    // Clear Production stage schedule whenever project enters Readiness Payment (QUALITY_CHECK)
+    project.nextUpdateAt = undefined;
+    if (project.whatsapp) {
+      project.whatsapp.nextUpdateAt = undefined;
     }
 
     const reminderText =

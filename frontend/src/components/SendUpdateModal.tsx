@@ -57,7 +57,11 @@ export default function SendUpdateModal({
         setLoadingTemplates(true);
         const res = await api.getTemplates();
         if (isMounted) {
-          const list = res.data || [];
+          const rawList = res.data || [];
+          const list =
+            project?.projectStatus === 'QUALITY_CHECK'
+              ? rawList.filter((t: any) => !/^PRODUCTION_UPDATE_STAGE_/i.test(String(t?.templateName || '')))
+              : rawList;
           setTemplates(list);
 
           // Find default template for project status

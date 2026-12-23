@@ -467,6 +467,13 @@ whatsappRouter.post('/send', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEA
 
     const templateName = templateNameOverride || STAGE_TEMPLATE_MAP[project.projectStatus] || 'SITE_VISIT_SCHEDULE_PM';
 
+    if (project.projectStatus === 'QUALITY_CHECK' && /^PRODUCTION_UPDATE_STAGE_/i.test(templateName)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Production stage messages cannot be sent when the current stage is Readiness Payment.',
+      });
+    }
+
     const approvedTemplate = await WhatsAppTemplate.findOne({
       templateName,
       templateStatus: 'APPROVED',
