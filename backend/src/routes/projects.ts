@@ -2283,8 +2283,8 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       customerId: incomingCustomerId,
       sendWelcomeMessage,
       autoWelcomeEnabled,
-      liftDiscountAmount: _ignoredLiftDiscount,
-      shaftDiscountAmount: _ignoredShaftDiscount,
+      liftDiscountAmount: incomingLiftDiscount,
+      shaftDiscountAmount: incomingShaftDiscount,
       orderDate: incomingOrderDate,
       materialDeliveryTime: incomingMaterialDeliveryTime,
       ...restBody
@@ -2303,6 +2303,24 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     }
 
     Object.assign(project, restBody);
+
+    if (incomingLiftDiscount !== undefined && incomingLiftDiscount !== null && incomingLiftDiscount !== '') {
+      const parsedLiftDisc = Number(incomingLiftDiscount);
+      if (!isNaN(parsedLiftDisc)) {
+        project.liftDiscountAmount = Math.max(0, parsedLiftDisc);
+      }
+    } else if (incomingLiftDiscount === '') {
+      project.liftDiscountAmount = 0;
+    }
+
+    if (incomingShaftDiscount !== undefined && incomingShaftDiscount !== null && incomingShaftDiscount !== '') {
+      const parsedShaftDisc = Number(incomingShaftDiscount);
+      if (!isNaN(parsedShaftDisc)) {
+        project.shaftDiscountAmount = Math.max(0, parsedShaftDisc);
+      }
+    } else if (incomingShaftDiscount === '') {
+      project.shaftDiscountAmount = 0;
+    }
 
     if (incomingOrderDate !== undefined && incomingOrderDate !== null && String(incomingOrderDate).trim() !== '') {
       const parsedOrderDate = parseProjectInputDate(incomingOrderDate);
