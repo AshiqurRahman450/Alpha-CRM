@@ -52,12 +52,27 @@ interface UploadedPdfLiveViewProps {
   scale?: number;
 }
 
-const FONT_OPTIONS = [
-  { label: 'Sans (Arial)', value: 'Arial, Helvetica, sans-serif' },
-  { label: 'Montserrat', value: 'Montserrat, Arial, Helvetica, sans-serif' },
-  { label: 'Serif (Georgia)', value: 'Georgia, "Times New Roman", serif' },
-  { label: 'Mono (Courier)', value: '"Courier New", Courier, monospace' },
+const BASE_FONT_OPTIONS = [
+  { label: 'Arial (Sans)', value: 'Arial, "Arimo", Helvetica, sans-serif' },
+  { label: 'Montserrat', value: '"Montserrat", sans-serif' },
+  { label: 'Poppins', value: '"Poppins", sans-serif' },
+  { label: 'Calibri', value: 'Calibri, "Carlito", "Segoe UI", Arial, sans-serif' },
+  { label: 'Times New Roman', value: '"Times New Roman", "Tinos", Times, serif' },
+  { label: 'Georgia (Serif)', value: 'Georgia, "Times New Roman", serif' },
+  { label: 'Courier (Mono)', value: '"Courier New", "Cousine", Courier, monospace' },
 ];
+
+function isBoldWeight(w?: string): boolean {
+  if (!w) return false;
+  if (w === 'bold') return true;
+  const num = Number(w);
+  return !Number.isNaN(num) && num >= 600;
+}
+
+function formatFontSizeLabel(sz: number): string {
+  const rounded = Number(sz.toFixed(1));
+  return Number.isInteger(rounded) ? `${rounded}` : `${rounded.toFixed(1)}`;
+}
 
 function cloneState(s: UploadedPdfEditorState): UploadedPdfEditorState {
   return {
@@ -73,7 +88,8 @@ function measureTextPx(
   fontSize: number,
   fontFamily: string,
   fontWeight: string,
-  fontStyle: string
+  fontStyle: string,
+  letterSpacing: number = 0
 ): number {
   if (typeof document === 'undefined') return text.length * fontSize * 0.6;
   if (!measureCtxSingleton) {
@@ -81,11 +97,13 @@ function measureTextPx(
     measureCtxSingleton = c.getContext('2d');
   }
   if (!measureCtxSingleton) return text.length * fontSize * 0.6;
-  measureCtxSingleton.font = `${fontStyle === 'italic' ? 'italic ' : ''}${fontWeight === 'bold' ? 'bold ' : ''}${fontSize}px ${fontFamily}`;
+  measureCtxSingleton.font = `${fontStyle === 'italic' ? 'italic ' : ''}${fontWeight || '400'} ${fontSize}px ${fontFamily}`;
   const lines = (text || ' ').split('\n');
   let maxW = 0;
   for (const line of lines) {
-    maxW = Math.max(maxW, measureCtxSingleton.measureText(line).width);
+    const base = measureCtxSingleton.measureText(line).width;
+    const tracked = letterSpacing && line.length > 1 ? base + letterSpacing * (line.length - 1) : base;
+    maxW = Math.max(maxW, tracked);
   }
   return maxW;
 }
@@ -196,6 +214,38 @@ export default function UploadedPdfLiveView({
     [editorState.textBlocks]
   );
 
+  // Dynamically include every exact font detected from the uploaded PDF in the Font selector
+  const fontOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const pdfFonts: Array<{ label: string; value: string }> = [];
+    for (const b of editorState.textBlocks) {
+      if (b.source === 'native' && b.fontFamily && !seen.has(b.fontFamily)) {
+        seen.add(b.fontFamily);
+        pdfFonts.push({
+          label: `${b.fontLabel || b.fontFamily.split(',')[0].replace(/['"]/g, '')} (PDF)`,
+          value: b.fontFamily,
+        });
+      }
+    }
+    const merged = [...pdfFonts];
+    for (const opt of BASE_FONT_OPTIONS) {
+      if (!seen.has(opt.value)) {
+        seen.add(opt.value);
+        merged.push(opt);
+      }
+    }
+    if (
+      selectedTextBlock?.fontFamily &&
+      !seen.has(selectedTextBlock.fontFamily)
+    ) {
+      merged.unshift({
+        label: selectedTextBlock.fontLabel || selectedTextBlock.fontFamily.split(',')[0].replace(/['"]/g, ''),
+        value: selectedTextBlock.fontFamily,
+      });
+    }
+    return merged;
+  }, [editorState.textBlocks, selectedTextBlock]);
+
   // Helpers to mutate text blocks
   const updateTextBlock = useCallback(
     (id: string, patch: Partial<PdfTextBlock>, recordHistory: boolean = false) => {
@@ -216,15 +266,17 @@ export default function UploadedPdfLiveView({
       historyCapturedForFocusRef.current = block.id;
     }
 
-    // Measure text width so edited text automatically expands horizontally instead of clipping
+    // Measure text width using the EXACT same PDF font, weight, size, and letter-spacing
+    // so the text box expands smoothly without ever shrinking or changing the PDF's font/size!
     const neededPx =
       measureTextPx(
         newValue,
         block.fontSize,
         block.fontFamily,
         block.fontWeight,
-        block.fontStyle
-      ) + 10;
+        block.fontStyle,
+        block.letterSpacing || 0
+      ) + 12;
     const neededPercent = (neededPx / page.displayWidth) * 100;
     const maxWidthPercent = Math.max(8, 98.5 - block.xPercent);
     const nextWidth = Math.min(
@@ -234,14 +286,17 @@ export default function UploadedPdfLiveView({
 
     const lineCount = Math.max(1, newValue.split('\n').length);
     const minHeightPercent =
-      ((lineCount * block.fontSize * 1.24) / page.displayHeight) * 100;
+      ((lineCount * block.fontSize * 1.15) / page.displayHeight) * 100;
     const nextHeight = Math.max(block.origHeightPercent, minHeightPercent);
 
     const isBackToOriginal =
       block.source === 'native' &&
       newValue === block.originalText &&
       Math.abs(block.xPercent - block.origXPercent) < 0.8 &&
-      Math.abs(block.yPercent - block.origYPercent) < 0.8;
+      Math.abs(block.yPercent - block.origYPercent) < 0.8 &&
+      (block.origFontSize === undefined || block.fontSize === block.origFontSize) &&
+      (block.origFontFamily === undefined || block.fontFamily === block.origFontFamily) &&
+      (block.origFontWeight === undefined || block.fontWeight === block.origFontWeight);
 
     updateTextBlock(
       block.id,
@@ -249,7 +304,7 @@ export default function UploadedPdfLiveView({
         text: newValue,
         widthPercent: Number(nextWidth.toFixed(3)),
         heightPercent: Number(nextHeight.toFixed(3)),
-        isModified: block.source === 'added' ? true : !isBackToOriginal || block.isModified,
+        isModified: block.source === 'added' ? true : !isBackToOriginal,
         isDeleted: false,
       },
       false
@@ -310,6 +365,15 @@ export default function UploadedPdfLiveView({
               yPercent: b.origYPercent,
               widthPercent: b.origWidthPercent,
               heightPercent: b.origHeightPercent,
+              fontSize: b.origFontSize ?? b.fontSize,
+              fontFamily: b.origFontFamily ?? b.fontFamily,
+              fontWeight: b.origFontWeight ?? b.fontWeight,
+              fontStyle: b.origFontStyle ?? b.fontStyle,
+              color: b.origColor ?? b.color,
+              bgColor: b.origBgColor ?? b.bgColor,
+              letterSpacing: b.origLetterSpacing ?? b.letterSpacing,
+              textDecoration: 'none',
+              textAlign: 'left',
               isModified: false,
               isDeleted: false,
             }
@@ -317,6 +381,22 @@ export default function UploadedPdfLiveView({
       ),
     });
     setFocusedTextId(null);
+  };
+
+  const handleMatchOriginalTypography = (id: string) => {
+    const current = editorStateRef.current;
+    const target = current.textBlocks.find((b) => b.id === id);
+    if (!target || target.source !== 'native') return;
+    pushUndo(current);
+    updateTextBlock(id, {
+      fontSize: target.origFontSize ?? target.fontSize,
+      fontFamily: target.origFontFamily ?? target.fontFamily,
+      fontWeight: target.origFontWeight ?? target.fontWeight,
+      fontStyle: target.origFontStyle ?? target.fontStyle,
+      color: target.origColor ?? target.color,
+      letterSpacing: target.origLetterSpacing ?? target.letterSpacing,
+      isModified: true,
+    });
   };
 
   // Keyboard shortcuts while editing
@@ -356,10 +436,42 @@ export default function UploadedPdfLiveView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isEditing, selected, handleUndo, handleRedo, handleDeleteSelected]);
 
-  // Add new text block on a page
+  // Add new text block on a page — inherits the dominant font & size from that uploaded PDF page!
   const addTextBlockAt = (pageNum: number, xPercent: number, yPercent: number) => {
     const current = editorStateRef.current;
     pushUndo(current);
+
+    // Find most frequent native font/size on this page (or whole PDF) so new text matches the document
+    const pageNatives = current.textBlocks.filter((b) => b.source === 'native' && b.page === pageNum);
+    const pool = pageNatives.length > 0 ? pageNatives : current.textBlocks.filter((b) => b.source === 'native');
+    let defaultFontFamily = 'Arial, "Arimo", Helvetica, sans-serif';
+    let defaultFontLabel = 'Arial';
+    let defaultFontSize = 14;
+    let defaultColor = '#111827';
+    let defaultAscent = 0.82;
+
+    if (pool.length > 0) {
+      const counts = new Map<string, { count: number; sample: PdfTextBlock }>();
+      for (const b of pool) {
+        const key = `${b.fontFamily}|${Math.round(b.fontSize)}`;
+        const entry = counts.get(key);
+        if (entry) entry.count++;
+        else counts.set(key, { count: 1, sample: b });
+      }
+      let best: { count: number; sample: PdfTextBlock } | null = null;
+      counts.forEach((v) => {
+        if (!best || v.count > best.count) best = v;
+      });
+      if (best) {
+        const sample = (best as { count: number; sample: PdfTextBlock }).sample;
+        defaultFontFamily = sample.fontFamily;
+        defaultFontLabel = sample.fontLabel || defaultFontLabel;
+        defaultFontSize = sample.fontSize;
+        defaultColor = sample.color || defaultColor;
+        defaultAscent = sample.ascentRatio ?? defaultAscent;
+      }
+    }
+
     const id = `added_txt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const clampedX = Math.max(1, Math.min(72, xPercent));
     const clampedY = Math.max(1, Math.min(92, yPercent));
@@ -377,13 +489,16 @@ export default function UploadedPdfLiveView({
       origYPercent: Number(clampedY.toFixed(3)),
       origWidthPercent: 26,
       origHeightPercent: 3.2,
-      fontSize: 15,
-      fontFamily: 'Arial, Helvetica, sans-serif',
-      fontWeight: 'normal',
+      fontSize: defaultFontSize,
+      fontFamily: defaultFontFamily,
+      fontLabel: defaultFontLabel,
+      fontWeight: '400',
       fontStyle: 'normal',
       textDecoration: 'none',
       textAlign: 'left',
-      color: '#111827',
+      letterSpacing: 0,
+      ascentRatio: defaultAscent,
+      color: defaultColor,
       bgColor: 'transparent',
       isModified: true,
       isDeleted: false,
@@ -824,24 +939,29 @@ export default function UploadedPdfLiveView({
             <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800 text-xs">
               <select
                 value={selectedTextBlock.fontFamily}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const chosen = fontOptions.find((o) => o.value === e.target.value);
                   updateTextBlock(
                     selectedTextBlock.id,
-                    { fontFamily: e.target.value, isModified: true },
+                    {
+                      fontFamily: e.target.value,
+                      fontLabel: chosen ? chosen.label.replace(/\s*\(PDF\)$/, '') : selectedTextBlock.fontLabel,
+                      isModified: true,
+                    },
                     true
-                  )
-                }
-                className="bg-slate-800 text-white border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold focus:outline-none focus:border-amber-400"
-                title="Font Family"
+                  );
+                }}
+                className="bg-slate-800 text-white border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-semibold focus:outline-none focus:border-amber-400 max-w-[160px]"
+                title="Font Family (auto-matched to uploaded PDF)"
               >
-                {FONT_OPTIONS.map((opt) => (
+                {fontOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
               </select>
 
-              {/* Font Size - / Value / + */}
+              {/* Font Size - / Value / + (preserves exact PDF decimal size) */}
               <div className="flex items-center bg-slate-800 border border-slate-700 rounded-lg overflow-hidden">
                 <button
                   type="button"
@@ -849,19 +969,22 @@ export default function UploadedPdfLiveView({
                     updateTextBlock(
                       selectedTextBlock.id,
                       {
-                        fontSize: Math.max(6, Number((selectedTextBlock.fontSize - 1).toFixed(1))),
+                        fontSize: Math.max(5, Number((selectedTextBlock.fontSize - 0.5).toFixed(2))),
                         isModified: true,
                       },
                       true
                     )
                   }
                   className="px-1.5 py-1 text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
-                  title="Decrease Font Size"
+                  title="Decrease Font Size (-0.5px)"
                 >
                   <Minus className="w-3 h-3" />
                 </button>
-                <span className="px-2 text-[11px] font-mono font-bold text-white min-w-[34px] text-center">
-                  {Math.round(selectedTextBlock.fontSize)}
+                <span
+                  className="px-2 text-[11px] font-mono font-bold text-white min-w-[40px] text-center"
+                  title="Exact font size in px (locked to original PDF size unless adjusted)"
+                >
+                  {formatFontSizeLabel(selectedTextBlock.fontSize)}
                 </span>
                 <button
                   type="button"
@@ -869,14 +992,14 @@ export default function UploadedPdfLiveView({
                     updateTextBlock(
                       selectedTextBlock.id,
                       {
-                        fontSize: Math.min(96, Number((selectedTextBlock.fontSize + 1).toFixed(1))),
+                        fontSize: Math.min(120, Number((selectedTextBlock.fontSize + 0.5).toFixed(2))),
                         isModified: true,
                       },
                       true
                     )
                   }
                   className="px-1.5 py-1 text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
-                  title="Increase Font Size"
+                  title="Increase Font Size (+0.5px)"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
@@ -890,18 +1013,18 @@ export default function UploadedPdfLiveView({
                     updateTextBlock(
                       selectedTextBlock.id,
                       {
-                        fontWeight: selectedTextBlock.fontWeight === 'bold' ? 'normal' : 'bold',
+                        fontWeight: isBoldWeight(selectedTextBlock.fontWeight) ? '400' : '700',
                         isModified: true,
                       },
                       true
                     )
                   }
                   className={`p-1 rounded cursor-pointer ${
-                    selectedTextBlock.fontWeight === 'bold'
+                    isBoldWeight(selectedTextBlock.fontWeight)
                       ? 'bg-amber-500 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-700'
                   }`}
-                  title="Bold"
+                  title={`Bold (Weight: ${selectedTextBlock.fontWeight})`}
                 >
                   <Bold className="w-3.5 h-3.5" />
                 </button>
@@ -1049,6 +1172,23 @@ export default function UploadedPdfLiveView({
               )}
 
               <div className="flex items-center gap-1 ml-auto">
+                {selectedTextBlock.source === 'native' &&
+                  ((selectedTextBlock.origFontSize !== undefined &&
+                    selectedTextBlock.fontSize !== selectedTextBlock.origFontSize) ||
+                    (selectedTextBlock.origFontFamily !== undefined &&
+                      selectedTextBlock.fontFamily !== selectedTextBlock.origFontFamily) ||
+                    (selectedTextBlock.origFontWeight !== undefined &&
+                      selectedTextBlock.fontWeight !== selectedTextBlock.origFontWeight)) && (
+                    <button
+                      type="button"
+                      onClick={() => handleMatchOriginalTypography(selectedTextBlock.id)}
+                      className="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                      title="Keep edited text but snap font & size back to original PDF style"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Match PDF Font</span>
+                    </button>
+                  )}
                 {selectedTextBlock.source === 'native' &&
                   (selectedTextBlock.isModified || selectedTextBlock.isDeleted) && (
                     <button
@@ -1333,13 +1473,16 @@ export default function UploadedPdfLiveView({
                   const textStyle: React.CSSProperties = {
                     fontSize: `${block.fontSize}px`,
                     fontFamily: block.fontFamily || 'Arial, Helvetica, sans-serif',
-                    fontWeight: block.fontWeight,
+                    fontWeight: block.fontWeight || '400',
                     fontStyle: block.fontStyle,
                     textDecoration: block.textDecoration,
                     textAlign: block.textAlign,
                     color: block.color || '#000000',
-                    lineHeight: 1.18,
-                    letterSpacing: 'normal',
+                    lineHeight: 1.15,
+                    letterSpacing:
+                      block.letterSpacing && Math.abs(block.letterSpacing) >= 0.05
+                        ? `${block.letterSpacing}px`
+                        : 'normal',
                   };
 
                   const shouldPaintBoxBg =

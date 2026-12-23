@@ -1,6 +1,6 @@
 /**
- * Universal PDF Page Renderer, Full Text-Layer Extractor & High-Resolution Edited PDF Exporter
- * Powered by PDF.js (local /pdfjs/ assets with CDN fallback) + HTML5 Canvas + jsPDF
+ * Universal PDF Page Renderer, Exact Font/Size Text-Layer Extractor & High-Res Edited PDF Exporter
+ * Powered by PDF.js (local /pdfjs/ assets with CDN fallback) + Dynamic Google Fonts Loader + Canvas + jsPDF
  */
 
 export interface DetectedTextMatch {
@@ -27,6 +27,8 @@ export interface PdfPageInfo {
   orientation: 'p' | 'l';
 }
 
+export type CssFontWeight = '300' | '400' | '500' | '600' | '700' | '800' | '900' | 'normal' | 'bold';
+
 export interface PdfTextBlock {
   id: string;
   page: number; // 1-indexed
@@ -46,10 +48,24 @@ export interface PdfTextBlock {
   /** Typography (fontSize is in CSS px relative to page displayWidth) */
   fontSize: number;
   fontFamily: string;
-  fontWeight: 'normal' | 'bold';
+  /** Human-readable detected PDF font label (e.g. "Montserrat", "Calibri", "Times New Roman") */
+  fontLabel?: string;
+  fontWeight: CssFontWeight;
   fontStyle: 'normal' | 'italic';
   textDecoration: 'none' | 'underline';
   textAlign: 'left' | 'center' | 'right';
+  /** Letter spacing in CSS px at displayWidth scale (matched to original PDF glyph advance) */
+  letterSpacing?: number;
+  /** Font ascent ratio (ascent / em) for pixel-accurate baseline alignment */
+  ascentRatio?: number;
+  /** Original typography snapshot so "Restore" restores exact font/size/color too */
+  origFontSize?: number;
+  origFontFamily?: string;
+  origFontWeight?: CssFontWeight;
+  origFontStyle?: 'normal' | 'italic';
+  origColor?: string;
+  origBgColor?: string;
+  origLetterSpacing?: number;
   color: string;
   /** Sampled background fill color behind native text, or 'transparent' for new text */
   bgColor: string;
@@ -92,6 +108,119 @@ export interface RenderedPdfResult {
   pageImages: string[];
   textBlocks: PdfTextBlock[];
   matches: DetectedTextMatch[];
+}
+
+const LINE_HEIGHT_RATIO = 1.15;
+const HALF_LEADING_RATIO = (LINE_HEIGHT_RATIO - 1) / 2; // 0.075
+
+// Well-known Google Fonts (plus metric-compatible twins for Office fonts: Carlito=Calibri, Caladea=Cambria, Arimo=Arial, Tinos=Times, Cousine=Courier)
+const GOOGLE_FONT_CATALOG: Record<string, string> = {
+  montserrat: 'Montserrat',
+  poppins: 'Poppins',
+  roboto: 'Roboto',
+  robotocondensed: 'Roboto Condensed',
+  robotoslab: 'Roboto Slab',
+  inter: 'Inter',
+  lato: 'Lato',
+  opensans: 'Open Sans',
+  raleway: 'Raleway',
+  nunito: 'Nunito',
+  nunitosans: 'Nunito Sans',
+  oswald: 'Oswald',
+  worksans: 'Work Sans',
+  merriweather: 'Merriweather',
+  merriweathersans: 'Merriweather Sans',
+  playfairdisplay: 'Playfair Display',
+  ubuntu: 'Ubuntu',
+  notosans: 'Noto Sans',
+  notoserif: 'Noto Serif',
+  ptsans: 'PT Sans',
+  ptserif: 'PT Serif',
+  sourcesanspro: 'Source Sans 3',
+  sourcesans3: 'Source Sans 3',
+  sourceserifpro: 'Source Serif 4',
+  sourceserif4: 'Source Serif 4',
+  mulish: 'Mulish',
+  muli: 'Mulish',
+  quicksand: 'Quicksand',
+  rubik: 'Rubik',
+  karla: 'Karla',
+  barlow: 'Barlow',
+  dmsans: 'DM Sans',
+  plusjakartasans: 'Plus Jakarta Sans',
+  manrope: 'Manrope',
+  cabin: 'Cabin',
+  hind: 'Hind',
+  mukta: 'Mukta',
+  outfit: 'Outfit',
+  jost: 'Jost',
+  firasans: 'Fira Sans',
+  ibmplexsans: 'IBM Plex Sans',
+  librebaskerville: 'Libre Baskerville',
+  lora: 'Lora',
+  bitter: 'Bitter',
+  titilliumweb: 'Titillium Web',
+  josefinsans: 'Josefin Sans',
+  exo2: 'Exo 2',
+  dosis: 'Dosis',
+  arimo: 'Arimo',
+  tinos: 'Tinos',
+  cousine: 'Cousine',
+  carlito: 'Carlito',
+  caladea: 'Caladea',
+  ebgaramond: 'EB Garamond',
+  crimsonpro: 'Crimson Pro',
+  archivo: 'Archivo',
+  urbanist: 'Urbanist',
+  lexend: 'Lexend',
+  figtree: 'Figtree',
+};
+
+const loadedGoogleFonts = new Set<string>();
+
+/**
+ * Dynamically injects Google Fonts stylesheets for any detected PDF fonts so edited text
+ * renders in the exact same typeface (with matching weights 300-900 and italics).
+ */
+async function loadGoogleFontsIfNeeded(googleFontNames: string[]): Promise<void> {
+  if (typeof document === 'undefined' || googleFontNames.length === 0) return;
+
+  const toLoad = Array.from(new Set(googleFontNames)).filter((f) => !loadedGoogleFonts.has(f));
+  if (toLoad.length === 0) return;
+
+  toLoad.forEach((f) => loadedGoogleFonts.add(f));
+
+  const familiesQuery = toLoad
+    .map(
+      (name) =>
+        `family=${encodeURIComponent(name)}:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,700`
+    )
+    .join('&');
+
+  const href = `https://fonts.googleapis.com/css2?${familiesQuery}&display=swap`;
+
+  await new Promise<void>((resolve) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    const done = () => resolve();
+    link.onload = done;
+    link.onerror = done;
+    document.head.appendChild(link);
+    // Don't block rendering if network/CDN is offline
+    setTimeout(done, 1800);
+  });
+
+  if (document.fonts && document.fonts.ready) {
+    try {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function rgbToHex(r: number, g: number, b: number): string {
@@ -222,7 +351,6 @@ function sampleBoxColors(
       }
     });
 
-    // Snap near-white backgrounds cleanly to pure white
     if (bgR > 244 && bgG > 244 && bgB > 244) {
       bgR = 255;
       bgG = 255;
@@ -250,7 +378,6 @@ function sampleBoxColors(
 
     let textColor: string;
     if (inkSamples.length > 0) {
-      // Average the top 35% highest-contrast ink pixels (avoids anti-aliased edge gray halos)
       inkSamples.sort((a, b) => b.dist - a.dist);
       const take = Math.max(1, Math.ceil(inkSamples.length * 0.35));
       let sr = 0;
@@ -264,7 +391,6 @@ function sampleBoxColors(
       const tr = sr / take;
       const tg = sg / take;
       const tb = sb / take;
-      // Snap near-black ink cleanly to dark charcoal/black
       if (tr < 35 && tg < 35 && tb < 35) {
         textColor = '#000000';
       } else if (tr > 240 && tg > 240 && tb > 240) {
@@ -283,33 +409,283 @@ function sampleBoxColors(
   }
 }
 
-function detectFontMetadata(fontName: string, styleFamily: string): {
+interface ResolvedPdfFont {
   fontFamily: string;
-  fontWeight: 'normal' | 'bold';
+  fontLabel: string;
+  fontWeight: CssFontWeight;
   fontStyle: 'normal' | 'italic';
-} {
-  const hint = `${fontName || ''} ${styleFamily || ''}`;
-  const isBold = /bold|black|heavy|semibold|demi|700|800|900/i.test(hint);
-  const isItalic = /italic|oblique/i.test(hint);
+  ascentRatio: number;
+  descentRatio: number;
+  googleFontToLoad?: string;
+}
 
-  let fontFamily = 'Arial, Helvetica, sans-serif';
-  if (/courier|mono|consolas|code/i.test(hint)) {
-    fontFamily = '"Courier New", Courier, monospace';
-  } else if (/times|georgia|garamond|cambria|serif/i.test(hint) && !/sans/i.test(hint)) {
-    fontFamily = 'Georgia, "Times New Roman", serif';
-  } else if (/montserrat|poppins/i.test(hint)) {
-    fontFamily = 'Montserrat, Arial, Helvetica, sans-serif';
+/**
+ * Resolves the REAL typeface, numeric weight (300-900), italic, and ascent ratio from
+ * PDF.js's decoded `page.commonObjs.get(fontName)` object + `textContent.styles[fontName]`.
+ */
+function resolveRealPdfFont(
+  page: any,
+  internalFontName: string,
+  styleInfo: { fontFamily?: string; ascent?: number; descent?: number }
+): ResolvedPdfFont {
+  let fontObj: any = null;
+  try {
+    if (internalFontName) {
+      if (page?.commonObjs?.has?.(internalFontName)) {
+        fontObj = page.commonObjs.get(internalFontName);
+      } else if (page?.objs?.has?.(internalFontName)) {
+        fontObj = page.objs.get(internalFontName);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  const rawPdfName: string = String(fontObj?.name || '').trim();
+  // Strip 6-letter PDF subset tag like "ABCDEF+Montserrat-Bold" -> "Montserrat-Bold"
+  const cleanPdfName = rawPdfName.replace(/^[A-Z]{6}\+/, '');
+  const styleFallback = String(fontObj?.fallbackName || styleInfo?.fontFamily || 'sans-serif');
+  const fullHint = `${cleanPdfName} ${styleFallback}`;
+
+  // 1. Exact CSS Font Weight (300..900)
+  let fontWeight: CssFontWeight = '400';
+  if (fontObj?.black || /\bblack\b|heavy|ultra(?!light)/i.test(cleanPdfName)) {
+    fontWeight = '900';
+  } else if (/extrabold|ultrabold|xbold/i.test(cleanPdfName)) {
+    fontWeight = '800';
+  } else if (/semibold|demibold|\bdemi\b/i.test(cleanPdfName)) {
+    fontWeight = '600';
+  } else if (fontObj?.bold || /bold|\bbd\b/i.test(cleanPdfName)) {
+    fontWeight = '700';
+  } else if (/medium|\bmed\b/i.test(cleanPdfName)) {
+    fontWeight = '500';
+  } else if (/light|thin|hairline/i.test(cleanPdfName)) {
+    fontWeight = '300';
+  }
+
+  // 2. Exact Font Style
+  const isItalic = Boolean(fontObj?.italic || /italic|oblique|\bit\b/i.test(cleanPdfName));
+  const fontStyle: 'normal' | 'italic' = isItalic ? 'italic' : 'normal';
+
+  // 3. Exact Ascent / Descent Ratio
+  let ascentRatio = 0.82;
+  let descentRatio = 0.22;
+  const rawAscent = typeof fontObj?.ascent === 'number' ? fontObj.ascent : styleInfo?.ascent;
+  const rawDescent = typeof fontObj?.descent === 'number' ? fontObj.descent : styleInfo?.descent;
+  if (typeof rawAscent === 'number' && rawAscent > 0.45 && rawAscent < 1.2) {
+    ascentRatio = Number(rawAscent.toFixed(3));
+  }
+  if (typeof rawDescent === 'number' && Math.abs(rawDescent) > 0.05 && Math.abs(rawDescent) < 0.5) {
+    descentRatio = Number(Math.abs(rawDescent).toFixed(3));
+  }
+
+  // 4. Parse Base Family Name from PDF PostScript name (handles multi-hyphen suffixes like "-Bold-Italic", "PS-BoldMT")
+  const baseNameRaw = cleanPdfName
+    .split(',')[0]
+    .replace(
+      /(?:[-_ ]*(?:ExtraBold|UltraBold|SemiBold|DemiBold|BoldItalic|BoldOblique|Bold|Black|Heavy|Medium|Regular|Normal|Roman|Book|Light|ExtraLight|UltraLight|Thin|Italic|Oblique|Condensed|Narrow|Extended|PSMT|PS|MT|Std|Pro|LT|W\d+|RegularMT|BoldMT|ItalicMT))+$/gi,
+      ''
+    )
+    .replace(/[-_]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const normalizedKey = baseNameRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  // Check exact Google Font match first (e.g. Montserrat, Poppins, Roboto, Lato, Open Sans, Inter, etc.)
+  const matchedGoogle = GOOGLE_FONT_CATALOG[normalizedKey];
+  if (matchedGoogle) {
+    const generic = /serif/i.test(matchedGoogle) || /garamond|lora|baskerville|bitter|crimson|playfair|merriweather|tinos|caladea/i.test(matchedGoogle)
+      ? 'serif'
+      : /mono|cousine/i.test(matchedGoogle)
+      ? 'monospace'
+      : 'sans-serif';
+    return {
+      fontFamily: `"${matchedGoogle}", ${generic}`,
+      fontLabel: matchedGoogle,
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+      googleFontToLoad: matchedGoogle,
+    };
+  }
+
+  // Standard Office / OS / PostScript Fonts (with metric-identical Google fallbacks where helpful)
+  if (/calibri/i.test(normalizedKey)) {
+    return {
+      fontFamily: 'Calibri, "Carlito", "Segoe UI", Arial, sans-serif',
+      fontLabel: 'Calibri',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+      googleFontToLoad: 'Carlito',
+    };
+  }
+  if (/cambria/i.test(normalizedKey)) {
+    return {
+      fontFamily: 'Cambria, "Caladea", Georgia, serif',
+      fontLabel: 'Cambria',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+      googleFontToLoad: 'Caladea',
+    };
+  }
+  if (/arial|arimo|liberationsans/i.test(normalizedKey)) {
+    return {
+      fontFamily: 'Arial, "Arimo", Helvetica, sans-serif',
+      fontLabel: 'Arial',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/helvetica|nimbussan/i.test(normalizedKey)) {
+    return {
+      fontFamily: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+      fontLabel: 'Helvetica',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/times|nimbusrom|liberationserif/i.test(normalizedKey)) {
+    return {
+      fontFamily: '"Times New Roman", "Tinos", Times, serif',
+      fontLabel: 'Times New Roman',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+      googleFontToLoad: 'Tinos',
+    };
+  }
+  if (/georgia/i.test(normalizedKey)) {
+    return {
+      fontFamily: 'Georgia, "Times New Roman", serif',
+      fontLabel: 'Georgia',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/verdana/i.test(normalizedKey)) {
+    return {
+      fontFamily: 'Verdana, Geneva, sans-serif',
+      fontLabel: 'Verdana',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/tahoma/i.test(normalizedKey)) {
+    return {
+      fontFamily: 'Tahoma, Geneva, sans-serif',
+      fontLabel: 'Tahoma',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/segoeui/i.test(normalizedKey)) {
+    return {
+      fontFamily: '"Segoe UI", Arial, sans-serif',
+      fontLabel: 'Segoe UI',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/trebuchet/i.test(normalizedKey)) {
+    return {
+      fontFamily: '"Trebuchet MS", Helvetica, sans-serif',
+      fontLabel: 'Trebuchet MS',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/centurygothic|futura|avantgarde/i.test(normalizedKey)) {
+    return {
+      fontFamily: '"Century Gothic", "Jost", Futura, Arial, sans-serif',
+      fontLabel: baseNameRaw || 'Century Gothic',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+      googleFontToLoad: 'Jost',
+    };
+  }
+  if (/garamond/i.test(normalizedKey)) {
+    return {
+      fontFamily: 'Garamond, "EB Garamond", Georgia, serif',
+      fontLabel: 'Garamond',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+      googleFontToLoad: 'EB Garamond',
+    };
+  }
+  if (/palatino|bookantiqua/i.test(normalizedKey)) {
+    return {
+      fontFamily: '"Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif',
+      fontLabel: 'Palatino',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+  if (/courier|consolas|monaco|menlo|mono|code/i.test(fullHint)) {
+    return {
+      fontFamily: '"Courier New", "Cousine", Courier, monospace',
+      fontLabel: baseNameRaw || 'Courier New',
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
+  }
+
+  // Fallback: if PDF has a clean named font (installed locally on OS), include it first with clean generic fallback!
+  const isSerif = /serif/i.test(styleFallback) && !/sans/i.test(styleFallback);
+  const genericFamily = isSerif ? 'Georgia, "Times New Roman", serif' : 'Arial, Helvetica, sans-serif';
+  if (baseNameRaw && baseNameRaw.length >= 2 && !/^f\d+$/i.test(baseNameRaw) && !/^g\s*d\d/i.test(baseNameRaw)) {
+    return {
+      fontFamily: `"${baseNameRaw}", ${genericFamily}`,
+      fontLabel: baseNameRaw,
+      fontWeight,
+      fontStyle,
+      ascentRatio,
+      descentRatio,
+    };
   }
 
   return {
-    fontFamily,
-    fontWeight: isBold ? 'bold' : 'normal',
-    fontStyle: isItalic ? 'italic' : 'normal',
+    fontFamily: genericFamily,
+    fontLabel: isSerif ? 'Georgia (Serif)' : 'Arial (Sans)',
+    fontWeight,
+    fontStyle,
+    ascentRatio,
+    descentRatio,
   };
 }
 
 interface RawSpan {
   str: string;
+  internalFontName: string;
   leftX: number;
   rightX: number;
   topY: number;
@@ -317,14 +693,47 @@ interface RawSpan {
   baselineY: number;
   fontHeightCanvas: number;
   fontFamily: string;
-  fontWeight: 'normal' | 'bold';
+  fontLabel: string;
+  fontWeight: CssFontWeight;
   fontStyle: 'normal' | 'italic';
+  ascentRatio: number;
+  descentRatio: number;
   isRotated: boolean;
 }
 
 /**
+ * Calibrates subtle letterSpacing (in CSS px at displayWidth scale) so edited text matches
+ * the exact horizontal advance width of the original PDF text without distorting fontSize.
+ */
+function calibrateLetterSpacing(
+  measureCtx: CanvasRenderingContext2D | null,
+  text: string,
+  actualDisplayWidthPx: number,
+  fontSizePx: number,
+  fontFamily: string,
+  fontWeight: CssFontWeight,
+  fontStyle: 'normal' | 'italic'
+): number {
+  if (!measureCtx || text.length < 4 || actualDisplayWidthPx <= 4) return 0;
+  try {
+    measureCtx.font = `${fontStyle === 'italic' ? 'italic ' : ''}${fontWeight} ${fontSizePx}px ${fontFamily}`;
+    const measured = measureCtx.measureText(text).width;
+    if (!measured || measured <= 0) return 0;
+    const ratio = actualDisplayWidthPx / measured;
+    // Only apply fine tracking adjustment when browser font width is reasonably close (within +/-18%)
+    if (ratio < 0.82 || ratio > 1.18) return 0;
+    const deltaPerChar = (actualDisplayWidthPx - measured) / Math.max(1, text.length - 1);
+    const clamped = Math.max(-fontSizePx * 0.06, Math.min(fontSizePx * 0.12, deltaPerChar));
+    return Math.abs(clamped) < 0.08 ? 0 : Number(clamped.toFixed(2));
+  } catch {
+    return 0;
+  }
+}
+
+/**
  * Renders every page of ANY uploaded PDF to crisp images AND extracts all editable text blocks
- * with exact positions, font styles, and sampled ink/background colors.
+ * preserving exact font family, numeric weight (300-900), italic, font size, letter spacing,
+ * baseline alignment, and sampled ink/background colors.
  */
 export async function renderUploadedPdfPages(
   file: File,
@@ -341,6 +750,7 @@ export async function renderUploadedPdfPages(
   const pageImages: string[] = [];
   const textBlocks: PdfTextBlock[] = [];
   const matches: DetectedTextMatch[] = [];
+  const googleFontsNeeded = new Set<string>();
 
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
     if (onProgress) onProgress(pageNum, numPages);
@@ -369,10 +779,10 @@ export async function renderUploadedPdfPages(
 
     if (!ctx) continue;
 
-    // White paper base before rendering PDF (handles transparent PDFs cleanly)
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    // Render first so PDF.js decodes and populates page.commonObjs with real font metadata!
     await page.render({
       canvasContext: ctx,
       viewport,
@@ -394,11 +804,27 @@ export async function renderUploadedPdfPages(
       orientation,
     });
 
-    // Extract ALL text items and smartly group into editable lines/cells
+    // Extract ALL text items and resolve real fonts from page.commonObjs
     try {
       const textContent = await page.getTextContent();
       const items = (textContent.items || []) as any[];
-      const styles = (textContent.styles || {}) as Record<string, { fontFamily?: string; ascent?: number; descent?: number }>;
+      const styles = (textContent.styles || {}) as Record<
+        string,
+        { fontFamily?: string; ascent?: number; descent?: number }
+      >;
+
+      // Cache resolved font metadata per internal fontName on this page
+      const fontMetaCache = new Map<string, ResolvedPdfFont>();
+      const getFontMeta = (fontName: string): ResolvedPdfFont => {
+        const cached = fontMetaCache.get(fontName);
+        if (cached) return cached;
+        const resolved = resolveRealPdfFont(page, fontName, styles[fontName] || {});
+        if (resolved.googleFontToLoad) {
+          googleFontsNeeded.add(resolved.googleFontToLoad);
+        }
+        fontMetaCache.set(fontName, resolved);
+        return resolved;
+      };
 
       const rawSpans: RawSpan[] = [];
 
@@ -416,6 +842,8 @@ export async function renderUploadedPdfPages(
         const angleRad = Math.atan2(tx[1], tx[0]);
         const isRotated = Math.abs(angleRad) > 0.2;
 
+        const fontMeta = getFontMeta(item.fontName || '');
+
         const leftX = tx[4];
         const baselineY = tx[5];
         const widthCanvas =
@@ -423,14 +851,12 @@ export async function renderUploadedPdfPages(
             ? Math.abs(item.width * viewport.scale)
             : Math.max(fontHeightCanvas * 0.52 * rawStr.length, 6);
 
-        const topY = baselineY - fontHeightCanvas * 0.86;
-        const bottomY = baselineY + fontHeightCanvas * 0.24;
-
-        const styleInfo = styles[item.fontName] || {};
-        const fontMeta = detectFontMetadata(item.fontName || '', styleInfo.fontFamily || '');
+        const topY = baselineY - fontHeightCanvas * Math.max(fontMeta.ascentRatio, 0.84);
+        const bottomY = baselineY + fontHeightCanvas * Math.max(fontMeta.descentRatio, 0.24);
 
         rawSpans.push({
           str: rawStr,
+          internalFontName: item.fontName || '',
           leftX,
           rightX: leftX + widthCanvas,
           topY,
@@ -438,12 +864,15 @@ export async function renderUploadedPdfPages(
           baselineY,
           fontHeightCanvas,
           fontFamily: fontMeta.fontFamily,
+          fontLabel: fontMeta.fontLabel,
           fontWeight: fontMeta.fontWeight,
           fontStyle: fontMeta.fontStyle,
+          ascentRatio: fontMeta.ascentRatio,
+          descentRatio: fontMeta.descentRatio,
           isRotated,
         });
 
-        // Legacy field matches (kept for backward compatibility)
+        // Legacy field matches (backward compatibility)
         if (/CLIENT\s*NAME/i.test(rawStr)) {
           matches.push({
             page: pageNum,
@@ -497,29 +926,33 @@ export async function renderUploadedPdfPages(
         }
       }
 
-      // Sort top-to-bottom (bucketed by approximate line height), then left-to-right
+      // Sort top-to-bottom then left-to-right
       rawSpans.sort((a, b) => {
-        const yTol = Math.min(a.fontHeightCanvas, b.fontHeightCanvas) * 0.35;
+        const yTol = Math.min(a.fontHeightCanvas, b.fontHeightCanvas) * 0.3;
         if (Math.abs(a.baselineY - b.baselineY) <= yTol) {
           return a.leftX - b.leftX;
         }
         return a.baselineY - b.baselineY;
       });
 
-      // Merge adjacent spans on the same baseline into natural editable lines/table cells
+      // STRICT Span Merging: ONLY merge spans with identical font family, weight, italic, and nearly identical size (<= 5%)
+      // so bold labels never overwrite regular values and font sizes never jump!
       const merged: RawSpan[] = [];
       for (const span of rawSpans) {
         const prev = merged[merged.length - 1];
         if (prev && !prev.isRotated && !span.isRotated) {
           const maxH = Math.max(prev.fontHeightCanvas, span.fontHeightCanvas);
-          const sameLine = Math.abs(span.baselineY - prev.baselineY) <= maxH * 0.36;
-          const similarSize =
-            Math.abs(span.fontHeightCanvas - prev.fontHeightCanvas) / maxH <= 0.28;
+          const sameLine = Math.abs(span.baselineY - prev.baselineY) <= maxH * 0.28;
+          const sameSize = Math.abs(span.fontHeightCanvas - prev.fontHeightCanvas) / maxH <= 0.05;
+          const sameStyle =
+            prev.internalFontName === span.internalFontName ||
+            (prev.fontFamily === span.fontFamily &&
+              prev.fontWeight === span.fontWeight &&
+              prev.fontStyle === span.fontStyle);
           const gap = span.leftX - prev.rightX;
-          // Keep table columns separate (gap > 1.15 * fontHeight) while merging words in the same line
-          const sameSegment = gap >= -maxH * 0.5 && gap <= maxH * 1.15;
+          const sameSegment = gap >= -maxH * 0.45 && gap <= maxH * 1.05;
 
-          if (sameLine && similarSize && sameSegment) {
+          if (sameLine && sameSize && sameStyle && sameSegment) {
             const needsSpace =
               gap > maxH * 0.14 &&
               !prev.str.endsWith(' ') &&
@@ -528,10 +961,6 @@ export async function renderUploadedPdfPages(
             prev.rightX = Math.max(prev.rightX, span.rightX);
             prev.topY = Math.min(prev.topY, span.topY);
             prev.bottomY = Math.max(prev.bottomY, span.bottomY);
-            prev.fontHeightCanvas = Math.max(prev.fontHeightCanvas, span.fontHeightCanvas);
-            if (span.fontWeight === 'bold' && prev.str.trim().length <= span.str.trim().length * 2) {
-              prev.fontWeight = 'bold';
-            }
             continue;
           }
         }
@@ -547,37 +976,47 @@ export async function renderUploadedPdfPages(
         if (!cleanText.trim()) return;
 
         const boxX = Math.max(0, line.leftX);
-        const boxY = Math.max(0, line.topY);
         const boxW = Math.max(8, line.rightX - line.leftX);
-        const boxH = Math.max(line.fontHeightCanvas * 1.12, line.bottomY - line.topY);
+        const maskTopRaw = Math.max(0, line.topY);
+        const maskBottomRaw = Math.min(canvas.height, line.bottomY);
+        const boxH = Math.max(line.fontHeightCanvas * 1.12, maskBottomRaw - maskTopRaw);
 
         const { bgColor, textColor } = sampleBoxColors(
           ctx,
           canvas.width,
           canvas.height,
           boxX,
-          boxY,
+          maskTopRaw,
           boxW,
           boxH
         );
 
+        // Pixel-accurate CSS box top aligned to original PDF baseline with line-height: 1.15
+        const cssTopCanvas = Math.max(
+          0,
+          line.baselineY - line.fontHeightCanvas * (line.ascentRatio + HALF_LEADING_RATIO)
+        );
+
         const maskX = Math.max(0, boxX - padXCanvas);
-        const maskY = Math.max(0, boxY - padYCanvas);
-        const maskW = Math.min(canvas.width - maskX, boxW + padXCanvas * 2.2);
-        const maskH = Math.min(canvas.height - maskY, boxH + padYCanvas * 2.2);
+        const maskY = Math.max(0, maskTopRaw - padYCanvas);
+        const maskW = Math.min(canvas.width - maskX, boxW + padXCanvas * 2.4);
+        const maskH = Math.min(canvas.height - maskY, boxH + padYCanvas * 2.4);
 
         const xPercent = Number(((boxX / canvas.width) * 100).toFixed(4));
-        const yPercent = Number(((boxY / canvas.height) * 100).toFixed(4));
+        const yPercent = Number(((cssTopCanvas / canvas.height) * 100).toFixed(4));
         const widthPercent = Number(((Math.max(boxW, 12) / canvas.width) * 100).toFixed(4));
-        const heightPercent = Number(((boxH / canvas.height) * 100).toFixed(4));
+        const heightPercent = Number(
+          (((line.fontHeightCanvas * LINE_HEIGHT_RATIO) / canvas.height) * 100).toFixed(4)
+        );
 
         const origXPercent = Number(((maskX / canvas.width) * 100).toFixed(4));
         const origYPercent = Number(((maskY / canvas.height) * 100).toFixed(4));
         const origWidthPercent = Number(((maskW / canvas.width) * 100).toFixed(4));
         const origHeightPercent = Number(((maskH / canvas.height) * 100).toFixed(4));
 
+        // Exact 1:1 display font size in CSS px (2 decimal places — zero rounding jump!)
         const fontSizeDisplayPx = Number(
-          Math.max(6, Math.min(120, (line.fontHeightCanvas / canvas.width) * displayWidth)).toFixed(1)
+          Math.max(5, Math.min(140, (line.fontHeightCanvas / canvas.width) * displayWidth)).toFixed(2)
         );
 
         textBlocks.push({
@@ -596,10 +1035,20 @@ export async function renderUploadedPdfPages(
           origHeightPercent,
           fontSize: fontSizeDisplayPx,
           fontFamily: line.fontFamily,
+          fontLabel: line.fontLabel,
           fontWeight: line.fontWeight,
           fontStyle: line.fontStyle,
           textDecoration: 'none',
           textAlign: 'left',
+          letterSpacing: 0,
+          ascentRatio: line.ascentRatio,
+          origFontSize: fontSizeDisplayPx,
+          origFontFamily: line.fontFamily,
+          origFontWeight: line.fontWeight,
+          origFontStyle: line.fontStyle,
+          origColor: textColor,
+          origBgColor: bgColor,
+          origLetterSpacing: 0,
           color: textColor,
           bgColor,
           isModified: false,
@@ -608,6 +1057,36 @@ export async function renderUploadedPdfPages(
       });
     } catch (e) {
       console.warn(`[PDF Editor] Could not extract text layer on page ${pageNum}:`, e);
+    }
+  }
+
+  // Load any Google Fonts detected in the uploaded PDF BEFORE calibrating letter-spacing
+  if (googleFontsNeeded.size > 0) {
+    await loadGoogleFontsIfNeeded(Array.from(googleFontsNeeded));
+  }
+
+  // Calibrate subtle letterSpacing against the loaded real fonts so edited text matches original PDF width
+  if (typeof document !== 'undefined' && textBlocks.length > 0) {
+    const mCanvas = document.createElement('canvas');
+    const mCtx = mCanvas.getContext('2d');
+    const pageByNum = new Map<number, PdfPageInfo>();
+    pages.forEach((p) => pageByNum.set(p.pageNumber, p));
+
+    for (const block of textBlocks) {
+      const pInfo = pageByNum.get(block.page);
+      if (!pInfo) continue;
+      const actualDisplayWidthPx = (block.widthPercent / 100) * pInfo.displayWidth;
+      const spacing = calibrateLetterSpacing(
+        mCtx,
+        block.originalText,
+        actualDisplayWidthPx,
+        block.fontSize,
+        block.fontFamily,
+        block.fontWeight,
+        block.fontStyle
+      );
+      block.letterSpacing = spacing;
+      block.origLetterSpacing = spacing;
     }
   }
 
@@ -630,10 +1109,40 @@ function loadImageAsync(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function measureTrackedWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  trackingPx: number
+): number {
+  const base = ctx.measureText(text).width;
+  if (!trackingPx || text.length <= 1) return base;
+  return base + trackingPx * (text.length - 1);
+}
+
+function fillTrackedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  trackingPx: number
+): void {
+  if (!trackingPx || Math.abs(trackingPx) < 0.05 || text.length <= 1) {
+    ctx.fillText(text, x, y);
+    return;
+  }
+  let curX = x;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    ctx.fillText(ch, curX, y);
+    curX += ctx.measureText(ch).width + trackingPx;
+  }
+}
+
 function wrapTextLines(
   ctx: CanvasRenderingContext2D,
   text: string,
-  maxWidth: number
+  maxWidth: number,
+  trackingPx: number = 0
 ): string[] {
   const paragraphs = text.split('\n');
   const outLines: string[] = [];
@@ -643,7 +1152,7 @@ function wrapTextLines(
       outLines.push('');
       continue;
     }
-    if (maxWidth <= 0 || ctx.measureText(para).width <= maxWidth) {
+    if (maxWidth <= 0 || measureTrackedWidth(ctx, para, trackingPx) <= maxWidth) {
       outLines.push(para);
       continue;
     }
@@ -652,14 +1161,13 @@ function wrapTextLines(
     let current = '';
     for (const token of words) {
       const candidate = current + token;
-      if (current && ctx.measureText(candidate).width > maxWidth) {
+      if (current && measureTrackedWidth(ctx, candidate, trackingPx) > maxWidth) {
         outLines.push(current.trimEnd());
         const trimmed = token.trimStart();
-        if (ctx.measureText(trimmed).width > maxWidth) {
-          // Hard-wrap single ultra-long token
+        if (measureTrackedWidth(ctx, trimmed, trackingPx) > maxWidth) {
           let chunk = '';
           for (const ch of trimmed) {
-            if (chunk && ctx.measureText(chunk + ch).width > maxWidth) {
+            if (chunk && measureTrackedWidth(ctx, chunk + ch, trackingPx) > maxWidth) {
               outLines.push(chunk);
               chunk = ch;
             } else {
@@ -683,8 +1191,8 @@ function wrapTextLines(
 
 /**
  * Composites every edited page of an uploaded PDF directly onto high-resolution 2D canvases
- * (preserving exact page dimensions, orientation, sampled masks, edited/added text, whiteouts,
- * and placed images/signatures) and returns a ready-to-save jsPDF instance.
+ * preserving exact page dimensions, orientation, real PDF fonts, exact numeric weights,
+ * font sizes, letter spacing, baseline alignment, masks, whiteouts, and placed images.
  */
 export async function exportEditedUploadedPdfToJsPdf(
   pages: PdfPageInfo[],
@@ -693,6 +1201,14 @@ export async function exportEditedUploadedPdfToJsPdf(
 ): Promise<any> {
   if (!pages || pages.length === 0) {
     throw new Error('No PDF pages available to export');
+  }
+
+  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // ignore
+    }
   }
 
   const { jsPDF } = await import('jspdf');
@@ -753,7 +1269,7 @@ export async function exportEditedUploadedPdfToJsPdf(
       }
     }
 
-    // 4. Draw Edited Native Text Blocks & Newly Added Text Blocks
+    // 4. Draw Edited Native Text Blocks & Newly Added Text Blocks with exact font/size/baseline/tracking
     for (const block of pageBlocks) {
       const shouldDraw = (block.source === 'added' || block.isModified) && !block.isDeleted;
       if (!shouldDraw) continue;
@@ -762,16 +1278,18 @@ export async function exportEditedUploadedPdfToJsPdf(
       const yPx = (block.yPercent / 100) * canvas.height;
       const boxWidthPx = Math.max(20, (block.widthPercent / 100) * canvas.width);
       const fontSizePx = block.fontSize * scaleX;
-      const lineHeightPx = fontSizePx * 1.18;
+      const lineHeightPx = fontSizePx * LINE_HEIGHT_RATIO;
+      const trackingPx = (block.letterSpacing || 0) * scaleX;
+      const ascentRatio = block.ascentRatio ?? 0.82;
 
       ctx.save();
-      ctx.font = `${block.fontStyle === 'italic' ? 'italic ' : ''}${block.fontWeight === 'bold' ? 'bold ' : ''}${fontSizePx}px ${block.fontFamily || 'Arial, Helvetica, sans-serif'}`;
-      ctx.textBaseline = 'top';
+      const weightToken = block.fontWeight || '400';
+      ctx.font = `${block.fontStyle === 'italic' ? 'italic ' : ''}${weightToken} ${fontSizePx}px ${block.fontFamily || 'Arial, Helvetica, sans-serif'}`;
+      ctx.textBaseline = 'alphabetic';
 
-      // Wrap lines cleanly if multi-line or exceeding box width
-      const lines = wrapTextLines(ctx, block.text || '', boxWidthPx + 2 * scaleX);
+      const lines = wrapTextLines(ctx, block.text || '', boxWidthPx + 4 * scaleX, trackingPx);
 
-      // Draw optional background fill behind newly added boxes (or moved native boxes)
+      // Draw optional background fill behind newly added text boxes
       if (block.source === 'added' && block.bgColor && block.bgColor !== 'transparent') {
         const fillPadX = 3 * scaleX;
         const fillPadY = 2 * scaleY;
@@ -789,8 +1307,9 @@ export async function exportEditedUploadedPdfToJsPdf(
       ctx.strokeStyle = block.color || '#000000';
 
       lines.forEach((lineStr, lineIdx) => {
-        const lineY = yPx + lineIdx * lineHeightPx;
-        const measured = ctx.measureText(lineStr).width;
+        const baselineY =
+          yPx + lineIdx * lineHeightPx + fontSizePx * (ascentRatio + HALF_LEADING_RATIO);
+        const measured = measureTrackedWidth(ctx, lineStr, trackingPx);
         let drawX = xPx;
         if (block.textAlign === 'center') {
           drawX = xPx + (boxWidthPx - measured) / 2;
@@ -798,10 +1317,10 @@ export async function exportEditedUploadedPdfToJsPdf(
           drawX = xPx + (boxWidthPx - measured);
         }
 
-        ctx.fillText(lineStr, drawX, lineY);
+        fillTrackedText(ctx, lineStr, drawX, baselineY, trackingPx);
 
         if (block.textDecoration === 'underline' && lineStr.trim().length > 0) {
-          const underlineY = lineY + fontSizePx * 1.04;
+          const underlineY = baselineY + fontSizePx * 0.14;
           ctx.lineWidth = Math.max(1, fontSizePx * 0.065);
           ctx.beginPath();
           ctx.moveTo(drawX, underlineY);
