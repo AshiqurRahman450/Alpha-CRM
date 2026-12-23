@@ -2039,13 +2039,15 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
     if (custCodeStr) quoteLookupOr.push({ createdCustomerCode: custCodeStr });
     if (custPhoneDigits.length === 10) {
       const flexPhonePattern = custPhoneDigits.split('').join('\\D*') + '\\D*$';
-      quoteLookupOr.push({ customerPhone: new RegExp(flexPhonePattern) });
+      const phoneRegex = new RegExp(flexPhonePattern);
+      quoteLookupOr.push({ customerPhone: phoneRegex });
+      quoteLookupOr.push({ 'data.clientPhone': phoneRegex });
     }
 
     const [candidateQuotes, channel, payments, messages, activities] = await Promise.all([
       Quotation.find({ $or: quoteLookupOr })
         .select(
-          'offerNo baseOfferNo stage status createdAt createdProjectId createdProjectCode createdCustomerId createdCustomerCode customerPhone data.offerDate data.clientSignDate data.alphaSignDate data.deliveryDays data.deliveryApprovalDays data.deliveryApprovalStatus data.deliveryTime data.noOfStops'
+          'offerNo baseOfferNo stage status createdAt createdProjectId createdProjectCode createdCustomerId createdCustomerCode customerPhone data.offerDate data.clientSignDate data.alphaSignDate data.deliveryDays data.deliveryApprovalDays data.deliveryApprovalStatus data.deliveryTime data.noOfStops data.manualPdfEdits'
         )
         .sort({ stage: -1, updatedAt: -1 })
         .lean(),
@@ -2111,20 +2113,52 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       return undefined;
     };
 
-    // Resolve exact Material Delivery Days from the linked Quotation:
-    // Only honor deliveryApprovalDays when Admin has explicitly APPROVED it; otherwise use quotation's deliveryDays / deliveryTime
+    const extractPage5ManualDeliveryText = (manualEdits: any): string | undefined => {
+      if (!manualEdits || typeof manualEdits !== 'object') return undefined;
+      const pagePatches: any[] = [
+        ...(Array.isArray(manualEdits.standard?.[4]) ? manualEdits.standard[4] : []),
+        ...(Array.isArray(manualEdits.standard?.['4']) ? manualEdits.standard['4'] : []),
+        ...(Array.isArray(manualEdits.circle?.[3]) ? manualEdits.circle[3] : []),
+        ...(Array.isArray(manualEdits.circle?.['3']) ? manualEdits.circle['3'] : []),
+      ];
+      for (const patch of pagePatches) {
+        if (!patch || patch.kind !== 'replace' || typeof patch.afterHtml !== 'string') continue;
+        const beforeTxt = String(patch.beforeHtml || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const afterTxt = String(patch.afterHtml || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (
+          afterTxt &&
+          (/post confirmation|material delivery|working days|\b\d+\s*days?\b/i.test(beforeTxt) ||
+            /time of (?:material )?delivery/i.test(String(patch.anchorKey || '')))
+        ) {
+          return afterTxt;
+        }
+      }
+      return undefined;
+    };
+
+    // Resolve exact "Time of Material Delivery" from Quotation Page 5 Terms of Sale table:
+    // Priority: Page 5 manual Edit-on-PDF patch -> data.deliveryTime (Page 5 cell) -> approved fast-track days -> data.deliveryDays -> stored project.materialDeliveryTime
+    const page5ManualText = linkedQuote ? extractPage5ManualDeliveryText(linkedQData.manualPdfEdits) : undefined;
+    const rawPage5DeliveryTime =
+      page5ManualText ||
+      (typeof linkedQData.deliveryTime === 'string' && linkedQData.deliveryTime.trim()
+        ? linkedQData.deliveryTime.trim()
+        : undefined);
+
     const quotationDeliveryDays = linkedQuote
-      ? (linkedQData.deliveryApprovalStatus === 'APPROVED'
+      ? (page5ManualText ? parseDeliveryDaysText(page5ManualText) : undefined) ||
+        (linkedQData.deliveryApprovalStatus === 'APPROVED'
           ? parseDeliveryDaysText(linkedQData.deliveryApprovalDays)
           : undefined) ||
-        parseDeliveryDaysText(linkedQData.deliveryDays) ||
-        parseDeliveryDaysText(linkedQData.deliveryTime)
-      : undefined;
+        parseDeliveryDaysText(rawPage5DeliveryTime) ||
+        parseDeliveryDaysText(linkedQData.deliveryDays)
+      : parseDeliveryDaysText(project.materialDeliveryTime);
 
     const quotationDeliveryTimeText =
-      typeof linkedQData.deliveryTime === 'string' && linkedQData.deliveryTime.trim()
-        ? linkedQData.deliveryTime.trim()
-        : undefined;
+      rawPage5DeliveryTime ||
+      (quotationDeliveryDays
+        ? `${quotationDeliveryDays} days post confirmation on drawings and finishes.`
+        : project.materialDeliveryTime || undefined);
 
     let expectedDateDiffDays: number | undefined;
     if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
@@ -2135,14 +2169,14 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       if (diff > 0 && diff <= 730) expectedDateDiffDays = diff;
     }
 
-    // Priority: Quotation's Material Delivery Days FIRST -> Project's custom productionTimelineDays -> Expected Date diff -> 60
+    // Priority: Quotation Page 5 Time of Material Delivery FIRST -> Project's productionTimelineDays -> Expected Date diff -> 120
     const materialDeliveryDays =
       quotationDeliveryDays ||
       (typeof project.productionTimelineDays === 'number' && project.productionTimelineDays > 0
         ? project.productionTimelineDays
         : undefined) ||
       expectedDateDiffDays ||
-      60;
+      120;
 
     const projectPayload = project.toObject ? project.toObject() : { ...project };
     projectPayload.orderDate = project.orderDate;
@@ -2154,6 +2188,7 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
     }
     projectPayload.quotationDeliveryDays = quotationDeliveryDays;
     projectPayload.quotationDeliveryTime = quotationDeliveryTimeText;
+    projectPayload.materialDeliveryTime = quotationDeliveryTimeText || projectPayload.materialDeliveryTime;
     projectPayload.materialDeliveryDays = materialDeliveryDays;
 
     return res.json({

@@ -1721,27 +1721,55 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       parseQuotationDate(quotation.createdAt) ||
       new Date();
 
-    const parseQuotationDeliveryDays = (q: any): number => {
-      if (!q || typeof q !== 'object') return 120;
-      const parseNum = (raw: any): number | null => {
-        if (raw === undefined || raw === null || raw === '') return null;
-        const n = Number(raw);
-        if (!isNaN(n) && n > 0) return Math.round(n);
-        const m = String(raw).match(/(\d+)\s*(?:working\s*)?days?/i);
-        if (m) {
-          const parsed = parseInt(m[1], 10);
-          if (!isNaN(parsed) && parsed > 0) return parsed;
+    const extractPage5ManualDeliveryText = (manualEdits: any): string | undefined => {
+      if (!manualEdits || typeof manualEdits !== 'object') return undefined;
+      const pagePatches: any[] = [
+        ...(Array.isArray(manualEdits.standard?.[4]) ? manualEdits.standard[4] : []),
+        ...(Array.isArray(manualEdits.standard?.['4']) ? manualEdits.standard['4'] : []),
+        ...(Array.isArray(manualEdits.circle?.[3]) ? manualEdits.circle[3] : []),
+        ...(Array.isArray(manualEdits.circle?.['3']) ? manualEdits.circle['3'] : []),
+      ];
+      for (const patch of pagePatches) {
+        if (!patch || patch.kind !== 'replace' || typeof patch.afterHtml !== 'string') continue;
+        const beforeTxt = String(patch.beforeHtml || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const afterTxt = String(patch.afterHtml || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (
+          afterTxt &&
+          (/post confirmation|material delivery|working days|\b\d+\s*days?\b/i.test(beforeTxt) ||
+            /time of (?:material )?delivery/i.test(String(patch.anchorKey || '')))
+        ) {
+          return afterTxt;
         }
-        return null;
-      };
-      if (q.deliveryApprovalStatus === 'APPROVED') {
-        const approved = parseNum(q.deliveryApprovalDays);
-        if (approved) return approved;
       }
-      return parseNum(q.deliveryDays) || parseNum(q.deliveryTime) || 120;
+      return undefined;
     };
 
-    const approvedDeliveryDays = parseQuotationDeliveryDays(qData);
+    const parseDeliveryNum = (raw: any): number | null => {
+      if (raw === undefined || raw === null || raw === '') return null;
+      const n = Number(raw);
+      if (!isNaN(n) && n > 0) return Math.round(n);
+      const m = String(raw).match(/(\d+)\s*(?:working\s*)?days?/i);
+      if (m) {
+        const parsed = parseInt(m[1], 10);
+        if (!isNaN(parsed) && parsed > 0) return parsed;
+      }
+      return null;
+    };
+
+    const page5ManualDeliveryText = extractPage5ManualDeliveryText(qData.manualPdfEdits);
+    const page5DeliveryTimeText =
+      page5ManualDeliveryText ||
+      (typeof qData.deliveryTime === 'string' && qData.deliveryTime.trim() ? qData.deliveryTime.trim() : undefined);
+
+    const approvedDeliveryDays =
+      (page5ManualDeliveryText ? parseDeliveryNum(page5ManualDeliveryText) : null) ||
+      (qData.deliveryApprovalStatus === 'APPROVED' ? parseDeliveryNum(qData.deliveryApprovalDays) : null) ||
+      parseDeliveryNum(page5DeliveryTimeText) ||
+      parseDeliveryNum(qData.deliveryDays) ||
+      120;
+
+    const resolvedMaterialDeliveryTime =
+      page5DeliveryTimeText || `${approvedDeliveryDays} days post confirmation on drawings and finishes.`;
 
     if (!newProject) {
       const advPct = 30;
@@ -1777,6 +1805,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         orderDate: resolvedQuotationOrderDate,
         expectedDeliveryDate: new Date(resolvedQuotationOrderDate.getTime() + approvedDeliveryDays * 24 * 60 * 60 * 1000),
         productionTimelineDays: approvedDeliveryDays,
+        materialDeliveryTime: resolvedMaterialDeliveryTime,
         projectStatus: 'PAYMENT_RECEIVED',
         assignedEmployee: targetBdmName || undefined,
         bdmId: targetBdmId || undefined,
@@ -1801,6 +1830,10 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       }
       if ((!newProject.productionTimelineDays || newProject.productionTimelineDays === 60) && approvedDeliveryDays) {
         newProject.productionTimelineDays = approvedDeliveryDays;
+        projectUpdated = true;
+      }
+      if (!newProject.materialDeliveryTime && resolvedMaterialDeliveryTime) {
+        newProject.materialDeliveryTime = resolvedMaterialDeliveryTime;
         projectUpdated = true;
       }
       if (!newProject.liftBaseAmount && (pricing.elvSpecial > 0 || pricing.elvBase > 0)) {

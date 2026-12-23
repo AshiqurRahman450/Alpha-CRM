@@ -100,6 +100,7 @@ export interface IProject extends Document {
   escalationMatrixSent?: boolean;
   escalationMatrixSentAt?: Date;
   productionTimelineDays?: number; // Days from production payment to material delivery
+  materialDeliveryTime?: string; // Exact "Time of Material Delivery" text from Quotation Page 5
   productionPaymentReminderScheduledAt?: Date; // Scheduled 2 days after Drawing and cabin Approved
   productionPaymentReminderSent?: boolean;
   productionPaymentReminderSentAt?: Date;
@@ -544,6 +545,7 @@ const ProjectSchema = new Schema<IProject>(
     escalationMatrixSent: { type: Boolean, default: false },
     escalationMatrixSentAt: { type: Date },
     productionTimelineDays: { type: Number, default: 60 },
+    materialDeliveryTime: { type: String, trim: true },
     productionPaymentReminderScheduledAt: { type: Date },
     productionPaymentReminderSent: { type: Boolean, default: false },
     productionPaymentReminderSentAt: { type: Date },

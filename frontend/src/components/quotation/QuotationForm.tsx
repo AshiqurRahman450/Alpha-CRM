@@ -3702,7 +3702,14 @@ export default function QuotationForm({
                   <input
                     type="number"
                     value={data.deliveryDays || 120}
-                    onChange={(e) => updateField('deliveryDays', Number(e.target.value))}
+                    onChange={(e) => {
+                      const days = Number(e.target.value) || 0;
+                      onChange({
+                        ...data,
+                        deliveryDays: days,
+                        deliveryTime: days > 0 ? `${days} days post confirmation on drawings and finishes.` : data.deliveryTime,
+                      });
+                    }}
                     placeholder="120"
                     className="w-32 text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 font-bold"
                   />

@@ -420,8 +420,16 @@ export default function ProjectDetailPage() {
   const customer = project.customerId || {};
   const paidPercent = Math.round(((project.totalPaid || 0) / project.orderValue) * 100);
 
+  const quotationPage5DeliveryTime = String(
+    project.quotationDeliveryTime || project.materialDeliveryTime || ''
+  ).trim();
+
   const resolvedMaterialDeliveryDays = (() => {
     if (Number(project.quotationDeliveryDays) > 0) return Number(project.quotationDeliveryDays);
+    if (quotationPage5DeliveryTime) {
+      const m = quotationPage5DeliveryTime.match(/(\d+)\s*(?:working\s*)?days?/i);
+      if (m && Number(m[1]) > 0) return Number(m[1]);
+    }
     if (Number(project.materialDeliveryDays) > 0) return Number(project.materialDeliveryDays);
     if (Number(project.productionTimelineDays) > 0) return Number(project.productionTimelineDays);
     if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
@@ -432,6 +440,10 @@ export default function ProjectDetailPage() {
     }
     return 120;
   })();
+
+  const hasNumericDaysInPage5Text = Boolean(
+    quotationPage5DeliveryTime && /\d+\s*(?:working\s*)?days?/i.test(quotationPage5DeliveryTime)
+  );
 
   const materialDeliveryStageDates =
     project.stageDates?.MATERIAL_DELIVERY || project.stageDates?.DELIVERY || null;
@@ -578,25 +590,33 @@ export default function ProjectDetailPage() {
             <span className="text-amber-700 font-semibold flex items-center justify-between gap-1 text-[11px]">
               <span className="inline-flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                <span>Material Delivery Days</span>
+                <span>Time of Material Delivery</span>
               </span>
-              {Number(project.quotationDeliveryDays) > 0 && (
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/70 shrink-0">
-                  Quotation
+              {(quotationPage5DeliveryTime || Number(project.quotationDeliveryDays) > 0) && (
+                <span
+                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/70 shrink-0"
+                  title={project.quotationOfferNo ? `Quotation ${project.quotationOfferNo} — Page 5` : 'From Quotation Page 5'}
+                >
+                  Quotation Pg 5
                 </span>
               )}
             </span>
-            <strong className="text-amber-950 text-base font-black block mt-0.5">
-              {resolvedMaterialDeliveryDays} Days
+            <strong className="text-amber-950 text-base font-black block mt-0.5 leading-snug">
+              {quotationPage5DeliveryTime && !hasNumericDaysInPage5Text
+                ? quotationPage5DeliveryTime
+                : `${resolvedMaterialDeliveryDays} Days`}
             </strong>
-            <span className="text-[10px] text-amber-800/85 block mt-0.5 truncate" title={project.quotationDeliveryTime || undefined}>
-              {materialDeliveredDate
+            <span
+              className="text-[10px] text-amber-900/85 block mt-0.5 leading-snug line-clamp-2"
+              title={quotationPage5DeliveryTime || undefined}
+            >
+              {quotationPage5DeliveryTime
+                ? quotationPage5DeliveryTime
+                : materialDeliveredDate
                 ? `Delivered: ${formatShortDate(materialDeliveredDate)}`
-                : project.quotationOfferNo
-                ? `From ${project.quotationOfferNo}`
                 : materialScheduledDate
                 ? `Target: ${formatShortDate(materialScheduledDate)}`
-                : 'Production to Material Delivery'}
+                : 'Post confirmation on drawings & finishes'}
             </span>
           </div>
 
