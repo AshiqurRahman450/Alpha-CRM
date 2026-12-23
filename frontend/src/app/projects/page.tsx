@@ -422,30 +422,156 @@ export default function ProjectsPage() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
 
-  const handleExportExcel = async () => {
-    try {
-      setExporting(true);
-      const exportParams: any = {
-        search: search || undefined,
-        status: statusFilter || undefined,
-        paymentStatus: paymentFilter || undefined,
-      };
-      if (selectedDate) {
-        exportParams.fromDate = selectedDate;
-        exportParams.toDate = selectedDate;
-      } else if (dateRangeFrom || dateRangeTo) {
-        if (dateRangeFrom) exportParams.fromDate = dateRangeFrom;
-        if (dateRangeTo) exportParams.toDate = dateRangeTo;
-      } else if (selectedMonth !== 'ALL') {
-        exportParams.month = selectedMonth;
+  useEffect(() => {
+    if (!isExportMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setIsExportMenuOpen(false);
       }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isExportMenuOpen]);
+
+  const paymentFilterLabel =
+    paymentFilter === 'ADVANCE_PAID'
+      ? '30% Advance Paid'
+      : paymentFilter === 'PARTIAL_PAID'
+      ? 'Partially Paid'
+      : paymentFilter === 'FULLY_PAID'
+      ? 'Fully Paid'
+      : '';
+
+  const statusFilterLabel = statusFilter ? formatProjectStatus(statusFilter) : '';
+
+  const hasAnyFilterActive = Boolean(
+    hasDateFilterActive || statusFilter || paymentFilter || search.trim()
+  );
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string }> = [];
+    if (hasDateFilterActive) {
+      const dateText = selectedDate
+        ? formatLongDayDate(selectedDate)
+        : dateRangeFrom && dateRangeTo
+        ? `${formatFullDayDate(dateRangeFrom)} – ${formatFullDayDate(dateRangeTo)}`
+        : dateRangeFrom
+        ? `From ${formatFullDayDate(dateRangeFrom)}`
+        : formatMonthName(selectedMonth);
+      chips.push({ key: 'date', label: `Order Date: ${dateText}` });
+    }
+    if (statusFilterLabel) {
+      chips.push({ key: 'status', label: `Stage: ${statusFilterLabel}` });
+    }
+    if (paymentFilterLabel) {
+      chips.push({ key: 'payment', label: `Payment: ${paymentFilterLabel}` });
+    }
+    if (search.trim()) {
+      chips.push({ key: 'search', label: `Search: "${search.trim()}"` });
+    }
+    return chips;
+  }, [
+    hasDateFilterActive,
+    selectedDate,
+    dateRangeFrom,
+    dateRangeTo,
+    selectedMonth,
+    statusFilterLabel,
+    paymentFilterLabel,
+    search,
+  ]);
+
+  const clearAllFilters = () => {
+    clearAllDateFilters();
+    setStatusFilter('');
+    setPaymentFilter('');
+    setSearch('');
+  };
+
+  const handleExportExcel = async (
+    mode: 'filtered' | 'allActive' | 'allIncludingHandover' = 'filtered'
+  ) => {
+    try {
+      setIsExportMenuOpen(false);
+
+      if (mode === 'filtered' && filteredProjects.length === 0) {
+        alert('No projects match the current filters to export.');
+        return;
+      }
+
+      setExporting(true);
+      const slugify = (val: string) =>
+        val
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 40);
+
+      let exportParams: any = {};
+      let filenameParts: string[] = ['Projects'];
+
+      if (mode === 'filtered') {
+        const filteredIds = filteredProjects
+          .map((p) => String(p._id || ''))
+          .filter(Boolean);
+
+        const summaryParts = [
+          statusFilterLabel
+            ? `Stage: ${statusFilterLabel}`
+            : 'Scope: Active Projects (Pre-Handover)',
+          ...(activeFilterChips
+            .filter((c) => c.key !== 'status')
+            .map((c) => c.label)),
+        ];
+
+        exportParams = {
+          search: search.trim() || undefined,
+          status: statusFilter || undefined,
+          paymentStatus: paymentFilter || undefined,
+          excludeHandover: !statusFilter,
+          projectIds: filteredIds,
+          filterSummary: summaryParts.join(' | '),
+        };
+
+        if (selectedDate) {
+          exportParams.fromDate = selectedDate;
+          exportParams.toDate = selectedDate;
+          filenameParts.push(selectedDate);
+        } else if (dateRangeFrom || dateRangeTo) {
+          if (dateRangeFrom) exportParams.fromDate = dateRangeFrom;
+          if (dateRangeTo) exportParams.toDate = dateRangeTo;
+          filenameParts.push(`${dateRangeFrom || 'Start'}_to_${dateRangeTo || 'End'}`);
+        } else if (selectedMonth !== 'ALL') {
+          exportParams.month = selectedMonth;
+          filenameParts.push(slugify(formatMonthName(selectedMonth)));
+        }
+        if (statusFilterLabel) filenameParts.push(slugify(statusFilterLabel));
+        if (paymentFilterLabel) filenameParts.push(slugify(paymentFilterLabel));
+        if (search.trim()) filenameParts.push(slugify(search.trim()));
+        if (filenameParts.length === 1) filenameParts.push('Active');
+        filenameParts.push(`${filteredProjects.length}_Projects`);
+      } else if (mode === 'allActive') {
+        exportParams = {
+          excludeHandover: true,
+          filterSummary: 'Scope: All Active Projects (Pre-Handover)',
+        };
+        filenameParts = ['Projects', 'All_Active'];
+      } else {
+        exportParams = {
+          excludeHandover: false,
+          filterSummary: 'Scope: All Projects (Active + Handover)',
+        };
+        filenameParts = ['Projects', 'All_Active_And_Handover'];
+      }
+
       const blob = await api.exportProjectsExcel(exportParams);
 
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Projects_Raw_Data_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.download = `${filenameParts.filter(Boolean).join('_')}_${todayYmd}.xlsx`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -702,15 +828,98 @@ export default function ProjectsPage() {
             <span>Import Excel</span>
           </button>
 
-          <button
-            onClick={handleExportExcel}
-            disabled={exporting || loading}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-950/20 active:scale-95 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-            title="Export raw data in Excel including Active and Handover stage customers (customer name, project code, current stage, stage, schedule date, executed date, and AMC)"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>{exporting ? 'Exporting Excel...' : 'Export Excel'}</span>
-          </button>
+          {/* Filter-Wise Export Excel Split Button */}
+          <div className="relative inline-flex items-stretch" ref={exportMenuRef}>
+            <button
+              type="button"
+              onClick={() => handleExportExcel('filtered')}
+              disabled={exporting || loading || filteredProjects.length === 0}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-l-xl text-xs font-bold transition-all shadow-md shadow-emerald-950/20 active:scale-95 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+              title={
+                hasAnyFilterActive
+                  ? `Export only the ${filteredProjects.length} filtered projects matching your active filters`
+                  : `Export ${filteredProjects.length} active projects to Excel`
+              }
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>
+                {exporting
+                  ? 'Exporting Excel...'
+                  : hasAnyFilterActive
+                  ? `Export Filtered (${filteredProjects.length})`
+                  : `Export Excel (${filteredProjects.length})`}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsExportMenuOpen((prev) => !prev)}
+              disabled={exporting || loading}
+              className="px-2 py-2 bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-400 text-white rounded-r-xl border-l border-emerald-500/50 transition-all shadow-md shadow-emerald-950/20 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+              title="More Excel export options"
+              aria-label="More Excel export options"
+            >
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExportMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {isExportMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 z-50 w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-slate-900/20 p-2 space-y-1 text-xs animate-fade-in">
+                <div className="px-2.5 py-1.5 border-b border-slate-100">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Excel Export Options
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={filteredProjects.length === 0}
+                  onClick={() => handleExportExcel('filtered')}
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-emerald-50 disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-800 flex items-center gap-1.5">
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Filter-Wise Export</span>
+                    </span>
+                    <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                      {filteredProjects.length}
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-500 leading-snug">
+                    {hasAnyFilterActive
+                      ? activeFilterChips.map((c) => c.label).join(' • ')
+                      : 'Exports currently displayed active projects'}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleExportExcel('allActive')}
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">All Active Projects</span>
+                    <span className="text-[10px] font-bold text-slate-500">Pre-Handover</span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-400">
+                    Ignore current filters &amp; export all active projects
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleExportExcel('allIncludingHandover')}
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800">All Projects (Active + Handover)</span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-400">
+                    Full raw data export including Handover &amp; Completed
+                  </p>
+                </button>
+              </div>
+            )}
+          </div>
 
           {!isLogisticsOrInspector && (
             <button
@@ -1260,38 +1469,52 @@ export default function ProjectsPage() {
         </div>
       </div>
 
-      {/* Active Calendar / Month Filter Badge Banner */}
-      {hasDateFilterActive && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 bg-gradient-to-r from-indigo-50 via-sky-50 to-indigo-50 border border-indigo-200/90 rounded-2xl text-xs shadow-sm">
-          <div className="flex items-center gap-2.5 text-indigo-900">
-            <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
-              <Calendar className="w-4 h-4" />
+      {/* Active Filter Summary & Filter-Wise Export Banner */}
+      {hasAnyFilterActive && (
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3.5 bg-gradient-to-r from-indigo-50 via-sky-50 to-emerald-50/70 border border-indigo-200/90 rounded-2xl text-xs shadow-sm">
+          <div className="flex items-start sm:items-center gap-2.5 text-indigo-900">
+            <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+              <Filter className="w-4 h-4" />
             </div>
-            <div>
-              <span>
-                Calendar Filter (Order Date):{' '}
-                <strong className="text-slate-900 font-black">
-                  {selectedDate
-                    ? formatLongDayDate(selectedDate)
-                    : dateRangeFrom && dateRangeTo
-                    ? `${formatFullDayDate(dateRangeFrom)} – ${formatFullDayDate(dateRangeTo)}`
-                    : dateRangeFrom
-                    ? `From ${formatFullDayDate(dateRangeFrom)}`
-                    : formatMonthName(selectedMonth)}
-                </strong>
-              </span>
-              <span className="text-slate-600 text-[11px] ml-2">
-                ({filteredProjects.length} {filteredProjects.length === 1 ? 'Project' : 'Projects'} • Order Value: ₹{filteredTotalOrderValue.toLocaleString('en-IN')})
-              </span>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-slate-700">Active Filters:</span>
+                {activeFilterChips.map((chip) => (
+                  <span
+                    key={chip.key}
+                    className="px-2 py-0.5 rounded-lg bg-white text-indigo-900 border border-indigo-200/90 font-bold text-[11px]"
+                  >
+                    {chip.label}
+                  </span>
+                ))}
+              </div>
+              <div className="text-slate-600 text-[11px]">
+                Showing <strong className="text-slate-900">{filteredProjects.length}</strong>{' '}
+                {filteredProjects.length === 1 ? 'Project' : 'Projects'} • Order Value:{' '}
+                <strong className="text-slate-900">₹{filteredTotalOrderValue.toLocaleString('en-IN')}</strong>
+              </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={clearAllDateFilters}
-            className="px-3 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold border border-indigo-200 transition-colors cursor-pointer self-start sm:self-auto"
-          >
-            ✕ Reset Filter
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => handleExportExcel('filtered')}
+              disabled={exporting || filteredProjects.length === 0}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+              title="Download Excel containing only these filtered projects"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{exporting ? 'Exporting...' : `Export Filtered Excel (${filteredProjects.length})`}</span>
+            </button>
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="px-3 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold border border-indigo-200 transition-colors cursor-pointer"
+            >
+              ✕ Reset Filters
+            </button>
+          </div>
         </div>
       )}
 

@@ -1125,12 +1125,36 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
 });
 
 /**
- * GET /api/projects/export-excel
- * Exports raw data in Excel (.xlsx) format: Customer Name, Project Code, Stage, Schedule Date, Executed Date
+ * GET / POST /api/projects/export-excel
+ * Exports filter-wise or full raw data in Excel (.xlsx) format:
+ * All Stages (Raw Data), Current Stage Summary, Installation Programme Stages, and optional Filter Summary
  */
-projectRouter.get('/export-excel', async (req: AuthRequest, res: Response) => {
+const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
   try {
-    const { status, paymentStatus, search, employee } = req.query;
+    const rawParams: any = { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+    const { status, paymentStatus, search, employee, filterSummary } = rawParams;
+    const excludeHandoverFlag = rawParams.excludeHandover === true || rawParams.excludeHandover === 'true';
+    const rawProjectIds = rawParams.projectIds;
+    const hasExplicitProjectIds =
+      rawProjectIds !== undefined &&
+      rawProjectIds !== null &&
+      (Array.isArray(rawProjectIds) || (typeof rawProjectIds === 'string' && rawProjectIds.trim() !== ''));
+
+    const parsedProjectObjectIds: Types.ObjectId[] = [];
+    if (hasExplicitProjectIds) {
+      const idItems = Array.isArray(rawProjectIds)
+        ? rawProjectIds
+        : String(rawProjectIds)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+      for (const idStr of idItems) {
+        if (Types.ObjectId.isValid(String(idStr))) {
+          parsedProjectObjectIds.push(new Types.ObjectId(String(idStr)));
+        }
+      }
+    }
+
     const query: any = {};
     const andConditions: any[] = [];
 
@@ -1172,95 +1196,164 @@ projectRouter.get('/export-excel', async (req: AuthRequest, res: Response) => {
       }
     }
 
-    if (status && typeof status === 'string') {
-      if (status.includes(',')) {
-        const statuses = status.split(',');
-        const expandedStatuses = new Set<string>();
-        statuses.forEach((st) => {
-          const trimmed = st.trim();
-          expandedStatuses.add(trimmed);
-          if (trimmed === 'DISPATCH' || trimmed === 'MATERIAL_DISPATCHED') {
-            expandedStatuses.add('DISPATCH');
-            expandedStatuses.add('MATERIAL_DISPATCHED');
-          }
-          if (trimmed === 'MANUFACTURING' || trimmed === 'PRODUCTION_IN_PROGRESS') {
-            expandedStatuses.add('MANUFACTURING');
-            expandedStatuses.add('PRODUCTION_IN_PROGRESS');
-          }
-          if (trimmed === 'MATERIAL_DELIVERY') {
-            expandedStatuses.add('MATERIAL_DELIVERY');
-          }
-        });
-        query.projectStatus = { $in: Array.from(expandedStatuses) };
-      } else if (status === 'HANDOVER') {
-        query.projectStatus = { $in: ['TESTING', 'COMPLETED'] };
-      } else if (status === 'ACTIVE') {
+    if (hasExplicitProjectIds) {
+      andConditions.push({ _id: { $in: parsedProjectObjectIds } });
+    } else {
+      if (status && typeof status === 'string') {
+        if (status.includes(',')) {
+          const statuses = status.split(',');
+          const expandedStatuses = new Set<string>();
+          statuses.forEach((st) => {
+            const trimmed = st.trim();
+            expandedStatuses.add(trimmed);
+            if (trimmed === 'DISPATCH' || trimmed === 'MATERIAL_DISPATCHED') {
+              expandedStatuses.add('DISPATCH');
+              expandedStatuses.add('MATERIAL_DISPATCHED');
+            }
+            if (trimmed === 'MANUFACTURING' || trimmed === 'PRODUCTION_IN_PROGRESS') {
+              expandedStatuses.add('MANUFACTURING');
+              expandedStatuses.add('PRODUCTION_IN_PROGRESS');
+            }
+            if (trimmed === 'MATERIAL_DELIVERY') {
+              expandedStatuses.add('MATERIAL_DELIVERY');
+            }
+          });
+          query.projectStatus = { $in: Array.from(expandedStatuses) };
+        } else if (status === 'HANDOVER') {
+          query.projectStatus = { $in: ['TESTING', 'COMPLETED'] };
+        } else if (status === 'ACTIVE') {
+          query.projectStatus = { $nin: ['TESTING', 'COMPLETED', 'CANCELLED'] };
+        } else if (status === 'DISPATCH' || status === 'MATERIAL_DISPATCHED') {
+          query.projectStatus = { $in: ['DISPATCH', 'MATERIAL_DISPATCHED'] };
+        } else if (status === 'MANUFACTURING' || status === 'PRODUCTION_IN_PROGRESS') {
+          query.projectStatus = { $in: ['MANUFACTURING', 'PRODUCTION_IN_PROGRESS'] };
+        } else {
+          query.projectStatus = status;
+        }
+      } else if (excludeHandoverFlag) {
         query.projectStatus = { $nin: ['TESTING', 'COMPLETED', 'CANCELLED'] };
-      } else if (status === 'DISPATCH' || status === 'MATERIAL_DISPATCHED') {
-        query.projectStatus = { $in: ['DISPATCH', 'MATERIAL_DISPATCHED'] };
-      } else if (status === 'MANUFACTURING' || status === 'PRODUCTION_IN_PROGRESS') {
-        query.projectStatus = { $in: ['MANUFACTURING', 'PRODUCTION_IN_PROGRESS'] };
-      } else {
-        query.projectStatus = status;
       }
-    } else if (req.query.excludeHandover === 'true') {
-      query.projectStatus = { $nin: ['TESTING', 'COMPLETED', 'CANCELLED'] };
-    }
 
-    if (paymentStatus && typeof paymentStatus === 'string') {
-      if (paymentStatus.includes(',')) {
-        query.paymentStatus = { $in: paymentStatus.split(',') };
-      } else if (paymentStatus === 'AWAITING' || paymentStatus === 'PENDING_PARTIAL') {
-        query.paymentStatus = { $in: ['PENDING', 'PARTIAL_PAID'] };
-      } else {
-        query.paymentStatus = paymentStatus;
+      if (paymentStatus && typeof paymentStatus === 'string') {
+        if (paymentStatus.includes(',')) {
+          query.paymentStatus = { $in: paymentStatus.split(',') };
+        } else if (paymentStatus === 'AWAITING' || paymentStatus === 'PENDING_PARTIAL') {
+          query.paymentStatus = { $in: ['PENDING', 'PARTIAL_PAID'] };
+        } else {
+          query.paymentStatus = paymentStatus;
+        }
       }
-    }
 
-    if (employee && typeof employee === 'string') {
-      query.assignedEmployee = employee;
-    }
+      if (employee && typeof employee === 'string') {
+        query.assignedEmployee = employee;
+      }
 
-    const exportDateRange = resolveProjectDateRange(req.query);
-    if (exportDateRange) {
-      andConditions.push(buildOrderDateRangeClause(exportDateRange));
-    }
+      if (search && typeof search === 'string' && search.trim()) {
+        const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const searchRegex = new RegExp(escapedSearch, 'i');
+        const matchingSearchCustomers = await Customer.find({
+          $or: [
+            { fullName: searchRegex },
+            { customerId: searchRegex },
+            { phoneNumber: searchRegex },
+            { whatsappNumber: searchRegex },
+            { email: searchRegex },
+            { address: searchRegex },
+            { city: searchRegex },
+          ],
+        })
+          .select('_id')
+          .lean();
+        const matchingSearchCustomerIds = matchingSearchCustomers.map((c) => c._id);
 
-    if (search && typeof search === 'string' && search.trim()) {
-      const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(escapedSearch, 'i');
-      const matchingSearchCustomers = await Customer.find({
-        $or: [
-          { fullName: searchRegex },
-          { customerId: searchRegex },
-          { phoneNumber: searchRegex },
-          { whatsappNumber: searchRegex },
-          { email: searchRegex },
-        ],
-      })
-        .select('_id')
-        .lean();
-      const matchingSearchCustomerIds = matchingSearchCustomers.map((c) => c._id);
-
-      andConditions.push({
-        $or: [
-          { projectName: searchRegex },
-          { projectId: searchRegex },
-          { liftModel: searchRegex },
-          { siteAddress: searchRegex },
-          ...(matchingSearchCustomerIds.length > 0 ? [{ customerId: { $in: matchingSearchCustomerIds } }] : []),
-        ],
-      });
+        andConditions.push({
+          $or: [
+            { projectName: searchRegex },
+            { projectId: searchRegex },
+            { customerCode: searchRegex },
+            { liftModel: searchRegex },
+            { siteAddress: searchRegex },
+            { vrlLrNumber: searchRegex },
+            { trackingNumber: searchRegex },
+            { vehicleNumber: searchRegex },
+            { transporterName: searchRegex },
+            { whatsappGroupId: searchRegex },
+            { whatsappGroupName: searchRegex },
+            ...(matchingSearchCustomerIds.length > 0 ? [{ customerId: { $in: matchingSearchCustomerIds } }] : []),
+          ],
+        });
+      }
     }
 
     if (andConditions.length > 0) {
       query.$and = andConditions;
     }
 
-    let projects = await Project.find(query).select('-drawingData').populate('customerId').sort({ createdAt: -1 });
+    const [rawExportProjects, linkedExportQuotations] = await Promise.all([
+      Project.find(query).select('-drawingData').populate('customerId').sort({ createdAt: -1 }),
+      Quotation.find({
+        $or: [
+          { status: 'CRM_APPROVED' },
+          { createdProjectId: { $exists: true, $ne: null } },
+          { createdProjectCode: { $exists: true, $nin: ['', null] } },
+        ],
+      })
+        .select('offerNo createdAt createdProjectId createdProjectCode data.offerDate data.clientSignDate data.alphaSignDate')
+        .sort({ stage: -1, updatedAt: -1 })
+        .lean(),
+    ]);
+
+    const exportQuoteByProjId = new Map<string, any>();
+    const exportQuoteByProjCode = new Map<string, any>();
+    for (const q of linkedExportQuotations) {
+      if (q.createdProjectId && !exportQuoteByProjId.has(String(q.createdProjectId))) {
+        exportQuoteByProjId.set(String(q.createdProjectId), q);
+      }
+      if (q.createdProjectCode && !exportQuoteByProjCode.has(String(q.createdProjectCode).toUpperCase())) {
+        exportQuoteByProjCode.set(String(q.createdProjectCode).toUpperCase(), q);
+      }
+    }
+
+    // Resolve effective Order Date (including linked quotation offerDate) consistently with GET /api/projects
+    let projects: any[] = rawExportProjects.map((projDoc: any) => {
+      const projObj = projDoc.toObject ? projDoc.toObject() : { ...projDoc };
+      const projIdStr = String(projObj._id || '');
+      const projCodeStr = String(projObj.projectId || '').toUpperCase();
+      const matchedQuote =
+        (projIdStr && exportQuoteByProjId.get(projIdStr)) ||
+        (projCodeStr && exportQuoteByProjCode.get(projCodeStr)) ||
+        null;
+      const qData = matchedQuote?.data || {};
+      const quotationOrderDate = matchedQuote
+        ? parseProjectInputDate(qData.offerDate) ||
+          parseProjectInputDate(qData.clientSignDate) ||
+          parseProjectInputDate(qData.alphaSignDate) ||
+          matchedQuote.createdAt
+        : undefined;
+      const isLinkedQuoteProject = Boolean(projObj.quotationOfferNo || matchedQuote);
+      const isDefaultOrderDate =
+        !projObj.orderDate ||
+        (projObj.createdAt &&
+          Math.abs(new Date(projObj.orderDate).getTime() - new Date(projObj.createdAt).getTime()) < 5000);
+      projObj.orderDate =
+        isLinkedQuoteProject && isDefaultOrderDate && quotationOrderDate
+          ? quotationOrderDate
+          : projObj.orderDate || quotationOrderDate || projObj.createdAt;
+      return projObj;
+    });
 
     if (isTlUser(req.user)) {
       projects = projects.filter((p) => isProjectAccessibleByTl(p, req.user));
+    }
+
+    // Apply Order Date range filter when not exporting by explicit projectIds
+    const exportDateRange = !hasExplicitProjectIds ? resolveProjectDateRange(rawParams) : null;
+    if (exportDateRange) {
+      projects = projects.filter((p) => {
+        const dt = p.orderDate ? new Date(p.orderDate) : p.createdAt ? new Date(p.createdAt) : null;
+        if (!dt || isNaN(dt.getTime())) return false;
+        return dt.getTime() >= exportDateRange.start.getTime() && dt.getTime() <= exportDateRange.end.getTime();
+      });
     }
 
     const MILESTONE_STAGES = [
@@ -1832,6 +1925,40 @@ projectRouter.get('/export-excel', async (req: AuthRequest, res: Response) => {
       XLSX.utils.book_append_sheet(workbook, wsInstallation, 'Installation Programme Stages');
     }
 
+    const totalExportOrderVal = projects.reduce((sum, p) => sum + Number(p.orderValue || 0), 0);
+    const totalExportPaid = projects.reduce((sum, p) => sum + Number(p.totalPaid || 0), 0);
+    const totalExportBalance = projects.reduce(
+      (sum, p) => sum + Math.max(0, p.balanceAmount !== undefined && p.balanceAmount !== null ? Number(p.balanceAmount) : Number(p.orderValue || 0) - Number(p.totalPaid || 0)),
+      0
+    );
+    const appliedFiltersText =
+      (typeof filterSummary === 'string' && filterSummary.trim()) ||
+      [
+        excludeHandoverFlag ? 'Scope: Active Projects (Pre-Handover)' : 'Scope: Active & Handover Projects',
+        status ? `Stage: ${formatStageLabel(String(status))}` : null,
+        paymentStatus ? `Payment: ${String(paymentStatus)}` : null,
+        rawParams.fromDate || rawParams.toDate
+          ? `Order Date: ${rawParams.fromDate || '...'} to ${rawParams.toDate || '...'}`
+          : rawParams.month && rawParams.month !== 'ALL'
+          ? `Order Month: ${rawParams.month}`
+          : null,
+        search ? `Search: ${String(search).trim()}` : null,
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+    const filterSummaryRows = [
+      { Field: 'Export Date & Time', Value: new Date().toLocaleString('en-IN') },
+      { Field: 'Applied Filters', Value: appliedFiltersText || 'All Projects' },
+      { Field: 'Total Exported Projects', Value: projects.length },
+      { Field: 'Total Order Value (INR)', Value: totalExportOrderVal },
+      { Field: 'Total Payment Collected (INR)', Value: totalExportPaid },
+      { Field: 'Total Pending Balance (INR)', Value: totalExportBalance },
+    ];
+    const wsFilterSummary = XLSX.utils.json_to_sheet(filterSummaryRows);
+    wsFilterSummary['!cols'] = getAutoColumnWidths(filterSummaryRows);
+    XLSX.utils.book_append_sheet(workbook, wsFilterSummary, 'Filter Summary');
+
     const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
     const filename = `Projects_Raw_Data_${new Date().toISOString().slice(0, 10)}.xlsx`;
 
@@ -1842,7 +1969,10 @@ projectRouter.get('/export-excel', async (req: AuthRequest, res: Response) => {
     console.error('[ExportExcel] Error exporting projects:', err);
     return res.status(500).json({ success: false, message: err.message });
   }
-});
+};
+
+projectRouter.get('/export-excel', handleExportProjectsExcel);
+projectRouter.post('/export-excel', handleExportProjectsExcel);
 
 /**
  * GET /api/projects/:id

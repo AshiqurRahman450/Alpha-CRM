@@ -1051,7 +1051,44 @@ export const api = {
     }
     return res;
   },
-  exportProjectsExcel: async (params?: { status?: string; paymentStatus?: string; search?: string; excludeHandover?: boolean; month?: string; year?: number | string; fromDate?: string; toDate?: string }): Promise<Blob> => {
+  exportProjectsExcel: async (params?: {
+    status?: string;
+    paymentStatus?: string;
+    search?: string;
+    excludeHandover?: boolean;
+    month?: string;
+    year?: number | string;
+    fromDate?: string;
+    toDate?: string;
+    projectIds?: string[];
+    filterSummary?: string;
+  }): Promise<Blob> => {
+    const token = getAuthToken();
+    const baseUrl = getApiBaseUrl();
+
+    // Prefer POST when explicit filtered projectIds or filterSummary are passed (no URL length limits, 100% exact match)
+    if (params?.projectIds || params?.filterSummary) {
+      const postHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        postHeaders['Authorization'] = `Bearer ${token}`;
+      }
+      const postRes = await fetch(`${baseUrl}/api/projects/export-excel`, {
+        method: 'POST',
+        headers: postHeaders,
+        body: JSON.stringify(params),
+      });
+      if (postRes.ok) {
+        return postRes.blob();
+      }
+      // Fall back to GET if an older server doesn't expose POST /export-excel yet
+      if (postRes.status !== 404 && postRes.status !== 405) {
+        const err = await postRes.json().catch(() => ({ message: 'Failed to export Excel file' }));
+        throw new Error(err.message || 'Failed to export Excel file');
+      }
+    }
+
     const q = new URLSearchParams();
     if (params?.status) q.append('status', params.status);
     if (params?.paymentStatus) q.append('paymentStatus', params.paymentStatus);
@@ -1061,14 +1098,15 @@ export const api = {
     if (params?.year) q.append('year', String(params.year));
     if (params?.fromDate) q.append('fromDate', params.fromDate);
     if (params?.toDate) q.append('toDate', params.toDate);
+    if (params?.projectIds && params.projectIds.length > 0 && params.projectIds.length <= 150) {
+      q.append('projectIds', params.projectIds.join(','));
+    }
 
-    const token = getAuthToken();
     const headers: Record<string, string> = {};
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const baseUrl = getApiBaseUrl();
     const endpoint = `/api/projects/export-excel${q.toString() ? `?${q.toString()}` : ''}`;
     const res = await fetch(`${baseUrl}${endpoint}`, {
       method: 'GET',
