@@ -30,7 +30,7 @@ import {
   handleDrawingAndCabinApprovedWorkflow,
   handleSixStageProductionCompletedWorkflow,
 } from '../services/scheduler/schedulerService';
-import { whatsAppWebBot, watiService } from '../services/whatsapp';
+import { whatsAppWebBot, watiService, normalizeWhatsAppPhone } from '../services/whatsapp';
 import { dispatchWhatsAppGroupWelcomeMessage, resolveShouldSendWelcomeMessage } from './whatsapp';
 import {
   generateInitialSchedule,
@@ -3424,13 +3424,15 @@ projectRouter.post('/:id/request-payment', authorize('ADMIN', 'CRM', 'MANAGER'),
     const { requestedAmount, paymentType, notes, accountantPhone, accountantName } = req.body;
 
     // Resolve Accountant contact details
-    let targetAccountantPhone = accountantPhone;
-    let targetAccountantName = accountantName;
+    let targetAccountantPhone = accountantPhone ? String(accountantPhone).trim() : '';
+    let targetAccountantName = accountantName ? String(accountantName).trim() : '';
     if (!targetAccountantPhone) {
-      const accountantUser = await User.findOne({ role: 'ACCOUNTANT' });
+      const accountantUser =
+        (await User.findOne({ role: 'ACCOUNTANT', isActive: { $ne: false }, phone: { $exists: true, $ne: '' } })) ||
+        (await User.findOne({ role: 'ACCOUNTANT' }));
       if (accountantUser) {
-        targetAccountantPhone = accountantUser.phone;
-        targetAccountantName = accountantUser.name;
+        targetAccountantPhone = accountantUser.phone || '';
+        targetAccountantName = targetAccountantName || accountantUser.name || '';
       }
     }
     if (!targetAccountantPhone) {
@@ -3470,10 +3472,11 @@ projectRouter.post('/:id/request-payment', authorize('ADMIN', 'CRM', 'MANAGER'),
       userName: req.user?.name,
     });
 
-    // Send 1-to-1 WhatsApp alert to the Accountant
+    // Send 1-to-1 WhatsApp alert to the Accountant strictly through WhatsApp Web Bot
     let accountantNotified = false;
     let accountantDispatchError: string | null = null;
-    let usedProvider = 'WhatsApp Bot';
+    const usedProvider = 'WhatsApp Bot';
+    const cleanTargetPhone = normalizeWhatsAppPhone(targetAccountantPhone);
 
     try {
       await ensureProjectCustomerPopulated(project);
@@ -3487,93 +3490,97 @@ projectRouter.post('/:id/request-payment', authorize('ADMIN', 'CRM', 'MANAGER'),
 
       const accountantMsg = `🔔 *Payment Collection Request* 🔔\n\nDear ${targetAccountantName},\nA payment collection request has been submitted by CRM (*${project.paymentRequest.requestedBy}*).\n\n*Project Details:*\n• *Project:* ${project.projectName} (${project.projectId})\n• *Customer Name:* ${customerName}\n• *Customer Phone:* ${customerPhone}\n• *Total Order Value:* ₹${orderVal}\n• *Total Collected:* ₹${totPaid}\n• *Current Balance:* ₹${balAmt}\n\n*Collection Details:*\n• *Amount to Collect:* ₹${reqAmt}\n• *Payment Stage:* ${project.paymentRequest.paymentType}\n• *Requested By:* ${project.paymentRequest.requestedBy}${crmPhone ? ` (+${crmPhone.replace(/\D/g, '')})` : ''}\n${notes ? `• *CRM Notes:* ${notes}\n` : ''}\nPlease follow up with the customer, collect/verify the payment, and record the payment receipt on the Alpha Elevators CRM dashboard.\n\nThank you,\nAlpha Elevators CRM`;
 
-      const botStatus = whatsAppWebBot.getStatus();
-      if (botStatus.isConnected) {
-        console.log(`[PaymentRequest] Sending 1-to-1 WhatsApp message to Accountant ${targetAccountantName} (+${targetAccountantPhone}) via Web Bot`);
-        const botRes = await whatsAppWebBot.sendDirectMessage(targetAccountantPhone, accountantMsg);
-        if (botRes.success) {
-          accountantNotified = true;
-          usedProvider = 'WhatsApp Bot';
-          await WhatsAppMessageLog.create({
+      console.log(`[PaymentRequest] Sending 1-to-1 WhatsApp alert to Accountant ${targetAccountantName} (+${cleanTargetPhone || targetAccountantPhone}) strictly via WhatsApp Web Bot`);
+      const botRes = await whatsAppWebBot.sendDirectMessage(targetAccountantPhone, accountantMsg);
+      const nowTs = new Date();
+      const logGroupId = `DIRECT_${cleanTargetPhone || targetAccountantPhone}`;
+
+      if (botRes.success) {
+        accountantNotified = true;
+        await WhatsAppMessageLog.create({
+          projectId: project._id,
+          groupId: logGroupId,
+          recipientPhone: cleanTargetPhone || targetAccountantPhone,
+          recipientName: targetAccountantName,
+          messageText: accountantMsg,
+          messageType: 'text',
+          scheduledAt: nowTs,
+          attemptedAt: nowTs,
+          sentAt: nowTs,
+          providerMessageId: botRes.messageId,
+          status: 'SENT',
+          attemptCount: 1,
+          isDryRun: false,
+          metadata: { provider: 'WHATSAPP_BOT', type: 'ACCOUNTANT_PAYMENT_REQUEST', directJid: botRes.directJid },
+        });
+
+        if (customer?._id) {
+          await WhatsAppMessage.create({
             projectId: project._id,
-            recipientPhone: targetAccountantPhone,
-            recipientName: targetAccountantName,
-            messageText: accountantMsg,
+            projectCode: project.projectId,
+            customerId: customer._id,
+            customerName,
+            groupId: logGroupId,
+            templateName: 'ACCOUNTANT_PAYMENT_REQUEST',
+            metaMessageId: botRes.messageId,
             messageType: 'text',
-            scheduledAt: new Date(),
-            attemptedAt: new Date(),
-            sentAt: new Date(),
-            providerMessageId: botRes.messageId,
+            recipientType: 'individual',
+            direction: 'OUTGOING',
+            senderName: req.user?.name || 'CRM',
+            senderPhone: cleanTargetPhone || targetAccountantPhone,
+            messageContent: accountantMsg,
             status: 'SENT',
-            attemptCount: 1,
-            isDryRun: false,
-          });
-          console.log(`[PaymentRequest] 1-to-1 message sent directly to Accountant (+${targetAccountantPhone}) via Web Bot! ID: ${botRes.messageId}`);
-        } else {
-          accountantDispatchError = botRes.error || 'Web Bot failed to dispatch direct message';
+            sentAt: nowTs,
+            isAutomated: true,
+          }).catch(() => {});
         }
-      }
 
-      // Fallback to WATI if Web Bot is not connected or failed
-      if (!accountantNotified) {
-        try {
-          console.log(`[PaymentRequest] Dispatching 1-to-1 WhatsApp message to Accountant (+${targetAccountantPhone}) via WATI`);
-          const watiRes = await watiService.sendGroupText({
-            target: targetAccountantPhone,
-            targetType: 'DIRECT',
-            text: accountantMsg,
-            contactName: targetAccountantName,
-          });
-          if (watiRes.success) {
-            accountantNotified = true;
-            usedProvider = 'WATI';
-            await WhatsAppMessageLog.create({
-              projectId: project._id,
-              recipientPhone: targetAccountantPhone,
-              recipientName: targetAccountantName,
-              messageText: accountantMsg,
-              messageType: 'text',
-              scheduledAt: new Date(),
-              attemptedAt: new Date(),
-              sentAt: new Date(),
-              providerMessageId: watiRes.messageId,
-              status: 'SENT',
-              attemptCount: 1,
-              isDryRun: false,
-            });
-            console.log(`[PaymentRequest] 1-to-1 message sent to Accountant (+${targetAccountantPhone}) via WATI! ID: ${watiRes.messageId}`);
-          } else {
-            accountantDispatchError = watiRes.error || accountantDispatchError;
-          }
-        } catch (watiErr: any) {
-          console.error('[PaymentRequest] WATI fallback error:', watiErr.message);
-          accountantDispatchError = watiErr.message;
-        }
-      }
+        console.log(`[PaymentRequest] 1-to-1 message sent directly to Accountant (+${cleanTargetPhone || targetAccountantPhone}) via WhatsApp Web Bot! ID: ${botRes.messageId}`);
 
-      if (accountantNotified) {
         await logProjectActivity({
           projectId: project._id,
           projectCode: project.projectId,
           type: 'WHATSAPP_SENT',
-          description: `1-to-1 WhatsApp payment request alert sent to Accountant ${targetAccountantName} (+${targetAccountantPhone}) via ${usedProvider}`,
+          description: `1-to-1 WhatsApp payment request alert sent to Accountant ${targetAccountantName} (+${cleanTargetPhone || targetAccountantPhone}) via ${usedProvider}`,
           userId: req.user?._id,
           userName: req.user?.name,
         });
+      } else {
+        accountantDispatchError = botRes.error || 'WhatsApp Web Bot failed to dispatch 1-to-1 message';
+        console.warn(`[PaymentRequest] WhatsApp Web Bot dispatch failed for Accountant (+${cleanTargetPhone || targetAccountantPhone}): ${accountantDispatchError}`);
+        await WhatsAppMessageLog.create({
+          projectId: project._id,
+          groupId: logGroupId,
+          recipientPhone: cleanTargetPhone || targetAccountantPhone,
+          recipientName: targetAccountantName,
+          messageText: accountantMsg,
+          messageType: 'text',
+          scheduledAt: nowTs,
+          attemptedAt: nowTs,
+          status: 'FAILED',
+          attemptCount: 1,
+          lastError: accountantDispatchError,
+          isDryRun: false,
+          metadata: { provider: 'WHATSAPP_BOT', type: 'ACCOUNTANT_PAYMENT_REQUEST' },
+        }).catch(() => {});
       }
     } catch (msgErr: any) {
-      console.error('[PaymentRequest] Failed to dispatch WhatsApp message to accountant:', msgErr.message);
+      console.error('[PaymentRequest] Failed to dispatch WhatsApp Bot message to accountant:', msgErr.message);
       accountantDispatchError = msgErr.message;
     }
 
+    const latestBotStatus = whatsAppWebBot.getStatus();
     return res.json({
       success: true,
       message: accountantNotified
-        ? `Payment collection request sent to Accountant (${targetAccountantName}) and 1-to-1 WhatsApp alert dispatched successfully!`
-        : `Payment collection request sent to Accountant (${targetAccountantName}) successfully! (WhatsApp note: ${accountantDispatchError || 'Bot queued'})`,
+        ? `Payment collection request sent to Accountant (${targetAccountantName}) and 1-to-1 WhatsApp alert dispatched via WhatsApp Bot!`
+        : `Payment collection request saved for Accountant (${targetAccountantName}), but WhatsApp Bot alert failed: ${accountantDispatchError || 'WhatsApp Bot is disconnected'}`,
       data: project,
       accountantNotified,
       accountantDispatchError,
+      usedProvider,
+      botConnected: latestBotStatus.isConnected,
+      botPhoneNumber: latestBotStatus.botPhoneNumber,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });

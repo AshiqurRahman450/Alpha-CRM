@@ -673,23 +673,52 @@ class WhatsAppWebBotService {
   }
 
   /**
+   * If saved session credentials exist and the bot is reconnecting or idle,
+   * kick off initialize() and wait briefly for the socket to reach CONNECTED.
+   */
+  public async ensureConnectedIfPossible(timeoutMs: number = 4500): Promise<boolean> {
+    if (this.sock && this.status === 'CONNECTED') return true;
+
+    const credsPath = path.join(this.authDir, 'creds.json');
+    if (!fs.existsSync(credsPath)) {
+      return false;
+    }
+
+    if (this.status === 'DISCONNECTED' && !this.isInitializing) {
+      this.initialize().catch((err: any) => {
+        console.warn('[WhatsAppWebBot] Auto-init notice:', err?.message);
+      });
+    }
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (this.sock && this.status === 'CONNECTED') return true;
+      if (this.status === 'SCAN_QR') return false;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    return Boolean(this.sock && this.status === 'CONNECTED');
+  }
+
+  /**
    * Send 1-to-1 direct WhatsApp message to an individual phone number (no 24h Meta restriction)
    */
   public async sendDirectMessage(
     phoneNumber: string,
     messageText: string
   ): Promise<{ success: boolean; messageId?: string; directJid?: string; error?: string }> {
-    if (!this.sock || this.status !== 'CONNECTED') {
+    const ready = await this.ensureConnectedIfPossible(4500);
+    if (!ready || !this.sock || this.status !== 'CONNECTED') {
       return {
         success: false,
-        error: 'WhatsApp Web Bot is not connected. Please scan the QR code to activate WhatsApp bot messaging.',
+        error: 'WhatsApp Web Bot is not connected. Please scan the QR code in WhatsApp Settings to activate WhatsApp bot messaging.',
       };
     }
 
     try {
       const cleanPhone = normalizeWhatsAppPhone(phoneNumber);
-      if (!cleanPhone) {
-        return { success: false, error: 'Invalid phone number provided.' };
+      if (!cleanPhone || cleanPhone.length < 10) {
+        return { success: false, error: 'Invalid WhatsApp phone number provided.' };
       }
 
       // If destination phone matches the connected bot number, route via sendSelfMessage
@@ -699,13 +728,46 @@ class WhatsAppWebBotService {
         return this.sendSelfMessage(messageText);
       }
 
-      const directJid = `${cleanPhone}@s.whatsapp.net`;
-      console.log(`[WhatsAppWebBot] Dispatching direct message to 1-to-1 JID: ${directJid}`);
-      const res = await this.sock.sendMessage(directJid, { text: messageText });
+      // Verify registration & resolve canonical JID via onWhatsApp (primes session keys on multi-device/Business)
+      let directJid = `${cleanPhone}@s.whatsapp.net`;
+      if (typeof this.sock.onWhatsApp === 'function') {
+        try {
+          const checkPromise = this.sock.onWhatsApp(cleanPhone);
+          const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
+          const checkRes: any = await Promise.race([checkPromise, timeoutPromise]);
+          if (Array.isArray(checkRes) && checkRes.length > 0) {
+            const first = checkRes[0];
+            if (first && first.exists === false) {
+              return {
+                success: false,
+                error: `Phone number +${cleanPhone} is not registered on WhatsApp.`,
+              };
+            }
+            if (first?.jid) {
+              directJid = first.jid;
+            }
+          }
+        } catch (verifyErr: any) {
+          console.warn(`[WhatsAppWebBot] onWhatsApp check notice for ${cleanPhone}:`, verifyErr?.message);
+        }
+      }
+
+      console.log(`[WhatsAppWebBot] Dispatching 1-to-1 direct message to JID: ${directJid}`);
+      let res: any;
+      try {
+        res = await this.sock.sendMessage(directJid, { text: messageText });
+      } catch (firstErr: any) {
+        console.warn(`[WhatsAppWebBot] First direct send attempt failed (${firstErr?.message}); retrying in 1.2s...`);
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        res = await this.sock.sendMessage(directJid, { text: messageText });
+      }
+
       const messageId = res?.key?.id || `WB_DIR_${Date.now()}`;
+      if (res?.key?.id) this.outgoingBotMessageIds.add(res.key.id);
       if (res?.key?.id && res?.message) {
         this.cacheMessage(res.key.id, res.message);
       }
+      this.logEvent('DIRECT_MESSAGE_SENT', { directJid, messageId });
       console.log(`[WhatsAppWebBot] Direct message posted successfully! ID: ${messageId}`);
       return {
         success: true,
@@ -714,6 +776,7 @@ class WhatsAppWebBotService {
       };
     } catch (err: any) {
       console.error('[WhatsAppWebBot] Failed to send direct message:', err.message);
+      this.logEvent('DIRECT_MESSAGE_FAILED', { phoneNumber, error: err?.message });
       return {
         success: false,
         error: err.message || 'Failed to dispatch 1-to-1 WhatsApp message',

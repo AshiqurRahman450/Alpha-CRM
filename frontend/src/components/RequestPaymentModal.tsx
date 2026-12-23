@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { IndianRupee, Send, X, AlertCircle, CheckCircle2, Clock, MessageSquare, Phone } from 'lucide-react';
+import Link from 'next/link';
+import { IndianRupee, Send, X, AlertCircle, CheckCircle2, Clock, MessageSquare, Phone, Wifi, WifiOff } from 'lucide-react';
 import { api } from '../lib/api';
 import { toast } from 'react-hot-toast';
 import { ProjectPricingBreakdown } from './ProjectPricingBreakdown';
@@ -26,6 +27,8 @@ export default function RequestPaymentModal({
   const [paymentType, setPaymentType] = useState<string>(`Payment ${nextPayNum}`);
   const [accountantName, setAccountantName] = useState<string>('Vincy (Accountant)');
   const [accountantPhone, setAccountantPhone] = useState<string>('+91 98400 99881');
+  const [accountantUsers, setAccountantUsers] = useState<any[]>([]);
+  const [botStatus, setBotStatus] = useState<{ isConnected: boolean; status: string; botPhoneNumber?: string | null } | null>(null);
   const [notes, setNotes] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,12 +36,15 @@ export default function RequestPaymentModal({
   useEffect(() => {
     if (project && isOpen) {
       const nextNum = existingPaymentsCount + 1;
+      const savedPhone = project.paymentRequest?.accountantPhone || '';
+      const isPlaceholderPhone = savedPhone.replace(/\D/g, '').endsWith('9840099881');
+
       if (project.paymentRequest?.status === 'REQUESTED') {
         setPaymentType(project.paymentRequest.paymentType || `Payment ${nextNum}`);
         setRequestedAmount(project.paymentRequest.requestedAmount ? String(project.paymentRequest.requestedAmount) : '');
         setNotes(project.paymentRequest.notes || '');
-        if (project.paymentRequest.accountantPhone) {
-          setAccountantPhone(project.paymentRequest.accountantPhone);
+        if (savedPhone) {
+          setAccountantPhone(savedPhone);
         }
         if (project.paymentRequest.accountantName) {
           setAccountantName(project.paymentRequest.accountantName);
@@ -49,11 +55,26 @@ export default function RequestPaymentModal({
         setNotes('');
       }
 
-      // Try fetching active accountant from system users
+      // Fetch live WhatsApp Web Bot connection status
+      api.getWhatsAppBotStatus(false).then((res: any) => {
+        const st = res?.data || res;
+        if (st) {
+          setBotStatus({
+            isConnected: Boolean(st.isConnected || st.status === 'CONNECTED'),
+            status: st.status || 'DISCONNECTED',
+            botPhoneNumber: st.botPhoneNumber || null,
+          });
+        }
+      }).catch(() => {
+        setBotStatus({ isConnected: false, status: 'DISCONNECTED', botPhoneNumber: null });
+      });
+
+      // Try fetching active accountant(s) from system users
       api.getUsers().then((res) => {
         if (res?.data && Array.isArray(res.data)) {
-          const accountants = res.data.filter((u: any) => u.role === 'ACCOUNTANT');
-          if (accountants.length > 0 && !project.paymentRequest?.accountantPhone) {
+          const accountants = res.data.filter((u: any) => u.role === 'ACCOUNTANT' && u.isActive !== false);
+          setAccountantUsers(accountants);
+          if (accountants.length > 0 && (!savedPhone || isPlaceholderPhone)) {
             setAccountantName(accountants[0].name || 'Vincy (Accountant)');
             if (accountants[0].phone) setAccountantPhone(accountants[0].phone);
           }
@@ -87,7 +108,14 @@ export default function RequestPaymentModal({
         accountantName: accountantName.trim(),
       });
 
-      toast.success(res.message || 'Payment request sent to Accountant and 1-to-1 WhatsApp alert dispatched!');
+      if (res.accountantNotified) {
+        toast.success(res.message || 'Payment request sent to Accountant and 1-to-1 WhatsApp alert dispatched via WhatsApp Bot!');
+      } else {
+        toast.error(
+          res.message || `Payment request saved, but WhatsApp Bot could not send 1-to-1 alert: ${res.accountantDispatchError || 'Bot disconnected'}`,
+          { duration: 6000 }
+        );
+      }
       onSuccess(res.data);
       onClose();
     } catch (err: any) {
@@ -181,19 +209,55 @@ export default function RequestPaymentModal({
             </div>
           </div>
 
-          {/* Accountant 1-to-1 WhatsApp Contact Card */}
-          <div className="space-y-1.5 bg-gradient-to-r from-emerald-50/90 to-teal-50/70 p-3.5 rounded-2xl border border-emerald-200/80 shadow-sm">
-            <div className="flex items-center justify-between">
+          {/* Accountant 1-to-1 WhatsApp Contact Card (WhatsApp Web Bot) */}
+          <div className="space-y-2 bg-gradient-to-r from-emerald-50/90 to-teal-50/70 p-3.5 rounded-2xl border border-emerald-200/80 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
               <label className="text-[11px] font-extrabold text-emerald-950 flex items-center gap-1.5">
                 <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Accountant 1-to-1 WhatsApp Alert:</span>
               </label>
-              <span className="text-[10px] bg-emerald-200/70 text-emerald-800 font-extrabold px-2 py-0.5 rounded-full flex items-center gap-1">
-                <Phone className="w-2.5 h-2.5" />
-                <span>Direct WhatsApp</span>
-              </span>
+              {botStatus?.isConnected ? (
+                <span className="text-[10px] bg-emerald-200/80 text-emerald-900 font-extrabold px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <Wifi className="w-2.5 h-2.5 text-emerald-700" />
+                  <span>WhatsApp Bot Connected{botStatus.botPhoneNumber ? ` (+${botStatus.botPhoneNumber})` : ''}</span>
+                </span>
+              ) : (
+                <Link
+                  href="/whatsapp"
+                  className="text-[10px] bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-extrabold px-2 py-0.5 rounded-full flex items-center gap-1 transition-colors"
+                  title="Open WhatsApp Bot settings to scan QR code"
+                >
+                  <WifiOff className="w-2.5 h-2.5 text-amber-700" />
+                  <span>WhatsApp Bot Offline — Connect →</span>
+                </Link>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-1">
+
+            {accountantUsers.length > 1 && (
+              <div>
+                <span className="text-[10px] text-emerald-800 font-semibold block mb-0.5">Select Accountant Profile:</span>
+                <select
+                  onChange={(e) => {
+                    const selectedUser = accountantUsers.find((u: any) => (u._id || u.id) === e.target.value);
+                    if (selectedUser) {
+                      setAccountantName(selectedUser.name || '');
+                      if (selectedUser.phone) setAccountantPhone(selectedUser.phone);
+                    }
+                  }}
+                  defaultValue=""
+                  className="w-full p-2 text-xs border border-emerald-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-semibold text-emerald-950"
+                >
+                  <option value="" disabled>-- Choose Accountant --</option>
+                  {accountantUsers.map((u: any) => (
+                    <option key={u._id || u.id} value={u._id || u.id}>
+                      {u.name} {u.phone ? `(${u.phone})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
               <div>
                 <span className="text-[10px] text-emerald-800 font-semibold block mb-0.5">Accountant Name:</span>
                 <input
@@ -218,7 +282,7 @@ export default function RequestPaymentModal({
               </div>
             </div>
             <p className="text-[10.5px] text-emerald-700 leading-relaxed pt-0.5">
-              ✓ Upon submission, a personalized 1-to-1 WhatsApp message with project details, collection amount, and CRM notes will be automatically dispatched to this number.
+              ✓ Upon submission, a 1-to-1 WhatsApp message with project details, collection amount, and CRM notes is dispatched directly to this number through the connected <strong>WhatsApp Bot</strong>.
             </p>
           </div>
 
