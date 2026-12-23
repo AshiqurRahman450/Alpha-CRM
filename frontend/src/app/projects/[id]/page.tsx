@@ -421,8 +421,8 @@ export default function ProjectDetailPage() {
   const paidPercent = Math.round(((project.totalPaid || 0) / project.orderValue) * 100);
 
   const resolvedMaterialDeliveryDays = (() => {
-    if (Number(project.materialDeliveryDays) > 0) return Number(project.materialDeliveryDays);
     if (Number(project.quotationDeliveryDays) > 0) return Number(project.quotationDeliveryDays);
+    if (Number(project.materialDeliveryDays) > 0) return Number(project.materialDeliveryDays);
     if (Number(project.productionTimelineDays) > 0) return Number(project.productionTimelineDays);
     if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
       const start = new Date(project.orderDate || project.createdAt).getTime();
@@ -430,7 +430,7 @@ export default function ProjectDetailPage() {
       const diff = Math.round((end - start) / (1000 * 60 * 60 * 24));
       if (diff > 0 && diff <= 730) return diff;
     }
-    return 60;
+    return 120;
   })();
 
   const materialDeliveryStageDates =
@@ -575,16 +575,25 @@ export default function ProjectDetailPage() {
           </div>
 
           <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200/80">
-            <span className="text-amber-700 font-semibold flex items-center gap-1 text-[11px]">
-              <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span>Material Delivery Days</span>
+            <span className="text-amber-700 font-semibold flex items-center justify-between gap-1 text-[11px]">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Material Delivery Days</span>
+              </span>
+              {Number(project.quotationDeliveryDays) > 0 && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/70 shrink-0">
+                  Quotation
+                </span>
+              )}
             </span>
             <strong className="text-amber-950 text-base font-black block mt-0.5">
               {resolvedMaterialDeliveryDays} Days
             </strong>
-            <span className="text-[10px] text-amber-800/85 block mt-0.5">
+            <span className="text-[10px] text-amber-800/85 block mt-0.5 truncate" title={project.quotationDeliveryTime || undefined}>
               {materialDeliveredDate
                 ? `Delivered: ${formatShortDate(materialDeliveredDate)}`
+                : project.quotationOfferNo
+                ? `From ${project.quotationOfferNo}`
                 : materialScheduledDate
                 ? `Target: ${formatShortDate(materialScheduledDate)}`
                 : 'Production to Material Delivery'}

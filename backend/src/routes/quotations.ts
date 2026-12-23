@@ -1721,11 +1721,32 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       parseQuotationDate(quotation.createdAt) ||
       new Date();
 
+    const parseQuotationDeliveryDays = (q: any): number => {
+      if (!q || typeof q !== 'object') return 120;
+      const parseNum = (raw: any): number | null => {
+        if (raw === undefined || raw === null || raw === '') return null;
+        const n = Number(raw);
+        if (!isNaN(n) && n > 0) return Math.round(n);
+        const m = String(raw).match(/(\d+)\s*(?:working\s*)?days?/i);
+        if (m) {
+          const parsed = parseInt(m[1], 10);
+          if (!isNaN(parsed) && parsed > 0) return parsed;
+        }
+        return null;
+      };
+      if (q.deliveryApprovalStatus === 'APPROVED') {
+        const approved = parseNum(q.deliveryApprovalDays);
+        if (approved) return approved;
+      }
+      return parseNum(q.deliveryDays) || parseNum(q.deliveryTime) || 120;
+    };
+
+    const approvedDeliveryDays = parseQuotationDeliveryDays(qData);
+
     if (!newProject) {
       const advPct = 30;
       const advanceAmount = Math.round((orderValue * advPct) / 100);
       const projectId = await getNextProjectId();
-      const approvedDeliveryDays = Number(qData.deliveryApprovalDays || qData.deliveryDays) || 120;
 
       newProject = await Project.create({
         projectId,
@@ -1776,6 +1797,10 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
           Math.abs(new Date(newProject.orderDate).getTime() - new Date(newProject.createdAt).getTime()) < 5000);
       if (isUntouchedDefaultOrderDate && resolvedQuotationOrderDate) {
         newProject.orderDate = resolvedQuotationOrderDate;
+        projectUpdated = true;
+      }
+      if ((!newProject.productionTimelineDays || newProject.productionTimelineDays === 60) && approvedDeliveryDays) {
+        newProject.productionTimelineDays = approvedDeliveryDays;
         projectUpdated = true;
       }
       if (!newProject.liftBaseAmount && (pricing.elvSpecial > 0 || pricing.elvBase > 0)) {

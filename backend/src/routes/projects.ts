@@ -2018,13 +2018,35 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       (project.createdAt &&
         Math.abs(new Date(project.orderDate).getTime() - new Date(project.createdAt).getTime()) < 5000);
 
-    const quoteLookupOr: any[] = [{ createdProjectId: project._id }];
-    if (project.quotationOfferNo) quoteLookupOr.push({ offerNo: project.quotationOfferNo });
-    if (project.projectId) quoteLookupOr.push({ createdProjectCode: project.projectId });
+    const populatedCust: any =
+      project.customerId && typeof project.customerId === 'object' ? project.customerId : null;
+    const custIdObj = populatedCust?._id || (Types.ObjectId.isValid(String(project.customerId || '')) ? project.customerId : null);
+    const custCodeStr = String(populatedCust?.customerId || project.customerCode || '').trim();
+    const custPhoneDigits = String(populatedCust?.phoneNumber || populatedCust?.whatsappNumber || '')
+      .replace(/\D/g, '')
+      .slice(-10);
 
-    const [linkedQuote, channel, payments, messages, activities] = await Promise.all([
-      Quotation.findOne({ $or: quoteLookupOr })
-        .select('offerNo createdAt data.offerDate data.clientSignDate data.alphaSignDate data.deliveryDays data.deliveryApprovalDays data.deliveryTime')
+    // Extract quotation offerNo from project.quotationOfferNo or notes fallback (e.g. "Quotation AE/QTN/...-4")
+    const notesOfferMatch = String(project.notes || '').match(/Quotation\s+([A-Za-z0-9\/_-]+)/i);
+    const candidateOfferNo = String(project.quotationOfferNo || notesOfferMatch?.[1] || '').trim();
+    const candidateBaseOfferNo = candidateOfferNo ? candidateOfferNo.replace(/-[1234]$/, '').trim() : '';
+
+    const quoteLookupOr: any[] = [{ createdProjectId: project._id }];
+    if (candidateOfferNo) quoteLookupOr.push({ offerNo: candidateOfferNo });
+    if (candidateBaseOfferNo) quoteLookupOr.push({ baseOfferNo: candidateBaseOfferNo });
+    if (project.projectId) quoteLookupOr.push({ createdProjectCode: project.projectId });
+    if (custIdObj) quoteLookupOr.push({ createdCustomerId: custIdObj });
+    if (custCodeStr) quoteLookupOr.push({ createdCustomerCode: custCodeStr });
+    if (custPhoneDigits.length === 10) {
+      const flexPhonePattern = custPhoneDigits.split('').join('\\D*') + '\\D*$';
+      quoteLookupOr.push({ customerPhone: new RegExp(flexPhonePattern) });
+    }
+
+    const [candidateQuotes, channel, payments, messages, activities] = await Promise.all([
+      Quotation.find({ $or: quoteLookupOr })
+        .select(
+          'offerNo baseOfferNo stage status createdAt createdProjectId createdProjectCode createdCustomerId createdCustomerCode customerPhone data.offerDate data.clientSignDate data.alphaSignDate data.deliveryDays data.deliveryApprovalDays data.deliveryApprovalStatus data.deliveryTime data.noOfStops'
+        )
         .sort({ stage: -1, updatedAt: -1 })
         .lean(),
       WhatsAppChannel.findOne({ projectId: project._id }).lean(),
@@ -2033,13 +2055,39 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       ProjectActivity.find({ projectId: project._id }).sort({ createdAt: -1 }).limit(100).lean(),
     ]);
 
-    const linkedQData: any = (linkedQuote as any)?.data || {};
+    // Rank candidate quotations: Direct project/offer match > Customer ID/Code match > Phone match; prefer CRM_APPROVED & highest stage
+    const projIdStr = String(project._id);
+    const projCodeUpper = String(project.projectId || '').toUpperCase();
+    const custIdStr = custIdObj ? String(custIdObj) : '';
+    const custCodeUpper = custCodeStr.toUpperCase();
+    const offerUpper = candidateOfferNo.toUpperCase();
+    const baseOfferUpper = candidateBaseOfferNo.toUpperCase();
+
+    const scoreCandidateQuote = (q: any): number => {
+      let score = 0;
+      if (q.createdProjectId && String(q.createdProjectId) === projIdStr) score += 1000;
+      if (offerUpper && String(q.offerNo || '').toUpperCase() === offerUpper) score += 900;
+      if (projCodeUpper && String(q.createdProjectCode || '').toUpperCase() === projCodeUpper) score += 850;
+      if (baseOfferUpper && String(q.baseOfferNo || '').toUpperCase() === baseOfferUpper) score += 700;
+      if (custIdStr && q.createdCustomerId && String(q.createdCustomerId) === custIdStr) score += 500;
+      if (custCodeUpper && String(q.createdCustomerCode || '').toUpperCase() === custCodeUpper) score += 450;
+      if (q.status === 'CRM_APPROVED') score += 200;
+      score += (Number(q.stage) || 0) * 10;
+      return score;
+    };
+
+    const linkedQuote: any =
+      candidateQuotes && candidateQuotes.length > 0
+        ? [...candidateQuotes].sort((a, b) => scoreCandidateQuote(b) - scoreCandidateQuote(a))[0]
+        : null;
+
+    const linkedQData: any = linkedQuote?.data || {};
     if (isDefaultProjectOrderDate) {
       const resolvedFallbackOrderDate =
         parseProjectInputDate(linkedQData.offerDate) ||
         parseProjectInputDate(linkedQData.clientSignDate) ||
         parseProjectInputDate(linkedQData.alphaSignDate) ||
-        (linkedQuote as any)?.createdAt ||
+        linkedQuote?.createdAt ||
         project.orderDate ||
         project.createdAt;
       if (resolvedFallbackOrderDate) {
@@ -2063,30 +2111,20 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       return undefined;
     };
 
-    const quotationDeliveryDays =
-      parseDeliveryDaysText(linkedQData.deliveryApprovalDays) ||
-      parseDeliveryDaysText(linkedQData.deliveryDays) ||
-      parseDeliveryDaysText(linkedQData.deliveryTime);
+    // Resolve exact Material Delivery Days from the linked Quotation:
+    // Only honor deliveryApprovalDays when Admin has explicitly APPROVED it; otherwise use quotation's deliveryDays / deliveryTime
+    const quotationDeliveryDays = linkedQuote
+      ? (linkedQData.deliveryApprovalStatus === 'APPROVED'
+          ? parseDeliveryDaysText(linkedQData.deliveryApprovalDays)
+          : undefined) ||
+        parseDeliveryDaysText(linkedQData.deliveryDays) ||
+        parseDeliveryDaysText(linkedQData.deliveryTime)
+      : undefined;
 
-    const postDrawingStages = new Set([
-      'ENGINEERING',
-      'MANUFACTURING',
-      'PRODUCTION_IN_PROGRESS',
-      'QUALITY_CHECK',
-      'DISPATCH',
-      'MATERIAL_DISPATCHED',
-      'MATERIAL_IN_TRANSIT',
-      'DELIVERY',
-      'MATERIAL_DELIVERY',
-      'INSTALLATION',
-      'INSTALLATION_DONE_PAYMENT_PENDING',
-      'TESTING',
-      'COMPLETED',
-    ]);
-    const hasCustomProdDays =
-      typeof project.productionTimelineDays === 'number' &&
-      project.productionTimelineDays > 0 &&
-      (project.productionTimelineDays !== 60 || postDrawingStages.has(String(project.projectStatus || '')));
+    const quotationDeliveryTimeText =
+      typeof linkedQData.deliveryTime === 'string' && linkedQData.deliveryTime.trim()
+        ? linkedQData.deliveryTime.trim()
+        : undefined;
 
     let expectedDateDiffDays: number | undefined;
     if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
@@ -2097,16 +2135,25 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       if (diff > 0 && diff <= 730) expectedDateDiffDays = diff;
     }
 
+    // Priority: Quotation's Material Delivery Days FIRST -> Project's custom productionTimelineDays -> Expected Date diff -> 60
     const materialDeliveryDays =
-      (hasCustomProdDays ? project.productionTimelineDays : undefined) ||
       quotationDeliveryDays ||
-      (project.productionTimelineDays && project.productionTimelineDays > 0 ? project.productionTimelineDays : undefined) ||
+      (typeof project.productionTimelineDays === 'number' && project.productionTimelineDays > 0
+        ? project.productionTimelineDays
+        : undefined) ||
       expectedDateDiffDays ||
       60;
 
     const projectPayload = project.toObject ? project.toObject() : { ...project };
     projectPayload.orderDate = project.orderDate;
+    if (!projectPayload.numberOfFloors && linkedQData.noOfStops) {
+      projectPayload.numberOfFloors = linkedQData.noOfStops;
+    }
+    if (!projectPayload.quotationOfferNo && linkedQuote?.offerNo) {
+      projectPayload.quotationOfferNo = linkedQuote.offerNo;
+    }
     projectPayload.quotationDeliveryDays = quotationDeliveryDays;
+    projectPayload.quotationDeliveryTime = quotationDeliveryTimeText;
     projectPayload.materialDeliveryDays = materialDeliveryDays;
 
     return res.json({
