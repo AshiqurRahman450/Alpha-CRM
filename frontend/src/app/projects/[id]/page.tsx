@@ -29,6 +29,7 @@ import {
   Lock,
   Truck,
   Plus,
+  Layers,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { api, getStoredUser, getApiBaseUrl } from '../../../lib/api';
@@ -419,6 +420,30 @@ export default function ProjectDetailPage() {
   const customer = project.customerId || {};
   const paidPercent = Math.round(((project.totalPaid || 0) / project.orderValue) * 100);
 
+  const resolvedMaterialDeliveryDays = (() => {
+    if (Number(project.materialDeliveryDays) > 0) return Number(project.materialDeliveryDays);
+    if (Number(project.quotationDeliveryDays) > 0) return Number(project.quotationDeliveryDays);
+    if (Number(project.productionTimelineDays) > 0) return Number(project.productionTimelineDays);
+    if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
+      const start = new Date(project.orderDate || project.createdAt).getTime();
+      const end = new Date(project.expectedDeliveryDate).getTime();
+      const diff = Math.round((end - start) / (1000 * 60 * 60 * 24));
+      if (diff > 0 && diff <= 730) return diff;
+    }
+    return 60;
+  })();
+
+  const materialDeliveryStageDates =
+    project.stageDates?.MATERIAL_DELIVERY || project.stageDates?.DELIVERY || null;
+  const materialDeliveredDate = materialDeliveryStageDates?.executedDate || project.actualDeliveryDate || null;
+  const materialScheduledDate = materialDeliveryStageDates?.scheduleDate || project.expectedDeliveryDate || null;
+  const formatShortDate = (val?: string | Date | null) => {
+    if (!val) return '';
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
   return (
     <div className="space-y-8 animate-fade-in pb-12">
       {/* Navigation back */}
@@ -529,11 +554,41 @@ export default function ProjectDetailPage() {
         </div>
 
         {/* Customer & Lift Specs Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 text-xs">
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
             <span className="text-slate-400 block text-[11px]">Elevator Model</span>
             <strong className="text-slate-900 text-sm">{project.liftModel}</strong>
             <span className="text-[10px] text-slate-500 block mt-0.5">{project.liftType}</span>
+          </div>
+
+          <div className="bg-indigo-50/70 p-3.5 rounded-2xl border border-indigo-200/80">
+            <span className="text-indigo-600 font-semibold flex items-center gap-1 text-[11px]">
+              <Layers className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>Number of Floors</span>
+            </span>
+            <strong className="text-indigo-950 text-base font-black block mt-0.5">
+              {project.numberOfFloors || 'G+1'}
+            </strong>
+            <span className="text-[10px] text-indigo-700/80 block mt-0.5">
+              {project.shaftModel ? `Shaft: ${project.shaftModel}` : 'Floor Configuration'}
+            </span>
+          </div>
+
+          <div className="bg-amber-50/70 p-3.5 rounded-2xl border border-amber-200/80">
+            <span className="text-amber-700 font-semibold flex items-center gap-1 text-[11px]">
+              <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>Material Delivery Days</span>
+            </span>
+            <strong className="text-amber-950 text-base font-black block mt-0.5">
+              {resolvedMaterialDeliveryDays} Days
+            </strong>
+            <span className="text-[10px] text-amber-800/85 block mt-0.5">
+              {materialDeliveredDate
+                ? `Delivered: ${formatShortDate(materialDeliveredDate)}`
+                : materialScheduledDate
+                ? `Target: ${formatShortDate(materialScheduledDate)}`
+                : 'Production to Material Delivery'}
+            </span>
           </div>
 
           <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
@@ -609,7 +664,7 @@ export default function ProjectDetailPage() {
           transporterName={project.transporterName}
           transporterGstNumber={project.transporterGstNumber}
           transporterPanNumber={project.transporterPanNumber}
-          productionTimelineDays={project.productionTimelineDays || 60}
+          productionTimelineDays={resolvedMaterialDeliveryDays}
           orderValue={project.orderValue}
           totalPaid={project.totalPaid}
           advancePercentage={project.advancePercentage}

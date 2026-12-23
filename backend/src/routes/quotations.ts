@@ -1725,7 +1725,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
       const advPct = 30;
       const advanceAmount = Math.round((orderValue * advPct) / 100);
       const projectId = await getNextProjectId();
-      const approvedDeliveryDays = Number(qData.deliveryDays) || 120;
+      const approvedDeliveryDays = Number(qData.deliveryApprovalDays || qData.deliveryDays) || 120;
 
       newProject = await Project.create({
         projectId,
@@ -1755,6 +1755,7 @@ quotationRouter.post('/crm-approve', async (req: any, res: Response) => {
         paymentStatus: 'PENDING',
         orderDate: resolvedQuotationOrderDate,
         expectedDeliveryDate: new Date(resolvedQuotationOrderDate.getTime() + approvedDeliveryDays * 24 * 60 * 60 * 1000),
+        productionTimelineDays: approvedDeliveryDays,
         projectStatus: 'PAYMENT_RECEIVED',
         assignedEmployee: targetBdmName || undefined,
         bdmId: targetBdmId || undefined,

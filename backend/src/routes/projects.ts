@@ -2018,20 +2018,28 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       (project.createdAt &&
         Math.abs(new Date(project.orderDate).getTime() - new Date(project.createdAt).getTime()) < 5000);
 
-    if (isDefaultProjectOrderDate) {
-      const quoteLookupOr: any[] = [{ createdProjectId: project._id }];
-      if (project.quotationOfferNo) quoteLookupOr.push({ offerNo: project.quotationOfferNo });
-      if (project.projectId) quoteLookupOr.push({ createdProjectCode: project.projectId });
-      const linkedQuote: any = await Quotation.findOne({ $or: quoteLookupOr })
-        .select('createdAt data.offerDate data.clientSignDate data.alphaSignDate')
+    const quoteLookupOr: any[] = [{ createdProjectId: project._id }];
+    if (project.quotationOfferNo) quoteLookupOr.push({ offerNo: project.quotationOfferNo });
+    if (project.projectId) quoteLookupOr.push({ createdProjectCode: project.projectId });
+
+    const [linkedQuote, channel, payments, messages, activities] = await Promise.all([
+      Quotation.findOne({ $or: quoteLookupOr })
+        .select('offerNo createdAt data.offerDate data.clientSignDate data.alphaSignDate data.deliveryDays data.deliveryApprovalDays data.deliveryTime')
         .sort({ stage: -1, updatedAt: -1 })
-        .lean();
-      const linkedQData = linkedQuote?.data || {};
+        .lean(),
+      WhatsAppChannel.findOne({ projectId: project._id }).lean(),
+      Payment.find({ projectId: project._id }).sort({ paymentDate: -1 }).lean(),
+      WhatsAppMessage.find({ projectId: project._id }).sort({ createdAt: -1 }).limit(100).lean(),
+      ProjectActivity.find({ projectId: project._id }).sort({ createdAt: -1 }).limit(100).lean(),
+    ]);
+
+    const linkedQData: any = (linkedQuote as any)?.data || {};
+    if (isDefaultProjectOrderDate) {
       const resolvedFallbackOrderDate =
         parseProjectInputDate(linkedQData.offerDate) ||
         parseProjectInputDate(linkedQData.clientSignDate) ||
         parseProjectInputDate(linkedQData.alphaSignDate) ||
-        linkedQuote?.createdAt ||
+        (linkedQuote as any)?.createdAt ||
         project.orderDate ||
         project.createdAt;
       if (resolvedFallbackOrderDate) {
@@ -2043,17 +2051,68 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       project.save().catch(() => { });
     }
 
-    const [channel, payments, messages, activities] = await Promise.all([
-      WhatsAppChannel.findOne({ projectId: project._id }).lean(),
-      Payment.find({ projectId: project._id }).sort({ paymentDate: -1 }).lean(),
-      WhatsAppMessage.find({ projectId: project._id }).sort({ createdAt: -1 }).limit(100).lean(),
-      ProjectActivity.find({ projectId: project._id }).sort({ createdAt: -1 }).limit(100).lean(),
+    const parseDeliveryDaysText = (raw?: any): number | undefined => {
+      if (raw === undefined || raw === null || raw === '') return undefined;
+      const directNum = Number(raw);
+      if (!isNaN(directNum) && directNum > 0) return Math.round(directNum);
+      const match = String(raw).match(/(\d+)\s*(?:working\s*)?days?/i);
+      if (match) {
+        const parsed = parseInt(match[1], 10);
+        if (!isNaN(parsed) && parsed > 0) return parsed;
+      }
+      return undefined;
+    };
+
+    const quotationDeliveryDays =
+      parseDeliveryDaysText(linkedQData.deliveryApprovalDays) ||
+      parseDeliveryDaysText(linkedQData.deliveryDays) ||
+      parseDeliveryDaysText(linkedQData.deliveryTime);
+
+    const postDrawingStages = new Set([
+      'ENGINEERING',
+      'MANUFACTURING',
+      'PRODUCTION_IN_PROGRESS',
+      'QUALITY_CHECK',
+      'DISPATCH',
+      'MATERIAL_DISPATCHED',
+      'MATERIAL_IN_TRANSIT',
+      'DELIVERY',
+      'MATERIAL_DELIVERY',
+      'INSTALLATION',
+      'INSTALLATION_DONE_PAYMENT_PENDING',
+      'TESTING',
+      'COMPLETED',
     ]);
+    const hasCustomProdDays =
+      typeof project.productionTimelineDays === 'number' &&
+      project.productionTimelineDays > 0 &&
+      (project.productionTimelineDays !== 60 || postDrawingStages.has(String(project.projectStatus || '')));
+
+    let expectedDateDiffDays: number | undefined;
+    if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
+      const diff = Math.round(
+        (new Date(project.expectedDeliveryDate).getTime() - new Date(project.orderDate || project.createdAt).getTime()) /
+          (1000 * 60 * 60 * 24)
+      );
+      if (diff > 0 && diff <= 730) expectedDateDiffDays = diff;
+    }
+
+    const materialDeliveryDays =
+      (hasCustomProdDays ? project.productionTimelineDays : undefined) ||
+      quotationDeliveryDays ||
+      (project.productionTimelineDays && project.productionTimelineDays > 0 ? project.productionTimelineDays : undefined) ||
+      expectedDateDiffDays ||
+      60;
+
+    const projectPayload = project.toObject ? project.toObject() : { ...project };
+    projectPayload.orderDate = project.orderDate;
+    projectPayload.quotationDeliveryDays = quotationDeliveryDays;
+    projectPayload.materialDeliveryDays = materialDeliveryDays;
 
     return res.json({
       success: true,
       data: {
-        project,
+        project: projectPayload,
         channel,
         payments,
         messages,
