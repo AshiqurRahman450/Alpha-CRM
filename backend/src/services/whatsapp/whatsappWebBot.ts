@@ -701,7 +701,56 @@ class WhatsAppWebBotService {
   }
 
   /**
-   * Send 1-to-1 direct WhatsApp message to an individual phone number (no 24h Meta restriction)
+   * Resolves a phone number's WhatsApp registration, PN JID (@s.whatsapp.net), and LID JID (@lid).
+   * Note: In Baileys 6.7.x, onWhatsApp() filters out non-contacts and returns [] when unregistered.
+   */
+  private async resolveDirectRecipientJids(cleanPhone: string): Promise<{
+    registered: boolean | null;
+    pnJid: string;
+    lidJid: string | null;
+    onWhatsAppError?: string;
+  }> {
+    const fallbackPn = `${cleanPhone}@s.whatsapp.net`;
+    if (!this.sock || typeof this.sock.onWhatsApp !== 'function') {
+      return { registered: null, pnJid: fallbackPn, lidJid: null };
+    }
+
+    try {
+      const checkPromise = this.sock.onWhatsApp(cleanPhone);
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000));
+      const checkRes: any = await Promise.race([checkPromise, timeoutPromise]);
+
+      if (checkRes === null) {
+        return { registered: null, pnJid: fallbackPn, lidJid: null, onWhatsAppError: 'timeout' };
+      }
+
+      if (Array.isArray(checkRes)) {
+        if (checkRes.length === 0) {
+          return { registered: false, pnJid: fallbackPn, lidJid: null };
+        }
+        const first = checkRes[0];
+        if (first && first.exists === false) {
+          return { registered: false, pnJid: fallbackPn, lidJid: null };
+        }
+        const rawJid = typeof first?.jid === 'string' ? first.jid.trim() : '';
+        const rawLid = typeof first?.lid === 'string' ? first.lid.trim() : '';
+        const pnJid = rawJid && rawJid.includes('@') ? rawJid : fallbackPn;
+        const lidJid = rawLid
+          ? (rawLid.includes('@') ? rawLid : `${rawLid.split(':')[0]}@lid`)
+          : null;
+        return { registered: true, pnJid, lidJid };
+      }
+    } catch (err: any) {
+      console.warn(`[WhatsAppWebBot] onWhatsApp check notice for ${cleanPhone}:`, err?.message);
+      return { registered: null, pnJid: fallbackPn, lidJid: null, onWhatsAppError: err?.message };
+    }
+
+    return { registered: null, pnJid: fallbackPn, lidJid: null };
+  }
+
+  /**
+   * Send 1-to-1 direct WhatsApp message to an individual phone number (no 24h Meta restriction).
+   * Handles WhatsApp Business / Multi-Device LID routing & falls back cleanly if USync/PN returns bad-request.
    */
   public async sendDirectMessage(
     phoneNumber: string,
@@ -728,51 +777,96 @@ class WhatsAppWebBotService {
         return this.sendSelfMessage(messageText);
       }
 
-      // Verify registration & resolve canonical JID via onWhatsApp (primes session keys on multi-device/Business)
-      let directJid = `${cleanPhone}@s.whatsapp.net`;
-      if (typeof this.sock.onWhatsApp === 'function') {
+      const resolved = await this.resolveDirectRecipientJids(cleanPhone);
+      const botHasLid = Boolean(this.sock?.user?.lid);
+      console.log(
+        `[WhatsAppWebBot] Direct recipient lookup for +${cleanPhone}: registered=${resolved.registered}, pnJid=${resolved.pnJid}, lidJid=${resolved.lidJid || 'none'}, botHasLid=${botHasLid}`
+      );
+
+      // Build ordered send attempts:
+      // 1. Standard sendMessage via @lid first when both recipient & Business bot support LID (avoids 2026 PN bad-request)
+      // 2. Standard sendMessage via @s.whatsapp.net
+      // 3. Direct relayMessage with participant={jid} (bypasses getUSyncDevices & hosted/companion device bad-request)
+      const attempts: Array<{ label: string; jid: string; mode: 'send' | 'relay' }> = [];
+      if (resolved.lidJid && botHasLid) {
+        attempts.push({ label: 'sendMessage(LID)', jid: resolved.lidJid, mode: 'send' });
+      }
+      attempts.push({ label: 'sendMessage(PN)', jid: resolved.pnJid, mode: 'send' });
+      if (resolved.lidJid && !botHasLid) {
+        attempts.push({ label: 'sendMessage(LID)', jid: resolved.lidJid, mode: 'send' });
+      }
+      if (resolved.lidJid) {
+        attempts.push({ label: 'relayMessage(LID)', jid: resolved.lidJid, mode: 'relay' });
+      }
+      attempts.push({ label: 'relayMessage(PN)', jid: resolved.pnJid, mode: 'relay' });
+
+      const attemptErrors: string[] = [];
+
+      for (const attempt of attempts) {
         try {
-          const checkPromise = this.sock.onWhatsApp(cleanPhone);
-          const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
-          const checkRes: any = await Promise.race([checkPromise, timeoutPromise]);
-          if (Array.isArray(checkRes) && checkRes.length > 0) {
-            const first = checkRes[0];
-            if (first && first.exists === false) {
-              return {
-                success: false,
-                error: `Phone number +${cleanPhone} is not registered on WhatsApp.`,
-              };
-            }
-            if (first?.jid) {
-              directJid = first.jid;
-            }
+          console.log(`[WhatsAppWebBot] Attempting 1-to-1 dispatch via ${attempt.label} -> ${attempt.jid}`);
+          let messageId = '';
+          let cachedPayload: any = { conversation: messageText };
+
+          if (attempt.mode === 'send') {
+            const res = await this.sock.sendMessage(attempt.jid, { text: messageText });
+            messageId = res?.key?.id || `WB_DIR_${Date.now()}`;
+            if (res?.message) cachedPayload = res.message;
+          } else if (typeof this.sock.relayMessage === 'function') {
+            const relayedId = await this.sock.relayMessage(
+              attempt.jid,
+              { conversation: messageText },
+              { participant: { jid: attempt.jid } }
+            );
+            messageId = relayedId || `WB_REL_${Date.now()}`;
+          } else {
+            continue;
           }
-        } catch (verifyErr: any) {
-          console.warn(`[WhatsAppWebBot] onWhatsApp check notice for ${cleanPhone}:`, verifyErr?.message);
+
+          if (messageId) {
+            this.outgoingBotMessageIds.add(messageId);
+            this.cacheMessage(messageId, cachedPayload);
+          }
+          this.logEvent('DIRECT_MESSAGE_SENT', {
+            method: attempt.label,
+            directJid: attempt.jid,
+            phone: cleanPhone,
+            messageId,
+          });
+          console.log(`[WhatsAppWebBot] Direct message posted successfully via ${attempt.label}! JID: ${attempt.jid}, ID: ${messageId}`);
+          return {
+            success: true,
+            messageId,
+            directJid: attempt.jid,
+          };
+        } catch (attemptErr: any) {
+          const errMsg = attemptErr?.message || String(attemptErr);
+          const stackLine = (attemptErr?.stack || '')
+            .split('\n')
+            .slice(1, 3)
+            .map((s: string) => s.trim())
+            .join(' | ');
+          console.warn(`[WhatsAppWebBot] ${attempt.label} failed for ${attempt.jid}: ${errMsg} (${stackLine})`);
+          attemptErrors.push(`${attempt.label}: ${errMsg}`);
         }
       }
 
-      console.log(`[WhatsAppWebBot] Dispatching 1-to-1 direct message to JID: ${directJid}`);
-      let res: any;
-      try {
-        res = await this.sock.sendMessage(directJid, { text: messageText });
-      } catch (firstErr: any) {
-        console.warn(`[WhatsAppWebBot] First direct send attempt failed (${firstErr?.message}); retrying in 1.2s...`);
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        res = await this.sock.sendMessage(directJid, { text: messageText });
-      }
+      const finalError =
+        resolved.registered === false
+          ? `Phone number +${cleanPhone} is not registered on WhatsApp (all send attempts rejected: ${attemptErrors[0] || 'bad-request'}). Please verify the Accountant's WhatsApp number.`
+          : `${attemptErrors[0] || 'Failed to dispatch 1-to-1 WhatsApp message'} (${attemptErrors.join('; ')})`;
 
-      const messageId = res?.key?.id || `WB_DIR_${Date.now()}`;
-      if (res?.key?.id) this.outgoingBotMessageIds.add(res.key.id);
-      if (res?.key?.id && res?.message) {
-        this.cacheMessage(res.key.id, res.message);
-      }
-      this.logEvent('DIRECT_MESSAGE_SENT', { directJid, messageId });
-      console.log(`[WhatsAppWebBot] Direct message posted successfully! ID: ${messageId}`);
+      console.error(`[WhatsAppWebBot] All 1-to-1 direct send attempts failed for +${cleanPhone}: ${finalError}`);
+      this.logEvent('DIRECT_MESSAGE_FAILED', {
+        phoneNumber: cleanPhone,
+        registered: resolved.registered,
+        pnJid: resolved.pnJid,
+        lidJid: resolved.lidJid,
+        errors: attemptErrors,
+      });
       return {
-        success: true,
-        messageId,
-        directJid,
+        success: false,
+        error: finalError,
       };
     } catch (err: any) {
       console.error('[WhatsAppWebBot] Failed to send direct message:', err.message);
