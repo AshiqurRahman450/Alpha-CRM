@@ -421,16 +421,19 @@ export default function ProjectDetailPage() {
   const paidPercent = Math.round(((project.totalPaid || 0) / project.orderValue) * 100);
 
   const quotationPage5DeliveryTime = String(
-    project.quotationDeliveryTime || project.materialDeliveryTime || ''
+    project.materialDeliveryTime || project.quotationDeliveryTime || ''
   ).trim();
 
   const resolvedMaterialDeliveryDays = (() => {
-    if (Number(project.quotationDeliveryDays) > 0) return Number(project.quotationDeliveryDays);
     if (quotationPage5DeliveryTime) {
       const m = quotationPage5DeliveryTime.match(/(\d+)\s*(?:working\s*)?days?/i);
       if (m && Number(m[1]) > 0) return Number(m[1]);
+      if (/^\d+$/.test(quotationPage5DeliveryTime) && Number(quotationPage5DeliveryTime) > 0) {
+        return Number(quotationPage5DeliveryTime);
+      }
     }
     if (Number(project.materialDeliveryDays) > 0) return Number(project.materialDeliveryDays);
+    if (Number(project.quotationDeliveryDays) > 0) return Number(project.quotationDeliveryDays);
     if (Number(project.productionTimelineDays) > 0) return Number(project.productionTimelineDays);
     if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
       const start = new Date(project.orderDate || project.createdAt).getTime();
@@ -442,7 +445,8 @@ export default function ProjectDetailPage() {
   })();
 
   const hasNumericDaysInPage5Text = Boolean(
-    quotationPage5DeliveryTime && /\d+\s*(?:working\s*)?days?/i.test(quotationPage5DeliveryTime)
+    quotationPage5DeliveryTime &&
+      (/\d+\s*(?:working\s*)?days?/i.test(quotationPage5DeliveryTime) || /^\d+$/.test(quotationPage5DeliveryTime))
   );
 
   const materialDeliveryStageDates =

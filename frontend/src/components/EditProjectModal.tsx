@@ -14,6 +14,7 @@ import {
   Sparkles,
   Lock,
   Calendar,
+  Clock,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { api } from '../lib/api';
@@ -56,6 +57,7 @@ export default function EditProjectModal({
     customerId: '',
     projectName: '',
     orderDate: '',
+    materialDeliveryTime: '',
     siteAddress: '',
     googleMapsLink: '',
     liftModel: 'AE 01 - Hydralic Home Series',
@@ -117,10 +119,22 @@ export default function EditProjectModal({
 
       const ordVal = project.orderValue || calcTotalAmount(liftWithGst, shaftWithGst, resolvedShaft);
 
+      const resolvedDeliveryTime =
+        (project.materialDeliveryTime && String(project.materialDeliveryTime).trim()) ||
+        (project.quotationDeliveryTime && String(project.quotationDeliveryTime).trim()) ||
+        (Number(project.quotationDeliveryDays) > 0
+          ? `${project.quotationDeliveryDays} days post confirmation on drawings and finishes.`
+          : Number(project.materialDeliveryDays) > 0
+          ? `${project.materialDeliveryDays} days post confirmation on drawings and finishes.`
+          : Number(project.productionTimelineDays) > 0
+          ? `${project.productionTimelineDays} days post confirmation on drawings and finishes.`
+          : '');
+
       setFormData({
         customerId: cId,
         projectName: project.projectName || '',
         orderDate: toLocalYmd(project.orderDate || project.createdAt),
+        materialDeliveryTime: resolvedDeliveryTime,
         siteAddress: project.siteAddress || '',
         googleMapsLink: project.googleMapsLink || '',
         liftModel: (project.liftModel === 'AE 01 Home Series' ? 'AE 01 - Hydralic Home Series' : project.liftModel) || 'AE 01 - Hydralic Home Series',
@@ -247,10 +261,20 @@ export default function EditProjectModal({
       const computedShaftAmount = formData.shaftModel === 'Customer Scope' ? 0 : Number(formData.shaftNonCashAmount || 0);
       const computedOrderValue = computedLiftAmount + computedShaftAmount;
 
+      const trimmedDeliveryTime = formData.materialDeliveryTime ? formData.materialDeliveryTime.trim() : '';
+      const deliveryDaysMatch = trimmedDeliveryTime.match(/(\d+)\s*(?:working\s*)?days?/i);
+      const parsedDeliveryDays = deliveryDaysMatch
+        ? Number(deliveryDaysMatch[1])
+        : /^\d+$/.test(trimmedDeliveryTime)
+        ? Number(trimmedDeliveryTime)
+        : undefined;
+
       const payload: any = {
         customerId: formData.customerId || undefined,
         projectName: formData.projectName.trim(),
         orderDate: formData.orderDate || undefined,
+        materialDeliveryTime: trimmedDeliveryTime,
+        ...(parsedDeliveryDays && parsedDeliveryDays > 0 ? { productionTimelineDays: parsedDeliveryDays } : {}),
         siteAddress: formData.siteAddress.trim(),
         googleMapsLink: formData.googleMapsLink ? formData.googleMapsLink.trim() : formData.siteAddress.trim(),
         liftModel: formData.liftModel,
@@ -645,6 +669,57 @@ export default function EditProjectModal({
                 )}
               </div>
             )}
+          </div>
+
+          {/* Time of Material Delivery (from Quotation Page 5, editable anytime) */}
+          <div className="bg-amber-50/60 border border-amber-200/80 rounded-2xl p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-[11px] font-bold text-amber-950 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Time of Material Delivery:</span>
+                {project?.quotationOfferNo && (
+                  <span
+                    className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300/80"
+                    title={`Linked Quotation ${project.quotationOfferNo} — Page 5`}
+                  >
+                    Quotation Pg 5
+                  </span>
+                )}
+              </label>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold text-amber-800/80">Quick Select:</span>
+                {[60, 90, 120].map((days) => {
+                  const activeMatch = formData.materialDeliveryTime.match(/(\d+)\s*(?:working\s*)?days?/i);
+                  const isActive = activeMatch ? Number(activeMatch[1]) === days : false;
+                  return (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() =>
+                        updateField(
+                          'materialDeliveryTime',
+                          `${days} days post confirmation on drawings and finishes.`
+                        )
+                      }
+                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-amber-600 text-white shadow-2xs'
+                          : 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-300/80'
+                      }`}
+                    >
+                      {days} Days
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <input
+              type="text"
+              value={formData.materialDeliveryTime}
+              onChange={(e) => updateField('materialDeliveryTime', e.target.value)}
+              placeholder="e.g. 120 days post confirmation on drawings and finishes."
+              className="w-full p-2.5 text-xs bg-white border border-amber-300/90 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none font-medium text-slate-800"
+            />
           </div>
 
           {/* Lift & Shaft Info */}

@@ -828,7 +828,7 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
           ],
         })
           .select(
-            'offerNo stage status customerName customerPhone createdAt createdProjectId createdProjectCode createdCustomerId createdCustomerCode data.offerDate data.clientSignDate data.alphaSignDate data.warranty data.motorWarranty data.manufacturingWarranty data.freeMaintenance'
+            'offerNo stage status customerName customerPhone createdAt createdProjectId createdProjectCode createdCustomerId createdCustomerCode data.offerDate data.clientSignDate data.alphaSignDate data.deliveryTime data.deliveryDays data.deliveryApprovalDays data.deliveryApprovalStatus data.warranty data.motorWarranty data.manufacturingWarranty data.freeMaintenance'
           )
           .sort({ stage: -1, updatedAt: -1 })
           .batchSize(1000)
@@ -903,9 +903,29 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
             ? quotationOrderDate
             : p.orderDate || quotationOrderDate || p.createdAt;
 
+        const resolvedQuoteDeliveryDays = matchedQuote
+          ? (qData.deliveryApprovalStatus === 'APPROVED' && Number(qData.deliveryApprovalDays) > 0
+              ? Number(qData.deliveryApprovalDays)
+              : undefined) ||
+            (typeof qData.deliveryTime === 'string' && qData.deliveryTime.match(/(\d+)\s*(?:working\s*)?days?/i)
+              ? Number(qData.deliveryTime.match(/(\d+)\s*(?:working\s*)?days?/i)[1])
+              : undefined) ||
+            (Number(qData.deliveryDays) > 0 ? Number(qData.deliveryDays) : undefined)
+          : undefined;
+        const resolvedQuoteDeliveryTime = matchedQuote
+          ? (typeof qData.deliveryTime === 'string' && qData.deliveryTime.trim()
+              ? qData.deliveryTime.trim()
+              : resolvedQuoteDeliveryDays
+              ? `${resolvedQuoteDeliveryDays} days post confirmation on drawings and finishes.`
+              : undefined)
+          : undefined;
+
         return {
           ...p,
           orderDate: resolvedOrderDate,
+          materialDeliveryTime: p.materialDeliveryTime || resolvedQuoteDeliveryTime || undefined,
+          quotationDeliveryTime: resolvedQuoteDeliveryTime,
+          quotationDeliveryDays: resolvedQuoteDeliveryDays,
           customerId: custObj,
           amcWarranty: resolvedWarranty,
           motorWarranty: p.motorWarranty || (matchedQuote ? qData.motorWarranty || 'Lifetime' : undefined),
@@ -2136,8 +2156,14 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       return undefined;
     };
 
-    // Resolve exact "Time of Material Delivery" from Quotation Page 5 Terms of Sale table:
-    // Priority: Page 5 manual Edit-on-PDF patch -> data.deliveryTime (Page 5 cell) -> approved fast-track days -> data.deliveryDays -> stored project.materialDeliveryTime
+    // Resolve "Time of Material Delivery":
+    // 1) If explicitly saved on Project (from CRM auto-approve or Edit Elevator Project), honor project.materialDeliveryTime first!
+    // 2) Otherwise pull directly from Quotation Page 5 (manual PDF edits -> data.deliveryTime -> approved fast-track -> data.deliveryDays)
+    const savedProjectDeliveryTime =
+      typeof project.materialDeliveryTime === 'string' && project.materialDeliveryTime.trim()
+        ? project.materialDeliveryTime.trim()
+        : undefined;
+
     const page5ManualText = linkedQuote ? extractPage5ManualDeliveryText(linkedQData.manualPdfEdits) : undefined;
     const rawPage5DeliveryTime =
       page5ManualText ||
@@ -2152,13 +2178,16 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
           : undefined) ||
         parseDeliveryDaysText(rawPage5DeliveryTime) ||
         parseDeliveryDaysText(linkedQData.deliveryDays)
-      : parseDeliveryDaysText(project.materialDeliveryTime);
+      : undefined;
 
     const quotationDeliveryTimeText =
       rawPage5DeliveryTime ||
       (quotationDeliveryDays
         ? `${quotationDeliveryDays} days post confirmation on drawings and finishes.`
-        : project.materialDeliveryTime || undefined);
+        : undefined);
+
+    const effectiveMaterialDeliveryTime = savedProjectDeliveryTime || quotationDeliveryTimeText;
+    const parsedSavedDays = parseDeliveryDaysText(savedProjectDeliveryTime);
 
     let expectedDateDiffDays: number | undefined;
     if (project.expectedDeliveryDate && (project.orderDate || project.createdAt)) {
@@ -2169,8 +2198,8 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       if (diff > 0 && diff <= 730) expectedDateDiffDays = diff;
     }
 
-    // Priority: Quotation Page 5 Time of Material Delivery FIRST -> Project's productionTimelineDays -> Expected Date diff -> 120
     const materialDeliveryDays =
+      parsedSavedDays ||
       quotationDeliveryDays ||
       (typeof project.productionTimelineDays === 'number' && project.productionTimelineDays > 0
         ? project.productionTimelineDays
@@ -2188,7 +2217,7 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
     }
     projectPayload.quotationDeliveryDays = quotationDeliveryDays;
     projectPayload.quotationDeliveryTime = quotationDeliveryTimeText;
-    projectPayload.materialDeliveryTime = quotationDeliveryTimeText || projectPayload.materialDeliveryTime;
+    projectPayload.materialDeliveryTime = effectiveMaterialDeliveryTime;
     projectPayload.materialDeliveryDays = materialDeliveryDays;
 
     return res.json({
@@ -2257,6 +2286,7 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       liftDiscountAmount: _ignoredLiftDiscount,
       shaftDiscountAmount: _ignoredShaftDiscount,
       orderDate: incomingOrderDate,
+      materialDeliveryTime: incomingMaterialDeliveryTime,
       ...restBody
     } = req.body;
     const rawIncomingCustId =
@@ -2278,6 +2308,22 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       const parsedOrderDate = parseProjectInputDate(incomingOrderDate);
       if (parsedOrderDate) {
         project.orderDate = parsedOrderDate;
+      }
+    }
+
+    if (incomingMaterialDeliveryTime !== undefined) {
+      const cleanedDeliveryTime = String(incomingMaterialDeliveryTime || '').trim();
+      project.materialDeliveryTime = cleanedDeliveryTime || undefined;
+      if (cleanedDeliveryTime) {
+        const dMatch = cleanedDeliveryTime.match(/(\d+)\s*(?:working\s*)?days?/i);
+        const parsedDays = dMatch
+          ? parseInt(dMatch[1], 10)
+          : /^\d+$/.test(cleanedDeliveryTime)
+          ? parseInt(cleanedDeliveryTime, 10)
+          : NaN;
+        if (!isNaN(parsedDays) && parsedDays > 0) {
+          project.productionTimelineDays = parsedDays;
+        }
       }
     }
 
