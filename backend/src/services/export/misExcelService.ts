@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import zlib from 'zlib';
 
 export interface MisExportStageMeta {
   key: string;
@@ -19,28 +19,518 @@ export interface MisExportOptions {
   getStageDates: (p: any, stageKey: string, aliases?: string[]) => any;
 }
 
+// =============================================================================
+// Minimal, Strict ECMA-376 OOXML (.xlsx) + ZIP Builder (Zero npm dependencies)
+// =============================================================================
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildZipBuffer(entries: Array<{ name: string; content: string | Buffer }>): Buffer {
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 0x1f) << 11) |
+    ((now.getMinutes() & 0x3f) << 5) |
+    ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate =
+    (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+    (((now.getMonth() + 1) & 0x0f) << 5) |
+    (now.getDate() & 0x1f);
+
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name.replace(/\\/g, '/'), 'utf8');
+    const rawBuf = Buffer.isBuffer(entry.content) ? entry.content : Buffer.from(entry.content, 'utf8');
+    const compBuf = zlib.deflateRawSync(rawBuf, { level: 6 });
+    const checksum = crc32(rawBuf);
+
+    // Local File Header (30 bytes + name)
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4); // version needed
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+    localHeader.writeUInt16LE(8, 8); // DEFLATE
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(compBuf.length, 18);
+    localHeader.writeUInt32LE(rawBuf.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localParts.push(localHeader, nameBuf, compBuf);
+
+    // Central Directory Header (46 bytes + name)
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4); // version made by
+    centralHeader.writeUInt16LE(20, 6); // version needed
+    centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 flag
+    centralHeader.writeUInt16LE(8, 10); // DEFLATE
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(compBuf.length, 20);
+    centralHeader.writeUInt32LE(rawBuf.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + compBuf.length;
+  }
+
+  const centralDirBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDirBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralDirBuf, eocd]);
+}
+
+function escapeXml(val: any): string {
+  const s = val === undefined || val === null ? '' : String(val);
+  // Remove illegal XML 1.0 control characters
+  const cleaned = s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  return cleaned
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function colIndexToLetter(col1Based: number): string {
+  let n = col1Based;
+  let s = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+function cellRef(row1Based: number, col1Based: number): string {
+  return `${colIndexToLetter(col1Based)}${row1Based}`;
+}
+
+interface FontSpec {
+  name?: string;
+  size?: number;
+  bold?: boolean;
+  italic?: boolean;
+  color?: string; // ARGB e.g. 'FF0F172A'
+}
+
+interface StyleSpec {
+  font?: FontSpec;
+  fill?: string; // ARGB solid fill
+  border?: 'none' | 'thin' | 'header' | 'total';
+  numFmtId?: number;
+  hAlign?: 'left' | 'center' | 'right';
+  vAlign?: 'top' | 'center' | 'bottom';
+  wrapText?: boolean;
+  indent?: number;
+}
+
+const NUM_FMT = {
+  GENERAL: 0,
+  INR: 164,        // "₹"#,##0
+  PCT: 165,        // 0.0%
+  INT: 166,        // #,##0
+  PROJECTS: 167,   // 0" Projects"
+};
+
+class StyleRegistry {
+  private fonts: string[] = [];
+  private fontMap = new Map<string, number>();
+
+  private fills: string[] = [
+    '<fill><patternFill patternType="none"/></fill>',
+    '<fill><patternFill patternType="gray125"/></fill>',
+  ];
+  private fillMap = new Map<string, number>();
+
+  private borders: string[] = [
+    '<border><left/><right/><top/><bottom/><diagonal/></border>', // 0: none
+    '<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>', // 1: thin
+    '<border><left style="thin"><color rgb="FF334155"/></left><right style="thin"><color rgb="FF334155"/></right><top style="thin"><color rgb="FF0F2744"/></top><bottom style="medium"><color rgb="FF0F2744"/></bottom><diagonal/></border>', // 2: header
+    '<border><left style="thin"><color rgb="FF94A3B8"/></left><right style="thin"><color rgb="FF94A3B8"/></right><top style="medium"><color rgb="FF1E3A5F"/></top><bottom style="double"><color rgb="FF1E3A5F"/></bottom><diagonal/></border>', // 3: total
+  ];
+
+  private xfs: string[] = [];
+  private xfMap = new Map<string, number>();
+
+  constructor() {
+    // Register default font 0 and xf 0
+    this.getFontId({ name: 'Calibri', size: 10, color: 'FF0F172A' });
+    this.register({ font: { name: 'Calibri', size: 10, color: 'FF0F172A' } });
+  }
+
+  private getFontId(f?: FontSpec): number {
+    const name = f?.name || 'Calibri';
+    const size = f?.size || 10;
+    const bold = Boolean(f?.bold);
+    const italic = Boolean(f?.italic);
+    const color = f?.color || 'FF0F172A';
+    const key = `${name}|${size}|${bold}|${italic}|${color}`;
+    const existing = this.fontMap.get(key);
+    if (existing !== undefined) return existing;
+    const xml = `<font>${bold ? '<b/>' : ''}${italic ? '<i/>' : ''}<sz val="${size}"/><color rgb="${color}"/><name val="${escapeXml(name)}"/></font>`;
+    const idx = this.fonts.length;
+    this.fonts.push(xml);
+    this.fontMap.set(key, idx);
+    return idx;
+  }
+
+  private getFillId(argb?: string): number {
+    if (!argb) return 0;
+    const existing = this.fillMap.get(argb);
+    if (existing !== undefined) return existing;
+    const xml = `<fill><patternFill patternType="solid"><fgColor rgb="${argb}"/><bgColor indexed="64"/></patternFill></fill>`;
+    const idx = this.fills.length;
+    this.fills.push(xml);
+    this.fillMap.set(argb, idx);
+    return idx;
+  }
+
+  private getBorderId(b?: StyleSpec['border']): number {
+    if (b === 'thin') return 1;
+    if (b === 'header') return 2;
+    if (b === 'total') return 3;
+    return 0;
+  }
+
+  register(spec: StyleSpec): number {
+    const fontId = this.getFontId(spec.font);
+    const fillId = this.getFillId(spec.fill);
+    const borderId = this.getBorderId(spec.border);
+    const numFmtId = spec.numFmtId ?? 0;
+    const hAlign = spec.hAlign || 'left';
+    const vAlign = spec.vAlign || 'center';
+    const wrapText = Boolean(spec.wrapText);
+    const indent = spec.indent || 0;
+
+    const key = `${fontId}|${fillId}|${borderId}|${numFmtId}|${hAlign}|${vAlign}|${wrapText}|${indent}`;
+    const existing = this.xfMap.get(key);
+    if (existing !== undefined) return existing;
+
+    const alignAttrs = [
+      `horizontal="${hAlign}"`,
+      `vertical="${vAlign}"`,
+      wrapText ? 'wrapText="1"' : '',
+      indent > 0 ? `indent="${indent}"` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const xml = `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyFont="1" applyFill="${fillId > 0 ? 1 : 0}" applyBorder="${borderId > 0 ? 1 : 0}" applyNumberFormat="${numFmtId > 0 ? 1 : 0}" applyAlignment="1"><alignment ${alignAttrs}/></xf>`;
+    const idx = this.xfs.length;
+    this.xfs.push(xml);
+    this.xfMap.set(key, idx);
+    return idx;
+  }
+
+  toXml(): string {
+    return (
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+      `<numFmts count="4">` +
+      `<numFmt numFmtId="164" formatCode="&quot;₹&quot;#,##0"/>` +
+      `<numFmt numFmtId="165" formatCode="0.0%"/>` +
+      `<numFmt numFmtId="166" formatCode="#,##0"/>` +
+      `<numFmt numFmtId="167" formatCode="0&quot; Projects&quot;"/>` +
+      `</numFmts>` +
+      `<fonts count="${this.fonts.length}">${this.fonts.join('')}</fonts>` +
+      `<fills count="${this.fills.length}">${this.fills.join('')}</fills>` +
+      `<borders count="${this.borders.length}">${this.borders.join('')}</borders>` +
+      `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+      `<cellXfs count="${this.xfs.length}">${this.xfs.join('')}</cellXfs>` +
+      `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
+      `</styleSheet>`
+    );
+  }
+}
+
+interface CellEntry {
+  col: number;
+  value?: string | number | { formula: string; result?: number };
+  styleId: number;
+}
+
+interface RowEntry {
+  height?: number;
+  cells: Map<number, CellEntry>;
+}
+
+class SheetBuilder {
+  name: string;
+  tabColor?: string;
+  landscape = true;
+  fitToWidth = 1;
+  fitToHeight = 0;
+  defaultRowHeight = 20;
+  colWidths: number[] = [];
+  rows = new Map<number, RowEntry>();
+  merges: string[] = [];
+  autoFilterRef?: string;
+  freezeRows = 0;
+  freezeCols = 0;
+  isFirstSelected = false;
+
+  constructor(name: string, tabColor?: string) {
+    // Enforce Excel 31-char sheet name limit and strip forbidden characters
+    this.name = name.replace(/[:\\/?*\[\]]/g, ' ').trim().slice(0, 31);
+    this.tabColor = tabColor;
+  }
+
+  setRowHeight(row: number, height: number) {
+    const entry: RowEntry = this.rows.get(row) || { cells: new Map() };
+    entry.height = height;
+    this.rows.set(row, entry);
+  }
+
+  setCell(
+    row: number,
+    col: number,
+    value: string | number | { formula: string; result?: number } | undefined,
+    styleId: number
+  ) {
+    const entry: RowEntry = this.rows.get(row) || { cells: new Map() };
+    entry.cells.set(col, { col, value, styleId });
+    this.rows.set(row, entry);
+  }
+
+  merge(r1: number, c1: number, r2: number, c2: number, styleIdForFill?: number) {
+    if (r1 !== r2 || c1 !== c2) {
+      this.merges.push(`${cellRef(r1, c1)}:${cellRef(r2, c2)}`);
+    }
+    if (styleIdForFill !== undefined) {
+      for (let r = r1; r <= r2; r++) {
+        for (let c = c1; c <= c2; c++) {
+          if (r === r1 && c === c1) continue;
+          const rowEntry = this.rows.get(r);
+          if (!rowEntry || !rowEntry.cells.has(c)) {
+            this.setCell(r, c, undefined, styleIdForFill);
+          }
+        }
+      }
+    }
+  }
+
+  toXml(): string {
+    const sortedRowNums = Array.from(this.rows.keys()).sort((a, b) => a - b);
+    let maxRow = 1;
+    let maxCol = Math.max(1, this.colWidths.length);
+
+    for (const rNum of sortedRowNums) {
+      if (rNum > maxRow) maxRow = rNum;
+      const entry = this.rows.get(rNum)!;
+      for (const cNum of entry.cells.keys()) {
+        if (cNum > maxCol) maxCol = cNum;
+      }
+    }
+
+    const sheetPrInner = [
+      this.tabColor ? `<tabColor rgb="${this.tabColor}"/>` : '',
+      '<pageSetUpPr fitToPage="1"/>',
+    ]
+      .filter(Boolean)
+      .join('');
+
+    let paneXml = '';
+    if (this.freezeRows > 0 || this.freezeCols > 0) {
+      const attrs = [
+        this.freezeCols > 0 ? `xSplit="${this.freezeCols}"` : '',
+        this.freezeRows > 0 ? `ySplit="${this.freezeRows}"` : '',
+        `topLeftCell="${cellRef(this.freezeRows + 1, this.freezeCols + 1)}"`,
+        `activePane="${this.freezeCols > 0 && this.freezeRows > 0 ? 'bottomRight' : this.freezeCols > 0 ? 'topRight' : 'bottomLeft'}"`,
+        'state="frozen"',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      paneXml = `<pane ${attrs}/>`;
+    }
+
+    const sheetViewXml = `<sheetView${this.isFirstSelected ? ' tabSelected="1"' : ''} workbookViewId="0">${paneXml}</sheetView>`;
+
+    const colsXml =
+      this.colWidths.length > 0
+        ? `<cols>${this.colWidths
+            .map(
+              (w, idx) =>
+                `<col min="${idx + 1}" max="${idx + 1}" width="${Number(w).toFixed(2)}" customWidth="1"/>`
+            )
+            .join('')}</cols>`
+        : '';
+
+    const rowsXml = sortedRowNums
+      .map((rNum) => {
+        const entry = this.rows.get(rNum)!;
+        const sortedCols = Array.from(entry.cells.keys()).sort((a, b) => a - b);
+        const cellsXml = sortedCols
+          .map((cNum) => {
+            const cell = entry.cells.get(cNum)!;
+            const ref = cellRef(rNum, cNum);
+            const val = cell.value;
+
+            if (val === undefined || val === null || val === '') {
+              return `<c r="${ref}" s="${cell.styleId}"/>`;
+            }
+            if (typeof val === 'number') {
+              if (!Number.isFinite(val)) {
+                return `<c r="${ref}" s="${cell.styleId}"/>`;
+              }
+              return `<c r="${ref}" s="${cell.styleId}"><v>${val}</v></c>`;
+            }
+            if (typeof val === 'object' && 'formula' in val) {
+              const resTag =
+                typeof val.result === 'number' && Number.isFinite(val.result)
+                  ? `<v>${val.result}</v>`
+                  : '';
+              return `<c r="${ref}" s="${cell.styleId}"><f>${escapeXml(val.formula)}</f>${resTag}</c>`;
+            }
+            return `<c r="${ref}" s="${cell.styleId}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
+          })
+          .join('');
+
+        const htAttr =
+          entry.height !== undefined ? ` ht="${entry.height}" customHeight="1"` : '';
+        return `<row r="${rNum}"${htAttr}>${cellsXml}</row>`;
+      })
+      .join('');
+
+    const autoFilterXml = this.autoFilterRef ? `<autoFilter ref="${this.autoFilterRef}"/>` : '';
+    const mergesXml =
+      this.merges.length > 0
+        ? `<mergeCells count="${this.merges.length}">${this.merges
+            .map((m) => `<mergeCell ref="${m}"/>`)
+            .join('')}</mergeCells>`
+        : '';
+
+    return (
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+      `<sheetPr>${sheetPrInner}</sheetPr>` +
+      `<dimension ref="A1:${cellRef(maxRow, maxCol)}"/>` +
+      `<sheetViews>${sheetViewXml}</sheetViews>` +
+      `<sheetFormatPr defaultRowHeight="${this.defaultRowHeight}"/>` +
+      colsXml +
+      `<sheetData>${rowsXml}</sheetData>` +
+      autoFilterXml +
+      mergesXml +
+      `<pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>` +
+      `<pageSetup paperSize="9" orientation="${this.landscape ? 'landscape' : 'portrait'}" fitToWidth="${this.fitToWidth}" fitToHeight="${this.fitToHeight}"/>` +
+      `</worksheet>`
+    );
+  }
+}
+
+function assembleXlsxWorkbook(sheets: SheetBuilder[], styles: StyleRegistry): Buffer {
+  const sheetOverrides = sheets
+    .map(
+      (_s, idx) =>
+        `<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join('');
+
+  const contentTypesXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+    `<Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+    `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
+    sheetOverrides +
+    `</Types>`;
+
+  const rootRelsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+    `</Relationships>`;
+
+  const workbookSheetsXml = sheets
+    .map(
+      (s, idx) =>
+        `<sheet name="${escapeXml(s.name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`
+    )
+    .join('');
+
+  const workbookXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="14000" activeTab="0"/></bookViews>` +
+    `<sheets>${workbookSheetsXml}</sheets>` +
+    `<calcPr fullCalcOnLoad="1"/>` +
+    `</workbook>`;
+
+  const workbookRelsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    sheets
+      .map(
+        (_s, idx) =>
+          `<Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>`
+      )
+      .join('') +
+    `<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+    `</Relationships>`;
+
+  const zipEntries: Array<{ name: string; content: string }> = [
+    { name: '[Content_Types].xml', content: contentTypesXml },
+    { name: '_rels/.rels', content: rootRelsXml },
+    { name: 'xl/workbook.xml', content: workbookXml },
+    { name: 'xl/_rels/workbook.xml.rels', content: workbookRelsXml },
+    { name: 'xl/styles.xml', content: styles.toXml() },
+  ];
+
+  sheets.forEach((s, idx) => {
+    zipEntries.push({
+      name: `xl/worksheets/sheet${idx + 1}.xml`,
+      content: s.toXml(),
+    });
+  });
+
+  return buildZipBuffer(zipEntries);
+}
+
+// =============================================================================
+// MIS Formatting & Business Logic
+// =============================================================================
+
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-const THIN_BORDER: Partial<ExcelJS.Borders> = {
-  top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-  left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-  bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-  right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-};
-
-const HEADER_BORDER: Partial<ExcelJS.Borders> = {
-  top: { style: 'thin', color: { argb: 'FF0F2744' } },
-  left: { style: 'thin', color: { argb: 'FF334155' } },
-  bottom: { style: 'medium', color: { argb: 'FF0F2744' } },
-  right: { style: 'thin', color: { argb: 'FF334155' } },
-};
-
-const TOTAL_BORDER: Partial<ExcelJS.Borders> = {
-  top: { style: 'medium', color: { argb: 'FF1E3A5F' } },
-  left: { style: 'thin', color: { argb: 'FF94A3B8' } },
-  bottom: { style: 'double', color: { argb: 'FF1E3A5F' } },
-  right: { style: 'thin', color: { argb: 'FF94A3B8' } },
-};
 
 function formatOrderMonth(val: any): string {
   if (!val) return 'Unspecified';
@@ -99,28 +589,6 @@ function resolveTransportSummary(p: any): string {
   return lr ? `VRL: ${lr}` : '—';
 }
 
-function applySectionHeader(ws: ExcelJS.Worksheet, rowNum: number, colCount: number, text: string) {
-  ws.mergeCells(rowNum, 1, rowNum, colCount);
-  const cell = ws.getCell(rowNum, 1);
-  cell.value = text;
-  cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
-  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2744' } };
-  cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  ws.getRow(rowNum).height = 24;
-}
-
-function styleTableHeaderRow(ws: ExcelJS.Worksheet, rowNum: number, colCount: number) {
-  const row = ws.getRow(rowNum);
-  row.height = 26;
-  for (let c = 1; c <= colCount; c++) {
-    const cell = row.getCell(c);
-    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A5F' } };
-    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-    cell.border = HEADER_BORDER;
-  }
-}
-
 export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions): Promise<Buffer> {
   const {
     projects,
@@ -134,22 +602,101 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     getStageDates,
   } = options;
 
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Alpha Elevators CRM';
-  workbook.lastModifiedBy = exportedByName || 'Alpha Elevators CRM';
-  workbook.created = new Date();
-  workbook.modified = new Date();
-  workbook.views = [
-    {
-      x: 0,
-      y: 0,
-      width: 24000,
-      height: 14000,
-      firstSheet: 0,
-      activeTab: 0,
-      visibility: 'visible',
-    },
-  ];
+  const styles = new StyleRegistry();
+
+  // Reusable Named Styles
+  const S_TITLE = styles.register({
+    font: { size: 15, bold: true, color: 'FFFFFFFF' },
+    fill: 'FF0F2744',
+    hAlign: 'left',
+    indent: 1,
+  });
+  const S_SUBTITLE = styles.register({
+    font: { size: 10, bold: true, color: 'FF1E3A8A' },
+    fill: 'FFEEF2FF',
+    hAlign: 'left',
+    indent: 1,
+  });
+  const S_SECTION = styles.register({
+    font: { size: 11, bold: true, color: 'FFFFFFFF' },
+    fill: 'FF0F2744',
+    hAlign: 'left',
+    indent: 1,
+  });
+  const S_LEGEND = styles.register({
+    font: { size: 9.5, italic: true, color: 'FF334155' },
+    fill: 'FFF1F5F9',
+    hAlign: 'left',
+    indent: 1,
+  });
+  const S_HDR = styles.register({
+    font: { size: 10, bold: true, color: 'FFFFFFFF' },
+    fill: 'FF1E3A5F',
+    border: 'header',
+    hAlign: 'center',
+    wrapText: true,
+  });
+  const S_KPI_LBL = styles.register({
+    font: { size: 9, bold: true, color: 'FF334155' },
+    fill: 'FFE2E8F0',
+    border: 'thin',
+    hAlign: 'center',
+  });
+  const S_TOTAL_CENTER = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF0F2744' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'center',
+  });
+  const S_TOTAL_LEFT = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF0F2744' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'left',
+    indent: 1,
+  });
+  const S_TOTAL_PROJECTS = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF0F2744' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'center',
+    numFmtId: NUM_FMT.PROJECTS,
+  });
+  const S_TOTAL_INT = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF0F2744' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'center',
+    numFmtId: NUM_FMT.INT,
+  });
+  const S_TOTAL_INR = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF0F2744' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'right',
+    numFmtId: NUM_FMT.INR,
+  });
+  const S_TOTAL_INR_GREEN = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF065F46' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'right',
+    numFmtId: NUM_FMT.INR,
+  });
+  const S_TOTAL_INR_ROSE = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF9F1239' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'right',
+    numFmtId: NUM_FMT.INR,
+  });
+  const S_TOTAL_PCT = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF0F2744' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'center',
+    numFmtId: NUM_FMT.PCT,
+  });
 
   // Pre-compute normalized MIS project records
   const misRecords = projects.map((p, idx) => {
@@ -220,23 +767,15 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     minute: '2-digit',
   });
 
+  const sheets: SheetBuilder[] = [];
+
   // =========================================================================
   // SHEET 1: MIS Report (Final Management Format with AutoFilter & SUBTOTAL)
   // =========================================================================
-  const wsMis = workbook.addWorksheet('MIS Report', {
-    properties: { defaultRowHeight: 21, tabColor: { argb: 'FF0F2744' } },
-    pageSetup: {
-      orientation: 'landscape',
-      paperSize: 9, // A4
-      fitToPage: true,
-      fitToWidth: 1,
-      fitToHeight: 0,
-      horizontalCentered: true,
-    },
-  });
-
-  const MIS_COL_COUNT = 27;
-  const MIS_WIDTHS = [
+  const wsMis = new SheetBuilder('MIS Report', 'FF0F2744');
+  wsMis.isFirstSelected = true;
+  wsMis.defaultRowHeight = 21;
+  wsMis.colWidths = [
     7,  // A: Sl No
     13, // B: Order Month
     13, // C: Order Date
@@ -265,72 +804,57 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     22, // Z: Transport / Tracking
     34, // AA: Remarks / Notes
   ];
-  MIS_WIDTHS.forEach((w, i) => {
-    wsMis.getColumn(i + 1).width = w;
-  });
+  const MIS_COL_COUNT = wsMis.colWidths.length;
 
   // Row 1: Title Banner
-  wsMis.mergeCells(1, 1, 1, MIS_COL_COUNT);
-  const titleCell = wsMis.getCell(1, 1);
-  titleCell.value = 'ALPHA ELEVATORS — PROJECT MANAGEMENT MIS REPORT';
-  titleCell.font = { name: 'Calibri', size: 15, bold: true, color: { argb: 'FFFFFFFF' } };
-  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2744' } };
-  titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  wsMis.getRow(1).height = 32;
+  wsMis.setRowHeight(1, 32);
+  wsMis.setCell(1, 1, 'ALPHA ELEVATORS — PROJECT MANAGEMENT MIS REPORT', S_TITLE);
+  wsMis.merge(1, 1, 1, MIS_COL_COUNT, S_TITLE);
 
   // Row 2: Applied Filters & Metadata Bar
-  wsMis.mergeCells(2, 1, 2, MIS_COL_COUNT);
-  const subCell = wsMis.getCell(2, 1);
-  subCell.value = `Filters Applied: ${appliedFiltersText || 'All Active Projects'}   |   Generated: ${exportTimestamp}${
-    exportedByName ? `   |   Prepared By: ${exportedByName}` : ''
-  }   |   Tip: Use column filter arrows (▾) below — KPI cards & Grand Total update automatically!`;
-  subCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E3A8A' } };
-  subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } };
-  subCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  wsMis.getRow(2).height = 22;
+  wsMis.setRowHeight(2, 22);
+  wsMis.setCell(
+    2,
+    1,
+    `Filters Applied: ${appliedFiltersText || 'All Active Projects'}   |   Generated: ${exportTimestamp}${
+      exportedByName ? `   |   Prepared By: ${exportedByName}` : ''
+    }   |   Tip: Use column filter arrows (▾) below — KPI strip & Grand Total update automatically!`,
+    S_SUBTITLE
+  );
+  wsMis.merge(2, 1, 2, MIS_COL_COUNT, S_SUBTITLE);
 
-  wsMis.getRow(3).height = 7;
+  wsMis.setRowHeight(3, 7);
 
-  // Row 4: Dynamic KPI Summary Strip (recalculates live with Excel AutoFilter via SUBTOTAL!)
+  // Row 4: Dynamic KPI Summary Strip (SUBTOTAL formulas recalculate live on Excel AutoFilter!)
   const firstDataRow = 7;
   const lastDataRow = misRecords.length > 0 ? firstDataRow + misRecords.length - 1 : firstDataRow;
-  wsMis.getRow(4).height = 26;
+  wsMis.setRowHeight(4, 26);
 
-  const setKpiBlock = (
-    labelStartCol: number,
-    labelEndCol: number,
-    valStartCol: number,
-    valEndCol: number,
+  const addKpiBlock = (
+    lblStart: number,
+    lblEnd: number,
+    valStart: number,
+    valEnd: number,
     label: string,
-    val: ExcelJS.CellValue,
-    numFmt: string,
-    accentFill: string,
-    accentFont: string
+    val: number | { formula: string; result: number },
+    numFmtId: number,
+    fillArgb: string,
+    fontArgb: string
   ) => {
-    if (labelEndCol > labelStartCol) wsMis.mergeCells(4, labelStartCol, 4, labelEndCol);
-    if (valEndCol > valStartCol) wsMis.mergeCells(4, valStartCol, 4, valEndCol);
-
-    const lblCell = wsMis.getCell(4, labelStartCol);
-    lblCell.value = label;
-    lblCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF334155' } };
-    lblCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
-    lblCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    for (let c = labelStartCol; c <= labelEndCol; c++) {
-      wsMis.getCell(4, c).border = THIN_BORDER;
-    }
-
-    const vCell = wsMis.getCell(4, valStartCol);
-    vCell.value = val;
-    vCell.numFmt = numFmt;
-    vCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: accentFont } };
-    vCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: accentFill } };
-    vCell.alignment = { vertical: 'middle', horizontal: 'center' };
-    for (let c = valStartCol; c <= valEndCol; c++) {
-      wsMis.getCell(4, c).border = THIN_BORDER;
-    }
+    wsMis.setCell(4, lblStart, label, S_KPI_LBL);
+    wsMis.merge(4, lblStart, 4, lblEnd, S_KPI_LBL);
+    const valStyle = styles.register({
+      font: { size: 11, bold: true, color: fontArgb },
+      fill: fillArgb,
+      border: 'thin',
+      hAlign: 'center',
+      numFmtId,
+    });
+    wsMis.setCell(4, valStart, val, valStyle);
+    wsMis.merge(4, valStart, 4, valEnd, valStyle);
   };
 
-  setKpiBlock(
+  addKpiBlock(
     1,
     2,
     3,
@@ -339,11 +863,11 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     misRecords.length > 0
       ? { formula: `SUBTOTAL(103,D${firstDataRow}:D${lastDataRow})`, result: misRecords.length }
       : 0,
-    '#,##0',
+    NUM_FMT.INT,
     'FFE0E7FF',
     'FF312E81'
   );
-  setKpiBlock(
+  addKpiBlock(
     5,
     6,
     7,
@@ -352,11 +876,11 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     misRecords.length > 0
       ? { formula: `SUBTOTAL(9,O${firstDataRow}:O${lastDataRow})`, result: grandOrderValue }
       : 0,
-    '"₹"#,##0',
+    NUM_FMT.INR,
     'FFE0F2FE',
     'FF0C4A6E'
   );
-  setKpiBlock(
+  addKpiBlock(
     10,
     11,
     12,
@@ -365,11 +889,11 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     misRecords.length > 0
       ? { formula: `SUBTOTAL(9,P${firstDataRow}:P${lastDataRow})`, result: grandTotalPaid }
       : 0,
-    '"₹"#,##0',
+    NUM_FMT.INR,
     'FFD1FAE5',
     'FF065F46'
   );
-  setKpiBlock(
+  addKpiBlock(
     15,
     16,
     17,
@@ -378,25 +902,25 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     misRecords.length > 0
       ? { formula: `SUBTOTAL(9,Q${firstDataRow}:Q${lastDataRow})`, result: grandBalance }
       : 0,
-    '"₹"#,##0',
+    NUM_FMT.INR,
     'FFFFE4E6',
     'FF9F1239'
   );
-  setKpiBlock(
+  addKpiBlock(
     20,
     21,
     22,
     22,
     'COLLECTION %',
     misRecords.length > 0 ? { formula: 'IF(G4>0,L4/G4,0)', result: grandCollectionRatio } : 0,
-    '0.0%',
+    NUM_FMT.PCT,
     'FFCCFBF1',
     'FF115E59'
   );
 
-  wsMis.getRow(5).height = 7;
+  wsMis.setRowHeight(5, 7);
 
-  // Row 6: Table Header Row (with AutoFilter!)
+  // Row 6: Table Header Row (AutoFilter enabled!)
   const MIS_HEADERS = [
     'Sl No',
     'Order Month',
@@ -426,233 +950,217 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     'Transport / Tracking',
     'Remarks / Notes',
   ];
-  const headerRow = wsMis.getRow(6);
-  MIS_HEADERS.forEach((h, i) => {
-    headerRow.getCell(i + 1).value = h;
-  });
-  styleTableHeaderRow(wsMis, 6, MIS_COL_COUNT);
+  wsMis.setRowHeight(6, 28);
+  MIS_HEADERS.forEach((h, i) => wsMis.setCell(6, i + 1, h, S_HDR));
 
   // Data Rows (7..lastDataRow)
   misRecords.forEach((rec, i) => {
     const rowNum = firstDataRow + i;
-    const row = wsMis.getRow(rowNum);
-    row.height = 22;
-    const isAlt = i % 2 === 1;
-    const baseFill = isAlt ? 'FFF8FAFC' : 'FFFFFFFF';
+    wsMis.setRowHeight(rowNum, 22);
+    const bg = i % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
 
-    const values: ExcelJS.CellValue[] = [
-      rec.slNo,
-      rec.orderMonth,
-      rec.orderDateStr,
-      rec.projectCode,
-      rec.customerCode,
-      rec.customerName,
-      rec.projectName,
-      rec.phone,
-      rec.cityOrSite,
-      rec.liftModel,
-      rec.floors,
-      rec.shaftModel,
-      rec.stageLabel,
-      rec.paymentLabel,
-      rec.orderValue,
-      rec.totalPaid,
-      rec.balanceAmount,
-      { formula: `IF(O${rowNum}>0,P${rowNum}/O${rowNum},0)`, result: rec.collectionRatio },
-      rec.assignedTl,
-      rec.bdmOrStaff,
-      rec.projectExecutive,
-      rec.expectedDeliveryStr,
-      rec.nextUpdateStr,
-      rec.waStatus,
-      rec.quotationOfferNo,
-      rec.transportSummary,
-      rec.remarks,
-    ];
-
-    values.forEach((val, colIdx) => {
-      const c = colIdx + 1;
-      const cell = row.getCell(c);
-      cell.value = val;
-      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: baseFill } };
-      cell.border = THIN_BORDER;
-      cell.alignment = { vertical: 'middle', horizontal: 'left' };
-
-      // Column-specific formatting & color badges
-      if ([1, 2, 3, 4, 5, 8, 11, 13, 14, 18, 19, 22, 23, 24, 25].includes(c)) {
-        cell.alignment = { vertical: 'middle', horizontal: 'center' };
-      }
-      if (c === 4) {
-        cell.font = { name: 'Consolas', size: 9.5, bold: true, color: { argb: 'FF1E3A8A' } };
-      } else if (c === 6) {
-        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
-      } else if (c === 13) {
-        const stColor = getStageColors(rec.stageKey);
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: stColor.fill } };
-        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: stColor.font } };
-      } else if (c === 14) {
-        const payColor = getPaymentStatusColors(rec.paymentLabel);
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: payColor.fill } };
-        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: payColor.font } };
-      } else if (c === 15) {
-        cell.numFmt = '"₹"#,##0';
-        cell.alignment = { vertical: 'middle', horizontal: 'right' };
-        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
-      } else if (c === 16) {
-        cell.numFmt = '"₹"#,##0';
-        cell.alignment = { vertical: 'middle', horizontal: 'right' };
-        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF047857' } };
-      } else if (c === 17) {
-        cell.numFmt = '"₹"#,##0';
-        cell.alignment = { vertical: 'middle', horizontal: 'right' };
-        cell.font = {
-          name: 'Calibri',
-          size: 10,
-          bold: rec.balanceAmount > 0,
-          color: { argb: rec.balanceAmount > 0 ? 'FFBE123C' : 'FF64748B' },
-        };
-      } else if (c === 18) {
-        cell.numFmt = '0.0%';
-        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F766E' } };
-      } else if (c === 24) {
-        cell.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: rec.waLinked ? 'FFD1FAE5' : 'FFFFE4E6' },
-        };
-        cell.font = {
-          name: 'Calibri',
-          size: 9.5,
-          bold: true,
-          color: { argb: rec.waLinked ? 'FF065F46' : 'FF9F1239' },
-        };
-      } else if (c === 27) {
-        cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-      }
+    const sLeft = styles.register({ fill: bg, border: 'thin', hAlign: 'left' });
+    const sCenter = styles.register({ fill: bg, border: 'thin', hAlign: 'center' });
+    const sCode = styles.register({
+      font: { name: 'Consolas', size: 9.5, bold: true, color: 'FF1E3A8A' },
+      fill: bg,
+      border: 'thin',
+      hAlign: 'center',
     });
+    const sCust = styles.register({
+      font: { size: 10, bold: true, color: 'FF0F172A' },
+      fill: bg,
+      border: 'thin',
+      hAlign: 'left',
+    });
+    const stCol = getStageColors(rec.stageKey);
+    const sStage = styles.register({
+      font: { size: 9.5, bold: true, color: stCol.font },
+      fill: stCol.fill,
+      border: 'thin',
+      hAlign: 'center',
+    });
+    const payCol = getPaymentStatusColors(rec.paymentLabel);
+    const sPay = styles.register({
+      font: { size: 9.5, bold: true, color: payCol.font },
+      fill: payCol.fill,
+      border: 'thin',
+      hAlign: 'center',
+    });
+    const sOrderVal = styles.register({
+      font: { size: 10, bold: true, color: 'FF0F172A' },
+      fill: bg,
+      border: 'thin',
+      hAlign: 'right',
+      numFmtId: NUM_FMT.INR,
+    });
+    const sPaid = styles.register({
+      font: { size: 10, bold: true, color: 'FF047857' },
+      fill: bg,
+      border: 'thin',
+      hAlign: 'right',
+      numFmtId: NUM_FMT.INR,
+    });
+    const sBal = styles.register({
+      font: { size: 10, bold: rec.balanceAmount > 0, color: rec.balanceAmount > 0 ? 'FFBE123C' : 'FF64748B' },
+      fill: bg,
+      border: 'thin',
+      hAlign: 'right',
+      numFmtId: NUM_FMT.INR,
+    });
+    const sPct = styles.register({
+      font: { size: 9.5, bold: true, color: 'FF0F766E' },
+      fill: bg,
+      border: 'thin',
+      hAlign: 'center',
+      numFmtId: NUM_FMT.PCT,
+    });
+    const sWa = styles.register({
+      font: { size: 9.5, bold: true, color: rec.waLinked ? 'FF065F46' : 'FF9F1239' },
+      fill: rec.waLinked ? 'FFD1FAE5' : 'FFFFE4E6',
+      border: 'thin',
+      hAlign: 'center',
+    });
+    const sWrap = styles.register({ fill: bg, border: 'thin', hAlign: 'left', wrapText: true });
+
+    wsMis.setCell(rowNum, 1, rec.slNo, sCenter);
+    wsMis.setCell(rowNum, 2, rec.orderMonth, sCenter);
+    wsMis.setCell(rowNum, 3, rec.orderDateStr, sCenter);
+    wsMis.setCell(rowNum, 4, rec.projectCode, sCode);
+    wsMis.setCell(rowNum, 5, rec.customerCode, sCenter);
+    wsMis.setCell(rowNum, 6, rec.customerName, sCust);
+    wsMis.setCell(rowNum, 7, rec.projectName, sLeft);
+    wsMis.setCell(rowNum, 8, rec.phone, sCenter);
+    wsMis.setCell(rowNum, 9, rec.cityOrSite, sLeft);
+    wsMis.setCell(rowNum, 10, rec.liftModel, sLeft);
+    wsMis.setCell(rowNum, 11, rec.floors, sCenter);
+    wsMis.setCell(rowNum, 12, rec.shaftModel, sLeft);
+    wsMis.setCell(rowNum, 13, rec.stageLabel, sStage);
+    wsMis.setCell(rowNum, 14, rec.paymentLabel, sPay);
+    wsMis.setCell(rowNum, 15, rec.orderValue, sOrderVal);
+    wsMis.setCell(rowNum, 16, rec.totalPaid, sPaid);
+    wsMis.setCell(rowNum, 17, rec.balanceAmount, sBal);
+    wsMis.setCell(
+      rowNum,
+      18,
+      { formula: `IF(O${rowNum}>0,P${rowNum}/O${rowNum},0)`, result: rec.collectionRatio },
+      sPct
+    );
+    wsMis.setCell(rowNum, 19, rec.assignedTl, sCenter);
+    wsMis.setCell(rowNum, 20, rec.bdmOrStaff, sLeft);
+    wsMis.setCell(rowNum, 21, rec.projectExecutive, sLeft);
+    wsMis.setCell(rowNum, 22, rec.expectedDeliveryStr, sCenter);
+    wsMis.setCell(rowNum, 23, rec.nextUpdateStr, sCenter);
+    wsMis.setCell(rowNum, 24, rec.waStatus, sWa);
+    wsMis.setCell(rowNum, 25, rec.quotationOfferNo, sCenter);
+    wsMis.setCell(rowNum, 26, rec.transportSummary, sLeft);
+    wsMis.setCell(rowNum, 27, rec.remarks, sWrap);
   });
 
-  // Grand Total Row (placed directly below data & OUTSIDE AutoFilter range so filtering keeps totals pinned!)
+  // Grand Total Row (placed directly below data & OUTSIDE AutoFilter range)
   const totalRowNum = misRecords.length > 0 ? lastDataRow + 1 : firstDataRow;
-  const totalRow = wsMis.getRow(totalRowNum);
-  totalRow.height = 25;
+  wsMis.setRowHeight(totalRowNum, 25);
   for (let c = 1; c <= MIS_COL_COUNT; c++) {
-    const cell = totalRow.getCell(c);
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E7FF' } };
-    cell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF0F2744' } };
-    cell.border = TOTAL_BORDER;
-    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    wsMis.setCell(totalRowNum, c, undefined, S_TOTAL_CENTER);
   }
-  totalRow.getCell(2).value = 'GRAND TOTAL';
-  totalRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
-  totalRow.getCell(4).value =
+  wsMis.setCell(totalRowNum, 2, 'GRAND TOTAL', S_TOTAL_LEFT);
+  wsMis.setCell(
+    totalRowNum,
+    4,
     misRecords.length > 0
       ? { formula: `SUBTOTAL(103,D${firstDataRow}:D${lastDataRow})`, result: misRecords.length }
-      : 0;
-  totalRow.getCell(4).numFmt = '0" Projects"';
-
-  totalRow.getCell(15).value =
+      : 0,
+    S_TOTAL_PROJECTS
+  );
+  wsMis.setCell(
+    totalRowNum,
+    15,
     misRecords.length > 0
       ? { formula: `SUBTOTAL(9,O${firstDataRow}:O${lastDataRow})`, result: grandOrderValue }
-      : 0;
-  totalRow.getCell(15).numFmt = '"₹"#,##0';
-  totalRow.getCell(15).alignment = { vertical: 'middle', horizontal: 'right' };
-
-  totalRow.getCell(16).value =
+      : 0,
+    S_TOTAL_INR
+  );
+  wsMis.setCell(
+    totalRowNum,
+    16,
     misRecords.length > 0
       ? { formula: `SUBTOTAL(9,P${firstDataRow}:P${lastDataRow})`, result: grandTotalPaid }
-      : 0;
-  totalRow.getCell(16).numFmt = '"₹"#,##0';
-  totalRow.getCell(16).alignment = { vertical: 'middle', horizontal: 'right' };
-  totalRow.getCell(16).font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF065F46' } };
-
-  totalRow.getCell(17).value =
+      : 0,
+    S_TOTAL_INR_GREEN
+  );
+  wsMis.setCell(
+    totalRowNum,
+    17,
     misRecords.length > 0
       ? { formula: `SUBTOTAL(9,Q${firstDataRow}:Q${lastDataRow})`, result: grandBalance }
-      : 0;
-  totalRow.getCell(17).numFmt = '"₹"#,##0';
-  totalRow.getCell(17).alignment = { vertical: 'middle', horizontal: 'right' };
-  totalRow.getCell(17).font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF9F1239' } };
-
-  totalRow.getCell(18).value =
+      : 0,
+    S_TOTAL_INR_ROSE
+  );
+  wsMis.setCell(
+    totalRowNum,
+    18,
     misRecords.length > 0
       ? { formula: `IF(O${totalRowNum}>0,P${totalRowNum}/O${totalRowNum},0)`, result: grandCollectionRatio }
-      : 0;
-  totalRow.getCell(18).numFmt = '0.0%';
+      : 0,
+    S_TOTAL_PCT
+  );
 
-  // Enable Excel AutoFilter across header + data rows ONLY (excluding Grand Total row)
-  wsMis.autoFilter = {
-    from: { row: 6, column: 1 },
-    to: { row: misRecords.length > 0 ? lastDataRow : 6, column: MIS_COL_COUNT },
-  };
-  wsMis.views = [{ state: 'frozen', ySplit: 6, xSplit: 0 }];
+  wsMis.autoFilterRef = `A6:${colIndexToLetter(MIS_COL_COUNT)}${misRecords.length > 0 ? lastDataRow : 6}`;
+  wsMis.freezeRows = 6;
+  sheets.push(wsMis);
 
   // =========================================================================
-  // SHEET 2: MIS Summary (Month-Wise, Stage-Wise, TL-Wise, Staff-Wise, Payment)
+  // SHEET 2: MIS Summary (Month, Stage, TL, Staff, Payment Breakdowns)
   // =========================================================================
-  const wsSummary = workbook.addWorksheet('MIS Summary', {
-    properties: { defaultRowHeight: 20, tabColor: { argb: 'FF4F46E5' } },
-    pageSetup: {
-      orientation: 'landscape',
-      paperSize: 9,
-      fitToPage: true,
-      fitToWidth: 1,
-      fitToHeight: 0,
-    },
-  });
+  const wsSummary = new SheetBuilder('MIS Summary', 'FF4F46E5');
+  wsSummary.colWidths = [32, 14, 20, 20, 20, 16];
 
-  [30, 14, 20, 20, 20, 16].forEach((w, i) => {
-    wsSummary.getColumn(i + 1).width = w;
-  });
-
-  wsSummary.mergeCells(1, 1, 1, 6);
-  const sumTitle = wsSummary.getCell(1, 1);
-  sumTitle.value = 'ALPHA ELEVATORS — EXECUTIVE MIS SUMMARY DASHBOARD';
-  sumTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
-  sumTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2744' } };
-  sumTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  wsSummary.getRow(1).height = 30;
+  wsSummary.setRowHeight(1, 30);
+  wsSummary.setCell(1, 1, 'ALPHA ELEVATORS — EXECUTIVE MIS SUMMARY DASHBOARD', S_TITLE);
+  wsSummary.merge(1, 1, 1, 6, S_TITLE);
 
   let curRow = 3;
 
-  // Block 1: Report Overview & Applied Filters
-  applySectionHeader(wsSummary, curRow++, 6, '1. REPORT OVERVIEW & APPLIED FILTERS');
-  const overviewItems: Array<[string, ExcelJS.CellValue, string?]> = [
-    ['Export Date & Time', exportTimestamp],
-    ['Prepared By', exportedByName || 'Alpha Elevators CRM'],
-    ['Applied Filters', appliedFiltersText || 'All Projects'],
-    ['Total Projects', misRecords.length, '#,##0'],
-    ['Total Order Value (₹)', grandOrderValue, '"₹"#,##0'],
-    ['Total Payment Collected (₹)', grandTotalPaid, '"₹"#,##0'],
-    ['Total Pending Balance (₹)', grandBalance, '"₹"#,##0'],
-    ['Overall Collection %', grandCollectionRatio, '0.0%'],
-  ];
-  overviewItems.forEach(([label, val, fmt], idx) => {
-    wsSummary.mergeCells(curRow, 2, curRow, 6);
-    const lblC = wsSummary.getCell(curRow, 1);
-    lblC.value = label;
-    lblC.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1E293B' } };
-    lblC.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-    lblC.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-    lblC.border = THIN_BORDER;
+  // Section 1: Overview
+  wsSummary.setRowHeight(curRow, 24);
+  wsSummary.setCell(curRow, 1, '1. REPORT OVERVIEW & APPLIED FILTERS', S_SECTION);
+  wsSummary.merge(curRow, 1, curRow, 6, S_SECTION);
+  curRow++;
 
-    const valC = wsSummary.getCell(curRow, 2);
-    valC.value = val;
-    if (fmt) valC.numFmt = fmt;
-    valC.font = {
-      name: 'Calibri',
-      size: 10.5,
-      bold: idx >= 3,
-      color: { argb: idx === 5 ? 'FF047857' : idx === 6 ? 'FFBE123C' : 'FF0F172A' },
-    };
-    valC.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
-    valC.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-    for (let c = 2; c <= 6; c++) wsSummary.getCell(curRow, c).border = THIN_BORDER;
-    wsSummary.getRow(curRow).height = 21;
-    curRow++;
+  const sOvLbl = styles.register({
+    font: { size: 10, bold: true, color: 'FF1E293B' },
+    fill: 'FFF1F5F9',
+    border: 'thin',
+    hAlign: 'left',
+    indent: 1,
   });
 
+  const overviewItems: Array<[string, string | number, number, string]> = [
+    ['Export Date & Time', exportTimestamp, 0, 'FF0F172A'],
+    ['Prepared By', exportedByName || 'Alpha Elevators CRM', 0, 'FF0F172A'],
+    ['Applied Filters', appliedFiltersText || 'All Projects', 0, 'FF1E3A8A'],
+    ['Total Projects', misRecords.length, NUM_FMT.INT, 'FF0F172A'],
+    ['Total Order Value (₹)', grandOrderValue, NUM_FMT.INR, 'FF0F172A'],
+    ['Total Payment Collected (₹)', grandTotalPaid, NUM_FMT.INR, 'FF047857'],
+    ['Total Pending Balance (₹)', grandBalance, NUM_FMT.INR, 'FFBE123C'],
+    ['Overall Collection %', grandCollectionRatio, NUM_FMT.PCT, 'FF0F766E'],
+  ];
+
+  overviewItems.forEach(([label, val, numFmtId, color], idx) => {
+    wsSummary.setRowHeight(curRow, 21);
+    wsSummary.setCell(curRow, 1, label, sOvLbl);
+    const valSt = styles.register({
+      font: { size: 10.5, bold: idx >= 2, color },
+      fill: 'FFFFFFFF',
+      border: 'thin',
+      hAlign: 'left',
+      indent: 1,
+      numFmtId,
+    });
+    wsSummary.setCell(curRow, 2, val, valSt);
+    wsSummary.merge(curRow, 2, curRow, 6, valSt);
+    curRow++;
+  });
   curRow += 1;
 
   interface BreakdownBucket {
@@ -663,121 +1171,6 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     paid: number;
     balance: number;
   }
-
-  const writeBreakdownTable = (
-    sectionTitle: string,
-    firstColLabel: string,
-    buckets: BreakdownBucket[],
-    lastColMode: 'collectionPct' | 'sharePct' = 'collectionPct'
-  ) => {
-    applySectionHeader(wsSummary, curRow++, 6, sectionTitle);
-    const hdrRowNum = curRow++;
-    const hdrs = [
-      firstColLabel,
-      'Projects',
-      'Order Value (₹)',
-      'Collected (₹)',
-      'Pending Balance (₹)',
-      lastColMode === 'collectionPct' ? 'Collection %' : 'Share of Projects',
-    ];
-    hdrs.forEach((h, idx) => {
-      wsSummary.getCell(hdrRowNum, idx + 1).value = h;
-    });
-    styleTableHeaderRow(wsSummary, hdrRowNum, 6);
-
-    const startR = curRow;
-    buckets.forEach((b, i) => {
-      const r = wsSummary.getRow(curRow);
-      r.height = 21;
-      const bg = i % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
-      const pctVal =
-        lastColMode === 'collectionPct'
-          ? b.orderValue > 0
-            ? b.paid / b.orderValue
-            : 0
-          : misRecords.length > 0
-          ? b.count / misRecords.length
-          : 0;
-
-      const vals: ExcelJS.CellValue[] = [
-        b.label,
-        b.count,
-        b.orderValue,
-        b.paid,
-        b.balance,
-        lastColMode === 'collectionPct'
-          ? { formula: `IF(C${curRow}>0,D${curRow}/C${curRow},0)`, result: pctVal }
-          : misRecords.length > 0
-          ? { formula: `B${curRow}/${misRecords.length}`, result: pctVal }
-          : 0,
-      ];
-
-      vals.forEach((v, colIdx) => {
-        const c = colIdx + 1;
-        const cell = r.getCell(c);
-        cell.value = v;
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
-        cell.border = THIN_BORDER;
-        cell.font = {
-          name: 'Calibri',
-          size: 10,
-          bold: c === 1 || c === 2,
-          color: {
-            argb: c === 4 ? 'FF047857' : c === 5 && b.balance > 0 ? 'FFBE123C' : 'FF0F172A',
-          },
-        };
-        if (c === 1) {
-          cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-        } else if (c === 2) {
-          cell.alignment = { vertical: 'middle', horizontal: 'center' };
-          cell.numFmt = '#,##0';
-        } else if (c === 6) {
-          cell.alignment = { vertical: 'middle', horizontal: 'center' };
-          cell.numFmt = '0.0%';
-        } else {
-          cell.alignment = { vertical: 'middle', horizontal: 'right' };
-          cell.numFmt = '"₹"#,##0';
-        }
-      });
-      curRow++;
-    });
-
-    const endR = curRow - 1;
-    const totRow = wsSummary.getRow(curRow);
-    totRow.height = 23;
-    for (let c = 1; c <= 6; c++) {
-      const cell = totRow.getCell(c);
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E7FF' } };
-      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F2744' } };
-      cell.border = TOTAL_BORDER;
-      cell.alignment = { vertical: 'middle', horizontal: c === 1 ? 'left' : c === 2 || c === 6 ? 'center' : 'right' };
-    }
-    totRow.getCell(1).value = 'TOTAL';
-    totRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-    totRow.getCell(2).value =
-      buckets.length > 0 ? { formula: `SUM(B${startR}:B${endR})`, result: misRecords.length } : 0;
-    totRow.getCell(2).numFmt = '#,##0';
-    totRow.getCell(3).value =
-      buckets.length > 0 ? { formula: `SUM(C${startR}:C${endR})`, result: grandOrderValue } : 0;
-    totRow.getCell(3).numFmt = '"₹"#,##0';
-    totRow.getCell(4).value =
-      buckets.length > 0 ? { formula: `SUM(D${startR}:D${endR})`, result: grandTotalPaid } : 0;
-    totRow.getCell(4).numFmt = '"₹"#,##0';
-    totRow.getCell(5).value =
-      buckets.length > 0 ? { formula: `SUM(E${startR}:E${endR})`, result: grandBalance } : 0;
-    totRow.getCell(5).numFmt = '"₹"#,##0';
-    totRow.getCell(6).value =
-      lastColMode === 'collectionPct'
-        ? buckets.length > 0
-          ? { formula: `IF(C${curRow}>0,D${curRow}/C${curRow},0)`, result: grandCollectionRatio }
-          : 0
-        : misRecords.length > 0
-        ? 1
-        : 0;
-    totRow.getCell(6).numFmt = '0.0%';
-
-    curRow += 2;
-  };
 
   const aggregateBy = (
     keyFn: (r: (typeof misRecords)[number]) => { key: string; label: string; sortKey?: string },
@@ -798,53 +1191,179 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     return list.sort((a, b) => b.count - a.count || b.orderValue - a.orderValue);
   };
 
-  // Block 2: Month-Wise Breakdown
-  const monthBuckets = aggregateBy(
-    (r) => ({ key: r.orderMonthSortKey, label: r.orderMonth, sortKey: r.orderMonthSortKey }),
-    (a, b) => String(b.sortKey || '').localeCompare(String(a.sortKey || ''))
-  );
-  writeBreakdownTable('2. MONTH-WISE ORDER BREAKDOWN', 'Order Month', monthBuckets, 'collectionPct');
+  const writeBreakdownTable = (
+    sectionTitle: string,
+    firstColLabel: string,
+    buckets: BreakdownBucket[],
+    lastColMode: 'collectionPct' | 'sharePct' = 'collectionPct'
+  ) => {
+    wsSummary.setRowHeight(curRow, 24);
+    wsSummary.setCell(curRow, 1, sectionTitle, S_SECTION);
+    wsSummary.merge(curRow, 1, curRow, 6, S_SECTION);
+    curRow++;
 
-  // Block 3: Stage-Wise Breakdown
+    const hdrRow = curRow++;
+    wsSummary.setRowHeight(hdrRow, 25);
+    [
+      firstColLabel,
+      'Projects',
+      'Order Value (₹)',
+      'Collected (₹)',
+      'Pending Balance (₹)',
+      lastColMode === 'collectionPct' ? 'Collection %' : 'Share of Projects',
+    ].forEach((h, i) => wsSummary.setCell(hdrRow, i + 1, h, S_HDR));
+
+    const startR = curRow;
+    buckets.forEach((b, i) => {
+      const bg = i % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+      wsSummary.setRowHeight(curRow, 21);
+      const pctVal =
+        lastColMode === 'collectionPct'
+          ? b.orderValue > 0
+            ? b.paid / b.orderValue
+            : 0
+          : misRecords.length > 0
+          ? b.count / misRecords.length
+          : 0;
+
+      wsSummary.setCell(
+        curRow,
+        1,
+        b.label,
+        styles.register({ font: { bold: true, color: 'FF0F172A' }, fill: bg, border: 'thin', hAlign: 'left', indent: 1 })
+      );
+      wsSummary.setCell(
+        curRow,
+        2,
+        b.count,
+        styles.register({ font: { bold: true, color: 'FF0F172A' }, fill: bg, border: 'thin', hAlign: 'center', numFmtId: NUM_FMT.INT })
+      );
+      wsSummary.setCell(
+        curRow,
+        3,
+        b.orderValue,
+        styles.register({ fill: bg, border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR })
+      );
+      wsSummary.setCell(
+        curRow,
+        4,
+        b.paid,
+        styles.register({ font: { color: 'FF047857' }, fill: bg, border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR })
+      );
+      wsSummary.setCell(
+        curRow,
+        5,
+        b.balance,
+        styles.register({ font: { color: b.balance > 0 ? 'FFBE123C' : 'FF64748B' }, fill: bg, border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR })
+      );
+      wsSummary.setCell(
+        curRow,
+        6,
+        lastColMode === 'collectionPct'
+          ? { formula: `IF(C${curRow}>0,D${curRow}/C${curRow},0)`, result: pctVal }
+          : misRecords.length > 0
+          ? { formula: `B${curRow}/${misRecords.length}`, result: pctVal }
+          : 0,
+        styles.register({ fill: bg, border: 'thin', hAlign: 'center', numFmtId: NUM_FMT.PCT })
+      );
+      curRow++;
+    });
+
+    const endR = curRow - 1;
+    wsSummary.setRowHeight(curRow, 23);
+    wsSummary.setCell(curRow, 1, 'TOTAL', S_TOTAL_LEFT);
+    wsSummary.setCell(
+      curRow,
+      2,
+      buckets.length > 0 ? { formula: `SUM(B${startR}:B${endR})`, result: misRecords.length } : 0,
+      S_TOTAL_INT
+    );
+    wsSummary.setCell(
+      curRow,
+      3,
+      buckets.length > 0 ? { formula: `SUM(C${startR}:C${endR})`, result: grandOrderValue } : 0,
+      S_TOTAL_INR
+    );
+    wsSummary.setCell(
+      curRow,
+      4,
+      buckets.length > 0 ? { formula: `SUM(D${startR}:D${endR})`, result: grandTotalPaid } : 0,
+      S_TOTAL_INR_GREEN
+    );
+    wsSummary.setCell(
+      curRow,
+      5,
+      buckets.length > 0 ? { formula: `SUM(E${startR}:E${endR})`, result: grandBalance } : 0,
+      S_TOTAL_INR_ROSE
+    );
+    wsSummary.setCell(
+      curRow,
+      6,
+      lastColMode === 'collectionPct'
+        ? buckets.length > 0
+          ? { formula: `IF(C${curRow}>0,D${curRow}/C${curRow},0)`, result: grandCollectionRatio }
+          : 0
+        : misRecords.length > 0
+        ? 1
+        : 0,
+      S_TOTAL_PCT
+    );
+    curRow += 2;
+  };
+
+  writeBreakdownTable(
+    '2. MONTH-WISE ORDER BREAKDOWN',
+    'Order Month',
+    aggregateBy(
+      (r) => ({ key: r.orderMonthSortKey, label: r.orderMonth, sortKey: r.orderMonthSortKey }),
+      (a, b) => String(b.sortKey || '').localeCompare(String(a.sortKey || ''))
+    ),
+    'collectionPct'
+  );
+
   const stageOrderIndex = new Map<string, number>(milestoneStages.map((s, idx) => [s.label, idx]));
-  const stageBuckets = aggregateBy(
-    (r) => ({ key: r.stageLabel, label: r.stageLabel }),
-    (a, b) => (stageOrderIndex.get(a.label) ?? 99) - (stageOrderIndex.get(b.label) ?? 99)
+  writeBreakdownTable(
+    '3. STAGE-WISE PIPELINE BREAKDOWN',
+    'Current Stage',
+    aggregateBy(
+      (r) => ({ key: r.stageLabel, label: r.stageLabel }),
+      (a, b) => (stageOrderIndex.get(a.label) ?? 99) - (stageOrderIndex.get(b.label) ?? 99)
+    ),
+    'sharePct'
   );
-  writeBreakdownTable('3. STAGE-WISE PIPELINE BREAKDOWN', 'Current Stage', stageBuckets, 'sharePct');
 
-  // Block 4: Assigned TL Breakdown
-  const tlBuckets = aggregateBy((r) => ({ key: r.assignedTl, label: r.assignedTl }));
-  writeBreakdownTable('4. TEAM LEAD (TL) WISE BREAKDOWN', 'Assigned TL', tlBuckets, 'collectionPct');
+  writeBreakdownTable(
+    '4. TEAM LEAD (TL) WISE BREAKDOWN',
+    'Assigned TL',
+    aggregateBy((r) => ({ key: r.assignedTl, label: r.assignedTl })),
+    'collectionPct'
+  );
 
-  // Block 5: BDM / Staff Breakdown
-  const staffBuckets = aggregateBy((r) => ({ key: r.bdmOrStaff, label: r.bdmOrStaff }));
-  writeBreakdownTable('5. BDM / STAFF-WISE BREAKDOWN', 'BDM / Executive', staffBuckets, 'collectionPct');
+  writeBreakdownTable(
+    '5. BDM / STAFF-WISE BREAKDOWN',
+    'BDM / Executive',
+    aggregateBy((r) => ({ key: r.bdmOrStaff, label: r.bdmOrStaff })),
+    'collectionPct'
+  );
 
-  // Block 6: Payment Status Breakdown
   const payOrder = ['Fully Paid', 'Advance Paid', 'Partial Paid', 'Pending'];
-  const paymentBuckets = aggregateBy(
-    (r) => ({ key: r.paymentLabel, label: r.paymentLabel }),
-    (a, b) => payOrder.indexOf(a.label) - payOrder.indexOf(b.label)
+  writeBreakdownTable(
+    '6. PAYMENT STATUS BREAKDOWN',
+    'Payment Status',
+    aggregateBy(
+      (r) => ({ key: r.paymentLabel, label: r.paymentLabel }),
+      (a, b) => payOrder.indexOf(a.label) - payOrder.indexOf(b.label)
+    ),
+    'collectionPct'
   );
-  writeBreakdownTable('6. PAYMENT STATUS BREAKDOWN', 'Payment Status', paymentBuckets, 'collectionPct');
 
-  wsSummary.views = [{ state: 'frozen', ySplit: 1, xSplit: 0 }];
+  wsSummary.freezeRows = 1;
+  sheets.push(wsSummary);
 
   // =========================================================================
-  // SHEET 3: Stage Milestone Matrix (1-Row-Per-Project Milestone Dates + AutoFilter)
+  // SHEET 3: Stage Milestone Matrix (1-Row-Per-Project Dates + AutoFilter)
   // =========================================================================
-  const wsMatrix = workbook.addWorksheet('Stage Milestone Matrix', {
-    properties: { defaultRowHeight: 20, tabColor: { argb: 'FF0D9488' } },
-    pageSetup: {
-      orientation: 'landscape',
-      paperSize: 9,
-      fitToPage: true,
-      fitToWidth: 1,
-      fitToHeight: 0,
-    },
-  });
-
+  const wsMatrix = new SheetBuilder('Stage Milestone Matrix', 'FF0D9488');
   const matrixBaseHeaders = [
     'Sl No',
     'Order Month',
@@ -857,113 +1376,94 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
   ];
   const matrixHeaders = [...matrixBaseHeaders, ...milestoneStages.map((s) => s.shortLabel || s.label)];
   const matrixColCount = matrixHeaders.length;
+  wsMatrix.colWidths = matrixHeaders.map((_h, i) =>
+    i === 0 ? 7 : i === 4 ? 22 : i === 5 ? 24 : i < 8 ? 15 : 16
+  );
 
-  wsMatrix.mergeCells(1, 1, 1, matrixColCount);
-  const mxTitle = wsMatrix.getCell(1, 1);
-  mxTitle.value = 'ALPHA ELEVATORS — STAGE MILESTONE MATRIX (EXECUTED / SCHEDULED DATES)';
-  mxTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
-  mxTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2744' } };
-  mxTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  wsMatrix.getRow(1).height = 28;
+  wsMatrix.setRowHeight(1, 28);
+  wsMatrix.setCell(1, 1, 'ALPHA ELEVATORS — STAGE MILESTONE MATRIX (EXECUTED / SCHEDULED DATES)', S_TITLE);
+  wsMatrix.merge(1, 1, 1, matrixColCount, S_TITLE);
 
-  wsMatrix.mergeCells(2, 1, 2, matrixColCount);
-  const mxSub = wsMatrix.getCell(2, 1);
-  mxSub.value = 'Legend: Green = Executed Date (DD/MM/YYYY)   |   Amber "Sch:" = Scheduled Date   |   Use AutoFilter (▾) to filter any stage, TL, or month.';
-  mxSub.font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF334155' } };
-  mxSub.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-  mxSub.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  wsMatrix.getRow(2).height = 19;
+  wsMatrix.setRowHeight(2, 19);
+  wsMatrix.setCell(
+    2,
+    1,
+    'Legend: Green = Executed Date (DD/MM/YYYY)   |   Amber "Sch:" = Scheduled Date   |   Use AutoFilter (▾) to filter any stage, TL, or month.',
+    S_LEGEND
+  );
+  wsMatrix.merge(2, 1, 2, matrixColCount, S_LEGEND);
 
-  const mxHdrRow = wsMatrix.getRow(3);
-  matrixHeaders.forEach((h, i) => {
-    mxHdrRow.getCell(i + 1).value = h;
-    wsMatrix.getColumn(i + 1).width =
-      i === 0 ? 7 : i === 4 ? 22 : i === 5 ? 24 : i < 8 ? 15 : 16;
+  wsMatrix.setRowHeight(3, 28);
+  matrixHeaders.forEach((h, i) => wsMatrix.setCell(3, i + 1, h, S_HDR));
+
+  const sExecDate = styles.register({
+    font: { size: 9.5, bold: true, color: 'FF065F46' },
+    fill: 'FFD1FAE5',
+    border: 'thin',
+    hAlign: 'center',
   });
-  styleTableHeaderRow(wsMatrix, 3, matrixColCount);
+  const sSchDate = styles.register({
+    font: { size: 9, color: 'FF92400E' },
+    fill: 'FFFEF3C7',
+    border: 'thin',
+    hAlign: 'center',
+  });
 
   misRecords.forEach((rec, idx) => {
     const rNum = 4 + idx;
-    const row = wsMatrix.getRow(rNum);
-    row.height = 21;
+    wsMatrix.setRowHeight(rNum, 21);
     const bg = idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+    const sC = styles.register({ font: { size: 9.5 }, fill: bg, border: 'thin', hAlign: 'center' });
+    const sCode = styles.register({ font: { name: 'Consolas', size: 9.5, bold: true, color: 'FF1E3A8A' }, fill: bg, border: 'thin', hAlign: 'center' });
+    const sName = styles.register({ font: { size: 9.5, bold: true }, fill: bg, border: 'thin', hAlign: 'left' });
+    const sDash = styles.register({ font: { size: 9, color: 'FF94A3B8' }, fill: bg, border: 'thin', hAlign: 'center' });
 
-    const baseVals = [
-      rec.slNo,
-      rec.orderMonth,
-      rec.orderDateStr,
-      rec.projectCode,
-      rec.customerName,
-      rec.stageLabel,
-      rec.assignedTl,
-      rec.bdmOrStaff,
-    ];
-    baseVals.forEach((v, i) => {
-      const cell = row.getCell(i + 1);
-      cell.value = v;
-      cell.font = {
-        name: i === 3 ? 'Consolas' : 'Calibri',
-        size: 9.5,
-        bold: i === 3 || i === 4,
-        color: { argb: i === 3 ? 'FF1E3A8A' : 'FF0F172A' },
-      };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
-      cell.border = THIN_BORDER;
-      cell.alignment = { vertical: 'middle', horizontal: i === 4 ? 'left' : 'center' };
-    });
+    wsMatrix.setCell(rNum, 1, rec.slNo, sC);
+    wsMatrix.setCell(rNum, 2, rec.orderMonth, sC);
+    wsMatrix.setCell(rNum, 3, rec.orderDateStr, sC);
+    wsMatrix.setCell(rNum, 4, rec.projectCode, sCode);
+    wsMatrix.setCell(rNum, 5, rec.customerName, sName);
+    wsMatrix.setCell(rNum, 6, rec.stageLabel, sC);
+    wsMatrix.setCell(rNum, 7, rec.assignedTl, sC);
+    wsMatrix.setCell(rNum, 8, rec.bdmOrStaff, sC);
 
     milestoneStages.forEach((st, stIdx) => {
       const col = matrixBaseHeaders.length + stIdx + 1;
-      const cell = row.getCell(col);
       const datesObj = getStageDates(rec.raw, st.key, st.aliases);
       const execStr = datesObj?.executedDate ? formatDate(datesObj.executedDate) : '';
       const schStr = datesObj?.scheduleDate ? formatDate(datesObj.scheduleDate) : '';
-
-      cell.border = THIN_BORDER;
-      cell.alignment = { vertical: 'middle', horizontal: 'center' };
       if (execStr) {
-        cell.value = execStr;
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
-        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF065F46' } };
+        wsMatrix.setCell(rNum, col, execStr, sExecDate);
       } else if (schStr) {
-        cell.value = `Sch: ${schStr}`;
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
-        cell.font = { name: 'Calibri', size: 9, color: { argb: 'FF92400E' } };
+        wsMatrix.setCell(rNum, col, `Sch: ${schStr}`, sSchDate);
       } else {
-        cell.value = '—';
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
-        cell.font = { name: 'Calibri', size: 9, color: { argb: 'FF94A3B8' } };
+        wsMatrix.setCell(rNum, col, '—', sDash);
       }
     });
   });
 
-  wsMatrix.autoFilter = {
-    from: { row: 3, column: 1 },
-    to: { row: misRecords.length > 0 ? 3 + misRecords.length : 3, column: matrixColCount },
-  };
-  wsMatrix.views = [{ state: 'frozen', ySplit: 3, xSplit: 5 }];
+  wsMatrix.autoFilterRef = `A3:${colIndexToLetter(matrixColCount)}${misRecords.length > 0 ? 3 + misRecords.length : 3}`;
+  wsMatrix.freezeRows = 3;
+  wsMatrix.freezeCols = 5;
+  sheets.push(wsMatrix);
 
   // =========================================================================
-  // SHEET 4: All Stages (Raw Data) — Styled + AutoFilter Preserved
+  // SHEET 4: All Stages (Raw Data) — Styled + AutoFilter
   // =========================================================================
-  const wsRaw = workbook.addWorksheet('All Stages (Raw Data)', {
-    properties: { defaultRowHeight: 19, tabColor: { argb: 'FF64748B' } },
-  });
-
+  const wsRaw = new SheetBuilder('All Stages (Raw Data)', 'FF64748B');
   if (rawRows.length > 0) {
     const rawKeys = Object.keys(rawRows[0]);
-    const rawHdrRow = wsRaw.getRow(1);
-    rawKeys.forEach((k, i) => {
-      rawHdrRow.getCell(i + 1).value = k;
+    wsRaw.colWidths = rawKeys.map((k) => {
       let maxLen = k.length;
       const sample = Math.min(rawRows.length, 60);
       for (let r = 0; r < sample; r++) {
         const s = rawRows[r][k] !== undefined && rawRows[r][k] !== null ? String(rawRows[r][k]) : '';
         if (s.length > maxLen) maxLen = s.length;
       }
-      wsRaw.getColumn(i + 1).width = Math.min(Math.max(maxLen + 3, 13), 42);
+      return Math.min(Math.max(maxLen + 3, 13), 42);
     });
-    styleTableHeaderRow(wsRaw, 1, rawKeys.length);
+    wsRaw.setRowHeight(1, 26);
+    rawKeys.forEach((k, i) => wsRaw.setCell(1, i + 1, k, S_HDR));
 
     const currencyCols = new Set([
       'Order Value',
@@ -979,74 +1479,85 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
       'Payment Requested Amount',
     ]);
 
+    const sRawWhite = styles.register({ font: { size: 9.5 }, fill: 'FFFFFFFF', border: 'thin', hAlign: 'left' });
+    const sRawAlt = styles.register({ font: { size: 9.5 }, fill: 'FFF8FAFC', border: 'thin', hAlign: 'left' });
+    const sRawInrWhite = styles.register({ font: { size: 9.5 }, fill: 'FFFFFFFF', border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR });
+    const sRawInrAlt = styles.register({ font: { size: 9.5 }, fill: 'FFF8FAFC', border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR });
+
     rawRows.forEach((obj, idx) => {
-      const r = wsRaw.getRow(idx + 2);
-      const bg = idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+      const rNum = idx + 2;
+      const isAlt = idx % 2 === 1;
       rawKeys.forEach((k, colIdx) => {
-        const cell = r.getCell(colIdx + 1);
-        cell.value = obj[k] !== undefined && obj[k] !== null ? obj[k] : '';
-        cell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF0F172A' } };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
-        cell.border = THIN_BORDER;
-        if (currencyCols.has(k) && typeof obj[k] === 'number') {
-          cell.numFmt = '"₹"#,##0';
-          cell.alignment = { vertical: 'middle', horizontal: 'right' };
-        } else {
-          cell.alignment = { vertical: 'middle', horizontal: 'left' };
-        }
+        const rawVal = obj[k];
+        const isCurrency = currencyCols.has(k) && typeof rawVal === 'number';
+        const styleId = isCurrency
+          ? isAlt
+            ? sRawInrAlt
+            : sRawInrWhite
+          : isAlt
+          ? sRawAlt
+          : sRawWhite;
+        wsRaw.setCell(
+          rNum,
+          colIdx + 1,
+          rawVal !== undefined && rawVal !== null ? rawVal : '',
+          styleId
+        );
       });
     });
 
-    wsRaw.autoFilter = {
-      from: { row: 1, column: 1 },
-      to: { row: rawRows.length + 1, column: rawKeys.length },
-    };
-    wsRaw.views = [{ state: 'frozen', ySplit: 1, xSplit: 0 }];
+    wsRaw.autoFilterRef = `A1:${colIndexToLetter(rawKeys.length)}${rawRows.length + 1}`;
+    wsRaw.freezeRows = 1;
   } else {
-    wsRaw.getCell(1, 1).value = 'No project records matched the selected filters.';
+    wsRaw.colWidths = [45];
+    wsRaw.setCell(1, 1, 'No project records matched the selected filters.', S_LEGEND);
   }
+  sheets.push(wsRaw);
 
   // =========================================================================
   // SHEET 5: Installation Programme (Conditional, Styled + AutoFilter)
   // =========================================================================
   if (installationRows.length > 0) {
-    const wsInst = workbook.addWorksheet('Installation Programme', {
-      properties: { defaultRowHeight: 19, tabColor: { argb: 'FF0284C7' } },
-    });
+    const wsInst = new SheetBuilder('Installation Programme', 'FF0284C7');
     const instKeys = Object.keys(installationRows[0]);
-    const instHdrRow = wsInst.getRow(1);
-    instKeys.forEach((k, i) => {
-      instHdrRow.getCell(i + 1).value = k;
+    wsInst.colWidths = instKeys.map((k) => {
       let maxLen = k.length;
       const sample = Math.min(installationRows.length, 60);
       for (let r = 0; r < sample; r++) {
         const s = installationRows[r][k] !== undefined && installationRows[r][k] !== null ? String(installationRows[r][k]) : '';
         if (s.length > maxLen) maxLen = s.length;
       }
-      wsInst.getColumn(i + 1).width = Math.min(Math.max(maxLen + 3, 13), 40);
+      return Math.min(Math.max(maxLen + 3, 13), 40);
     });
-    styleTableHeaderRow(wsInst, 1, instKeys.length);
+    wsInst.setRowHeight(1, 26);
+    instKeys.forEach((k, i) => wsInst.setCell(1, i + 1, k, S_HDR));
+
+    const sInstWhite = styles.register({ font: { size: 9.5 }, fill: 'FFFFFFFF', border: 'thin', hAlign: 'left' });
+    const sInstAlt = styles.register({ font: { size: 9.5 }, fill: 'FFF8FAFC', border: 'thin', hAlign: 'left' });
+    const sInstCenterWhite = styles.register({ font: { size: 9.5 }, fill: 'FFFFFFFF', border: 'thin', hAlign: 'center' });
+    const sInstCenterAlt = styles.register({ font: { size: 9.5 }, fill: 'FFF8FAFC', border: 'thin', hAlign: 'center' });
 
     installationRows.forEach((obj, idx) => {
-      const r = wsInst.getRow(idx + 2);
-      const bg = idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+      const rNum = idx + 2;
+      const isAlt = idx % 2 === 1;
       instKeys.forEach((k, colIdx) => {
-        const cell = r.getCell(colIdx + 1);
-        cell.value = obj[k] !== undefined && obj[k] !== null ? obj[k] : '';
-        cell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF0F172A' } };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
-        cell.border = THIN_BORDER;
-        cell.alignment = { vertical: 'middle', horizontal: k === 'Sl No' || k === 'Status' ? 'center' : 'left' };
+        const isCenter = k === 'Sl No' || k === 'Status';
+        const styleId = isCenter
+          ? isAlt
+            ? sInstCenterAlt
+            : sInstCenterWhite
+          : isAlt
+          ? sInstAlt
+          : sInstWhite;
+        const val = obj[k];
+        wsInst.setCell(rNum, colIdx + 1, val !== undefined && val !== null ? val : '', styleId);
       });
     });
 
-    wsInst.autoFilter = {
-      from: { row: 1, column: 1 },
-      to: { row: installationRows.length + 1, column: instKeys.length },
-    };
-    wsInst.views = [{ state: 'frozen', ySplit: 1, xSplit: 0 }];
+    wsInst.autoFilterRef = `A1:${colIndexToLetter(instKeys.length)}${installationRows.length + 1}`;
+    wsInst.freezeRows = 1;
+    sheets.push(wsInst);
   }
 
-  const arrayBuffer = await workbook.xlsx.writeBuffer();
-  return Buffer.from(arrayBuffer);
+  return assembleXlsxWorkbook(sheets, styles);
 }
