@@ -164,6 +164,8 @@ Alpha Elevators Team`,
 
 The elevator drawing and cabin design are ready for your review and approval. Kindly review and confirm your approval to proceed to the next stage.
 
+Please note that once the cabin design is approved and the 40% production payment is received, we will proceed with production, and material delivery will take 120 days from that date.
+
 Regards,
 Alpha Elevators Team`,
 

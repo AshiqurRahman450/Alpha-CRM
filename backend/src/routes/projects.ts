@@ -3305,7 +3305,7 @@ projectRouter.post(
           const customer = (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId);
           const customerName = resolveProjectCustomerName(project, customer);
           const caption = personalizeWhatsAppMessageForCustomer(
-            `Dear Sir/Madam,\n\nThe elevator drawing and cabin design are ready for your review and approval.\n\n*Project:* ${project.projectName} (${project.liftModel || 'Elevator'})\n*Customer:* ${customerName || project.projectName}\n*Stage:* Drawing and Cabin Design Approval\n\nKindly review and confirm your approval to proceed to the next stage.\n\nRegards,\nAlpha Elevators Team`,
+            `Dear Sir/Madam,\n\nThe elevator drawing and cabin design are ready for your review and approval.\n\n*Project:* ${project.projectName} (${project.liftModel || 'Elevator'})\n*Customer:* ${customerName || project.projectName}\n*Stage:* Drawing and Cabin Design Approval\n\nKindly review and confirm your approval to proceed to the next stage.\n\nPlease note that once the cabin design is approved and the 40% production payment is received, we will proceed with production, and material delivery will take 120 days from that date.\n\nRegards,\nAlpha Elevators Team`,
             customerName
           );
 
