@@ -51,6 +51,7 @@ import {
   isPlaceholderCustomerName,
 } from '../utils/idGenerators';
 import { parseAndImportExcel, generateImportTemplateBuffer } from '../services/import/excelImportService';
+import { buildProjectsMisWorkbookBuffer } from '../services/export/misExcelService';
 import { getTlRegexForUser, isProjectAccessibleByTl, isTlUser } from '../utils/tlAuth';
 import { autoFillExecutedDatesForCompletedStages, ORDERED_STAGE_KEYS, normalizeStageKey } from '../utils/stageDates';
 import { getOrSetApiCache, invalidateApiCache } from '../utils/apiCache';
@@ -669,7 +670,7 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
   try {
     const cacheKey = `projects:list:${req.user?._id || 'anon'}:${req.user?.role || ''}:${JSON.stringify(req.query || {})}`;
     const result = await getOrSetApiCache(cacheKey, 30 * 1000, async () => {
-      const { status, paymentStatus, search, updateDue, employee } = req.query;
+      const { status, paymentStatus, search, updateDue, employee, liftModel } = req.query;
       const query: any = {};
       const andConditions: any[] = [];
 
@@ -740,7 +741,19 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
       }
 
       if (employee && typeof employee === 'string') {
-        query.assignedEmployee = employee;
+        const escapedEmp = employee.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const empRegex = new RegExp(`^${escapedEmp}$`, 'i');
+        andConditions.push({
+          $or: [
+            { assignedEmployee: empRegex },
+            { projectExecutive: empRegex },
+            { projectManager: empRegex },
+          ],
+        });
+      }
+
+      if (liftModel && typeof liftModel === 'string' && liftModel.trim()) {
+        query.liftModel = liftModel.trim();
       }
 
       const projectDateRange = resolveProjectDateRange(req.query);
@@ -1132,7 +1145,7 @@ projectRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRe
 const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
   try {
     const rawParams: any = { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
-    const { status, paymentStatus, search, employee, filterSummary } = rawParams;
+    const { status, paymentStatus, search, employee, tl, liftModel, filterSummary } = rawParams;
     const excludeHandoverFlag = rawParams.excludeHandover === true || rawParams.excludeHandover === 'true';
     const rawProjectIds = rawParams.projectIds;
     const hasExplicitProjectIds =
@@ -1245,7 +1258,19 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       }
 
       if (employee && typeof employee === 'string') {
-        query.assignedEmployee = employee;
+        const escapedEmp = employee.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const empRegex = new RegExp(`^${escapedEmp}$`, 'i');
+        andConditions.push({
+          $or: [
+            { assignedEmployee: empRegex },
+            { projectExecutive: empRegex },
+            { projectManager: empRegex },
+          ],
+        });
+      }
+
+      if (liftModel && typeof liftModel === 'string' && liftModel.trim()) {
+        query.liftModel = liftModel.trim();
       }
 
       if (search && typeof search === 'string' && search.trim()) {
@@ -1344,6 +1369,17 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
 
     if (isTlUser(req.user)) {
       projects = projects.filter((p) => isProjectAccessibleByTl(p, req.user));
+    }
+
+    // Apply Assigned TL filter if provided (when not exporting by explicit projectIds)
+    if (!hasExplicitProjectIds && tl && typeof tl === 'string' && tl.trim()) {
+      const tlVal = tl.trim().toLowerCase();
+      projects = projects.filter((p) => {
+        const cust = (p.customerId && typeof p.customerId === 'object' ? p.customerId : {}) as any;
+        const projTl = String(p.assignedTl || cust.assignedTl || '').trim();
+        if (tlVal === 'unassigned') return !projTl || ['unassigned', 'none', 'null'].includes(projTl.toLowerCase());
+        return projTl.toLowerCase() === tlVal;
+      });
     }
 
     // Apply Order Date range filter when not exporting by explicit projectIds
@@ -1904,39 +1940,15 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       }
     }
 
-    const defaultRawEmptyRow = [getEmptyRecord(true)];
-    const defaultSummaryEmptyRow = [getEmptyRecord(false)];
-
-    const workbook = XLSX.utils.book_new();
-
-    const wsRawData = rawRows.length > 0 ? rawRows : defaultRawEmptyRow;
-    const wsRaw = XLSX.utils.json_to_sheet(wsRawData);
-    wsRaw['!cols'] = getAutoColumnWidths(wsRawData);
-    XLSX.utils.book_append_sheet(workbook, wsRaw, 'All Stages (Raw Data)');
-
-    const wsSummaryData = summaryRows.length > 0 ? summaryRows : defaultSummaryEmptyRow;
-    const wsSummary = XLSX.utils.json_to_sheet(wsSummaryData);
-    wsSummary['!cols'] = getAutoColumnWidths(wsSummaryData);
-    XLSX.utils.book_append_sheet(workbook, wsSummary, 'Current Stage Summary');
-
-    if (installationRows.length > 0) {
-      const wsInstallation = XLSX.utils.json_to_sheet(installationRows);
-      wsInstallation['!cols'] = getAutoColumnWidths(installationRows);
-      XLSX.utils.book_append_sheet(workbook, wsInstallation, 'Installation Programme Stages');
-    }
-
-    const totalExportOrderVal = projects.reduce((sum, p) => sum + Number(p.orderValue || 0), 0);
-    const totalExportPaid = projects.reduce((sum, p) => sum + Number(p.totalPaid || 0), 0);
-    const totalExportBalance = projects.reduce(
-      (sum, p) => sum + Math.max(0, p.balanceAmount !== undefined && p.balanceAmount !== null ? Number(p.balanceAmount) : Number(p.orderValue || 0) - Number(p.totalPaid || 0)),
-      0
-    );
     const appliedFiltersText =
       (typeof filterSummary === 'string' && filterSummary.trim()) ||
       [
         excludeHandoverFlag ? 'Scope: Active Projects (Pre-Handover)' : 'Scope: Active & Handover Projects',
         status ? `Stage: ${formatStageLabel(String(status))}` : null,
         paymentStatus ? `Payment: ${String(paymentStatus)}` : null,
+        tl ? `Assigned TL: ${String(tl)}` : null,
+        employee ? `Staff / BDM: ${String(employee)}` : null,
+        liftModel ? `Lift Model: ${String(liftModel)}` : null,
         rawParams.fromDate || rawParams.toDate
           ? `Order Date: ${rawParams.fromDate || '...'} to ${rawParams.toDate || '...'}`
           : rawParams.month && rawParams.month !== 'ALL'
@@ -1947,20 +1959,18 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
         .filter(Boolean)
         .join(' | ');
 
-    const filterSummaryRows = [
-      { Field: 'Export Date & Time', Value: new Date().toLocaleString('en-IN') },
-      { Field: 'Applied Filters', Value: appliedFiltersText || 'All Projects' },
-      { Field: 'Total Exported Projects', Value: projects.length },
-      { Field: 'Total Order Value (INR)', Value: totalExportOrderVal },
-      { Field: 'Total Payment Collected (INR)', Value: totalExportPaid },
-      { Field: 'Total Pending Balance (INR)', Value: totalExportBalance },
-    ];
-    const wsFilterSummary = XLSX.utils.json_to_sheet(filterSummaryRows);
-    wsFilterSummary['!cols'] = getAutoColumnWidths(filterSummaryRows);
-    XLSX.utils.book_append_sheet(workbook, wsFilterSummary, 'Filter Summary');
-
-    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-    const filename = `Projects_Raw_Data_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const buffer = await buildProjectsMisWorkbookBuffer({
+      projects,
+      rawRows,
+      installationRows,
+      milestoneStages: MILESTONE_STAGES,
+      appliedFiltersText,
+      exportedByName: req.user?.name || req.user?.email || 'Alpha Elevators CRM',
+      formatStageLabel,
+      formatDate,
+      getStageDates,
+    });
+    const filename = `Alpha_Elevators_MIS_Report_${new Date().toISOString().slice(0, 10)}.xlsx`;
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

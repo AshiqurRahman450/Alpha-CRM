@@ -27,7 +27,13 @@ import {
 import { api, getStoredUser } from '../../lib/api';
 import { formatProjectStatus, STAGES_ORDER } from '../../components/Timeline';
 import EditProjectModal from '../../components/EditProjectModal';
-import { getTlNameForUser, isProjectAssignedToTlUser, isCustomerAssignedToTlUser } from '../../lib/constants';
+import {
+  getTlNameForUser,
+  isProjectAssignedToTlUser,
+  isCustomerAssignedToTlUser,
+  normalizeTlValue,
+  TL_NAMES,
+} from '../../lib/constants';
 import ExcelImportModal from '../../components/ExcelImportModal';
 import { ProjectPricingBreakdown } from '../../components/ProjectPricingBreakdown';
 
@@ -38,6 +44,9 @@ export default function ProjectsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('');
+  const [tlFilter, setTlFilter] = useState('');
+  const [staffFilter, setStaffFilter] = useState('');
+  const [modelFilter, setModelFilter] = useState('');
 
   // Calendar / Month Filter State (matching BDM Quotation Pipeline format)
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
@@ -447,8 +456,42 @@ export default function ProjectsPage() {
 
   const statusFilterLabel = statusFilter ? formatProjectStatus(statusFilter) : '';
 
+  const availableTlOptions = useMemo(() => {
+    const set = new Set<string>(TL_NAMES);
+    projects.forEach((p) => {
+      const cust = p.customerId && typeof p.customerId === 'object' ? p.customerId : {};
+      const tlVal = normalizeTlValue(p.assignedTl || cust.assignedTl);
+      if (tlVal) set.add(tlVal);
+    });
+    return Array.from(set);
+  }, [projects]);
+
+  const availableStaffOptions = useMemo(() => {
+    const set = new Set<string>();
+    projects.forEach((p) => {
+      const cust = p.customerId && typeof p.customerId === 'object' ? p.customerId : {};
+      const candidates = [p.assignedEmployee, p.projectExecutive, p.projectManager, cust.assignedEmployee];
+      candidates.forEach((c) => {
+        const val = String(c || '').trim();
+        if (val && !['unassigned', 'none', 'null'].includes(val.toLowerCase())) {
+          set.add(val);
+        }
+      });
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [projects]);
+
+  const availableModelOptions = useMemo(() => {
+    const set = new Set<string>();
+    projects.forEach((p) => {
+      const m = String(p.liftModel || '').trim();
+      if (m) set.add(m);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [projects]);
+
   const hasAnyFilterActive = Boolean(
-    hasDateFilterActive || statusFilter || paymentFilter || search.trim()
+    hasDateFilterActive || statusFilter || paymentFilter || tlFilter || staffFilter || modelFilter || search.trim()
   );
 
   const activeFilterChips = useMemo(() => {
@@ -469,6 +512,21 @@ export default function ProjectsPage() {
     if (paymentFilterLabel) {
       chips.push({ key: 'payment', label: `Payment: ${paymentFilterLabel}` });
     }
+    if (tlFilter) {
+      chips.push({
+        key: 'tl',
+        label: `Assigned TL: ${tlFilter === 'UNASSIGNED' ? 'Unassigned' : tlFilter}`,
+      });
+    }
+    if (staffFilter) {
+      chips.push({
+        key: 'staff',
+        label: `Staff / BDM: ${staffFilter === 'UNASSIGNED' ? 'Unassigned' : staffFilter}`,
+      });
+    }
+    if (modelFilter) {
+      chips.push({ key: 'model', label: `Model: ${modelFilter}` });
+    }
     if (search.trim()) {
       chips.push({ key: 'search', label: `Search: "${search.trim()}"` });
     }
@@ -481,6 +539,9 @@ export default function ProjectsPage() {
     selectedMonth,
     statusFilterLabel,
     paymentFilterLabel,
+    tlFilter,
+    staffFilter,
+    modelFilter,
     search,
   ]);
 
@@ -488,6 +549,9 @@ export default function ProjectsPage() {
     clearAllDateFilters();
     setStatusFilter('');
     setPaymentFilter('');
+    setTlFilter('');
+    setStaffFilter('');
+    setModelFilter('');
     setSearch('');
   };
 
@@ -510,7 +574,7 @@ export default function ProjectsPage() {
           .slice(0, 40);
 
       let exportParams: any = {};
-      let filenameParts: string[] = ['Projects'];
+      let filenameParts: string[] = ['Alpha_Elevators_MIS_Report'];
 
       if (mode === 'filtered') {
         const filteredIds = filteredProjects
@@ -530,6 +594,9 @@ export default function ProjectsPage() {
           search: search.trim() || undefined,
           status: statusFilter || undefined,
           paymentStatus: paymentFilter || undefined,
+          tl: tlFilter || undefined,
+          employee: staffFilter && staffFilter !== 'UNASSIGNED' ? staffFilter : undefined,
+          liftModel: modelFilter || undefined,
           excludeHandover: !statusFilter,
           projectIds: filteredIds,
           filterSummary: summaryParts.join(' | '),
@@ -549,6 +616,9 @@ export default function ProjectsPage() {
         }
         if (statusFilterLabel) filenameParts.push(slugify(statusFilterLabel));
         if (paymentFilterLabel) filenameParts.push(slugify(paymentFilterLabel));
+        if (tlFilter) filenameParts.push(slugify(tlFilter));
+        if (staffFilter) filenameParts.push(slugify(staffFilter));
+        if (modelFilter) filenameParts.push(slugify(modelFilter));
         if (search.trim()) filenameParts.push(slugify(search.trim()));
         if (filenameParts.length === 1) filenameParts.push('Active');
         filenameParts.push(`${filteredProjects.length}_Projects`);
@@ -557,13 +627,13 @@ export default function ProjectsPage() {
           excludeHandover: true,
           filterSummary: 'Scope: All Active Projects (Pre-Handover)',
         };
-        filenameParts = ['Projects', 'All_Active'];
+        filenameParts = ['Alpha_Elevators_MIS_Report', 'All_Active'];
       } else {
         exportParams = {
           excludeHandover: false,
           filterSummary: 'Scope: All Projects (Active + Handover)',
         };
-        filenameParts = ['Projects', 'All_Active_And_Handover'];
+        filenameParts = ['Alpha_Elevators_MIS_Report', 'All_Active_And_Handover'];
       }
 
       const blob = await api.exportProjectsExcel(exportParams);
@@ -652,6 +722,35 @@ export default function ProjectsPage() {
         }
       }
 
+      // 2. Assigned TL filter
+      if (tlFilter) {
+        const custObj = p.customerId && typeof p.customerId === 'object' ? p.customerId : {};
+        const projTl = normalizeTlValue(p.assignedTl || custObj.assignedTl);
+        if (tlFilter === 'UNASSIGNED') {
+          if (projTl) return false;
+        } else if (projTl !== tlFilter) {
+          return false;
+        }
+      }
+
+      // 3. BDM / Staff Executive filter
+      if (staffFilter) {
+        const custObj = p.customerId && typeof p.customerId === 'object' ? p.customerId : {};
+        const staffValues = [p.assignedEmployee, p.projectExecutive, p.projectManager, custObj.assignedEmployee]
+          .map((v) => String(v || '').trim())
+          .filter((v) => v && !['unassigned', 'none', 'null'].includes(v.toLowerCase()));
+        if (staffFilter === 'UNASSIGNED') {
+          if (staffValues.length > 0) return false;
+        } else if (!staffValues.some((v) => v.toLowerCase() === staffFilter.toLowerCase())) {
+          return false;
+        }
+      }
+
+      // 4. Lift Model filter
+      if (modelFilter) {
+        if (String(p.liftModel || '').trim() !== modelFilter) return false;
+      }
+
       if (!q) return true;
       const customer = p.customerId || {};
       const customerName = String(customer.fullName || customer.name || p.customerName || '').toLowerCase();
@@ -665,6 +764,9 @@ export default function ProjectsPage() {
         p.vrlLrNumber || p.trackingNumber || `${p.vehicleNumber || ''} ${p.transporterName || ''}`
       ).toLowerCase();
       const whatsappGroup = String(p.whatsappGroupId || p.whatsappGroupName || '').toLowerCase();
+      const staffText = String(
+        `${p.assignedTl || customer.assignedTl || ''} ${p.assignedEmployee || customer.assignedEmployee || ''} ${p.projectExecutive || ''}`
+      ).toLowerCase();
 
       return (
         customerName.includes(q) ||
@@ -675,10 +777,11 @@ export default function ProjectsPage() {
         siteAddress.includes(q) ||
         liftModel.includes(q) ||
         tracking.includes(q) ||
-        whatsappGroup.includes(q)
+        whatsappGroup.includes(q) ||
+        staffText.includes(q)
       );
     });
-  }, [projects, search, selectedDate, dateRangeFrom, dateRangeTo, selectedMonth, currentYm, lastYm]);
+  }, [projects, search, selectedDate, dateRangeFrom, dateRangeTo, selectedMonth, currentYm, lastYm, tlFilter, staffFilter, modelFilter]);
 
   const projectMetrics = useMemo(() => {
     let totalOrderValue = 0;
@@ -844,10 +947,10 @@ export default function ProjectsPage() {
               <FileSpreadsheet className="w-4 h-4 shrink-0" />
               <span>
                 {exporting
-                  ? 'Exporting Excel...'
+                  ? 'Exporting MIS...'
                   : hasAnyFilterActive
-                  ? `Export Filtered (${filteredProjects.length})`
-                  : `Export Excel (${filteredProjects.length})`}
+                  ? `Export Filtered MIS (${filteredProjects.length})`
+                  : `Export MIS Excel (${filteredProjects.length})`}
               </span>
             </button>
             <button
@@ -865,7 +968,7 @@ export default function ProjectsPage() {
               <div className="absolute right-0 top-full mt-2 z-50 w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-slate-900/20 p-2 space-y-1 text-xs animate-fade-in">
                 <div className="px-2.5 py-1.5 border-b border-slate-100">
                   <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Excel Export Options
+                    MIS Report Excel Export
                   </div>
                 </div>
 
@@ -878,7 +981,7 @@ export default function ProjectsPage() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-emerald-800 flex items-center gap-1.5">
                       <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      <span>Filter-Wise Export</span>
+                      <span>Filter-Wise MIS Report</span>
                     </span>
                     <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
                       {filteredProjects.length}
@@ -887,7 +990,7 @@ export default function ProjectsPage() {
                   <p className="text-[10.5px] text-slate-500 leading-snug">
                     {hasAnyFilterActive
                       ? activeFilterChips.map((c) => c.label).join(' • ')
-                      : 'Exports currently displayed active projects'}
+                      : 'Final styled MIS workbook with Excel AutoFilter & live totals'}
                   </p>
                 </button>
 
@@ -897,11 +1000,11 @@ export default function ProjectsPage() {
                   className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-800">All Active Projects</span>
+                    <span className="font-bold text-slate-800">All Active Projects MIS</span>
                     <span className="text-[10px] font-bold text-slate-500">Pre-Handover</span>
                   </div>
                   <p className="text-[10.5px] text-slate-400">
-                    Ignore current filters &amp; export all active projects
+                    Ignore current filters &amp; export full active MIS workbook
                   </p>
                 </button>
 
@@ -911,10 +1014,10 @@ export default function ProjectsPage() {
                   className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-800">All Projects (Active + Handover)</span>
+                    <span className="font-bold text-slate-800">Complete MIS (Active + Handover)</span>
                   </div>
                   <p className="text-[10.5px] text-slate-400">
-                    Full raw data export including Handover &amp; Completed
+                    Final MIS + Executive Summary + Stage Matrix + Raw Data
                   </p>
                 </button>
               </div>
@@ -1378,6 +1481,64 @@ export default function ProjectsPage() {
           </div>
         </div>
 
+        {/* Management & Staff Quick Filters Row (Assigned TL, BDM / Staff, Lift Model) */}
+        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100 text-xs">
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1 flex items-center gap-1">
+            <Filter className="w-3.5 h-3.5 text-sky-600" />
+            Management / Staff:
+          </span>
+
+          <select
+            value={tlFilter}
+            onChange={(e) => setTlFilter(e.target.value)}
+            className={`px-3 py-1.5 text-xs border rounded-xl focus:outline-none bg-white font-medium cursor-pointer ${
+              tlFilter ? 'border-indigo-400 text-indigo-800 bg-indigo-50/40' : 'border-slate-200 text-slate-700'
+            }`}
+            title="Filter by Assigned Team Lead"
+          >
+            <option value="">All Team Leads (TL)</option>
+            {availableTlOptions.map((tl) => (
+              <option key={tl} value={tl}>
+                TL: {tl}
+              </option>
+            ))}
+            <option value="UNASSIGNED">TL: Unassigned</option>
+          </select>
+
+          <select
+            value={staffFilter}
+            onChange={(e) => setStaffFilter(e.target.value)}
+            className={`px-3 py-1.5 text-xs border rounded-xl focus:outline-none bg-white font-medium cursor-pointer ${
+              staffFilter ? 'border-indigo-400 text-indigo-800 bg-indigo-50/40' : 'border-slate-200 text-slate-700'
+            }`}
+            title="Filter by BDM / Sales Staff / Project Executive"
+          >
+            <option value="">All BDM / Staff</option>
+            {availableStaffOptions.map((st) => (
+              <option key={st} value={st}>
+                Staff: {st}
+              </option>
+            ))}
+            <option value="UNASSIGNED">Staff: Unassigned</option>
+          </select>
+
+          <select
+            value={modelFilter}
+            onChange={(e) => setModelFilter(e.target.value)}
+            className={`px-3 py-1.5 text-xs border rounded-xl focus:outline-none bg-white font-medium cursor-pointer ${
+              modelFilter ? 'border-indigo-400 text-indigo-800 bg-indigo-50/40' : 'border-slate-200 text-slate-700'
+            }`}
+            title="Filter by Lift Model"
+          >
+            <option value="">All Lift Models</option>
+            {availableModelOptions.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+
         {/* Month & Calendar Quick Pills */}
         <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 text-xs">
           <span className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider mr-1 flex items-center gap-1">
@@ -1505,7 +1666,7 @@ export default function ProjectsPage() {
               title="Download Excel containing only these filtered projects"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>{exporting ? 'Exporting...' : `Export Filtered Excel (${filteredProjects.length})`}</span>
+              <span>{exporting ? 'Exporting MIS...' : `Export Filtered MIS (${filteredProjects.length})`}</span>
             </button>
             <button
               type="button"

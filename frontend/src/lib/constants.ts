@@ -44,6 +44,8 @@ export function getTlNameForUser(user: any): string | null {
   return null;
 }
 
+export const TL_NAMES = ['Srinivasan (TL)', 'Sundaram', 'Bala'] as const;
+
 export const PROBLEM_ASSIGNEES = ['Srinivasan (TL)', 'Sundaram', 'Bala', 'Maari'] as const;
 
 export function isSundaramUser(user: any): boolean {

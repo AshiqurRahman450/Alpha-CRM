@@ -9,12 +9,36 @@ import {
   CheckCircle2,
   AlertTriangle,
   TrendingUp,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 
 export default function ReportsPage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [exportingMis, setExportingMis] = useState(false);
+
+  const handleDownloadMisExcel = async () => {
+    try {
+      setExportingMis(true);
+      const blob = await api.exportProjectsExcel({
+        excludeHandover: false,
+        filterSummary: 'Scope: Complete Executive MIS Report (Active + Handover Projects)',
+      });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Alpha_Elevators_MIS_Report_Executive_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      alert(`Error exporting MIS Excel: ${err.message}`);
+    } finally {
+      setExportingMis(false);
+    }
+  };
 
   const fetchReports = async () => {
     try {
@@ -46,11 +70,23 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
-      <div>
-        <h2 className="text-xl font-black text-slate-900 tracking-tight">Executive Management Reports</h2>
-        <p className="text-xs text-slate-500">
-          Financial cash flow, delivery pipeline schedule, and WhatsApp automation performance analytics
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-black text-slate-900 tracking-tight">Executive Management Reports</h2>
+          <p className="text-xs text-slate-500">
+            Financial cash flow, delivery pipeline schedule, and WhatsApp automation performance analytics
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleDownloadMisExcel}
+          disabled={exportingMis}
+          className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/20 active:scale-95 transition-all flex items-center gap-2 self-start sm:self-auto cursor-pointer disabled:cursor-not-allowed"
+          title="Download final styled MIS Report workbook with AutoFilter, live SUBTOTAL KPIs, Executive Summary & Stage Matrix"
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          <span>{exportingMis ? 'Generating MIS Excel...' : 'Export MIS Report (Excel)'}</span>
+        </button>
       </div>
 
       {/* Financial Health Summary */}

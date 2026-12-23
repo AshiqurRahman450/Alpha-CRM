@@ -1060,6 +1060,9 @@ export const api = {
     year?: number | string;
     fromDate?: string;
     toDate?: string;
+    tl?: string;
+    employee?: string;
+    liftModel?: string;
     projectIds?: string[];
     filterSummary?: string;
   }): Promise<Blob> => {
@@ -1098,6 +1101,9 @@ export const api = {
     if (params?.year) q.append('year', String(params.year));
     if (params?.fromDate) q.append('fromDate', params.fromDate);
     if (params?.toDate) q.append('toDate', params.toDate);
+    if (params?.tl) q.append('tl', params.tl);
+    if (params?.employee) q.append('employee', params.employee);
+    if (params?.liftModel) q.append('liftModel', params.liftModel);
     if (params?.projectIds && params.projectIds.length > 0 && params.projectIds.length <= 150) {
       q.append('projectIds', params.projectIds.join(','));
     }
