@@ -787,7 +787,7 @@ class WhatsAppWebBotService {
       // 1. Standard sendMessage via @lid first when both recipient & Business bot support LID (avoids 2026 PN bad-request)
       // 2. Standard sendMessage via @s.whatsapp.net
       // 3. Direct relayMessage with participant={jid} (bypasses getUSyncDevices & hosted/companion device bad-request)
-      const attempts: Array<{ label: string; jid: string; mode: 'send' | 'relay' }> = [];
+      const attempts: Array<{ label: string; jid: string; mode: 'send' | 'relay_nocache' | 'relay_direct' }> = [];
       if (resolved.lidJid && botHasLid) {
         attempts.push({ label: 'sendMessage(LID)', jid: resolved.lidJid, mode: 'send' });
       }
@@ -796,9 +796,11 @@ class WhatsAppWebBotService {
         attempts.push({ label: 'sendMessage(LID)', jid: resolved.lidJid, mode: 'send' });
       }
       if (resolved.lidJid) {
-        attempts.push({ label: 'relayMessage(LID)', jid: resolved.lidJid, mode: 'relay' });
+        attempts.push({ label: 'relayNoCache(LID)', jid: resolved.lidJid, mode: 'relay_nocache' });
+        attempts.push({ label: 'relayDirect(LID)', jid: resolved.lidJid, mode: 'relay_direct' });
       }
-      attempts.push({ label: 'relayMessage(PN)', jid: resolved.pnJid, mode: 'relay' });
+      attempts.push({ label: 'relayNoCache(PN)', jid: resolved.pnJid, mode: 'relay_nocache' });
+      attempts.push({ label: 'relayDirect(PN)', jid: resolved.pnJid, mode: 'relay_direct' });
 
       const attemptErrors: string[] = [];
 
@@ -812,11 +814,18 @@ class WhatsAppWebBotService {
             const res = await this.sock.sendMessage(attempt.jid, { text: messageText });
             messageId = res?.key?.id || `WB_DIR_${Date.now()}`;
             if (res?.message) cachedPayload = res.message;
-          } else if (typeof this.sock.relayMessage === 'function') {
+          } else if (attempt.mode === 'relay_nocache' && typeof this.sock.relayMessage === 'function') {
             const relayedId = await this.sock.relayMessage(
               attempt.jid,
               { conversation: messageText },
-              { participant: { jid: attempt.jid } }
+              { useUserDevicesCache: false }
+            );
+            messageId = relayedId || `WB_NC_${Date.now()}`;
+          } else if (attempt.mode === 'relay_direct' && typeof this.sock.relayMessage === 'function') {
+            const relayedId = await this.sock.relayMessage(
+              attempt.jid,
+              { conversation: messageText },
+              { participant: { jid: attempt.jid }, useUserDevicesCache: false }
             );
             messageId = relayedId || `WB_REL_${Date.now()}`;
           } else {
@@ -851,10 +860,11 @@ class WhatsAppWebBotService {
         }
       }
 
+      const diagSuffix = `registered=${resolved.registered}, lid=${resolved.lidJid ? 'yes' : 'no'}, botLid=${botHasLid ? 'yes' : 'no'}${resolved.onWhatsAppError ? `, checkErr=${resolved.onWhatsAppError}` : ''}`;
       const finalError =
         resolved.registered === false
-          ? `Phone number +${cleanPhone} is not registered on WhatsApp (all send attempts rejected: ${attemptErrors[0] || 'bad-request'}). Please verify the Accountant's WhatsApp number.`
-          : `${attemptErrors[0] || 'Failed to dispatch 1-to-1 WhatsApp message'} (${attemptErrors.join('; ')})`;
+          ? `Phone number +${cleanPhone} is not registered on WhatsApp [${diagSuffix}] (${attemptErrors.join('; ')})`
+          : `${attemptErrors[0] || 'Failed to dispatch 1-to-1 WhatsApp message'} [${diagSuffix}] (${attemptErrors.join('; ')})`;
 
       console.error(`[WhatsAppWebBot] All 1-to-1 direct send attempts failed for +${cleanPhone}: ${finalError}`);
       this.logEvent('DIRECT_MESSAGE_FAILED', {

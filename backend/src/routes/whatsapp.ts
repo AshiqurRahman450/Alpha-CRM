@@ -2047,7 +2047,44 @@ whatsappRouter.post('/messages/:id/retry', authorize('ADMIN', 'CRM', 'MANAGER'),
 
     let sendResult: any;
 
-    if (log.groupId) {
+    const isSelfLog = Boolean(log.groupId && log.groupId.startsWith('SELF_'));
+    const isDirectLog = Boolean(
+      (log.groupId && (log.groupId.startsWith('DIRECT_') || log.groupId === 'DIRECT_1TO1')) ||
+      (!log.groupId && log.recipientPhone) ||
+      log.metadata?.type === 'ACCOUNTANT_PAYMENT_REQUEST'
+    );
+
+    if (isSelfLog) {
+      if (botStatus.isConnected) {
+        console.log(`[Retry] Retrying self WhatsApp message via WhatsApp Web Bot`);
+        sendResult = await whatsAppWebBot.sendSelfMessage(log.messageText);
+      } else {
+        return res.status(400).json({
+          success: false,
+          requiresScan: true,
+          botStatus: botStatus.status,
+          qrCode: botStatus.qrCode,
+          message: 'WhatsApp Web Bot is not connected. Please scan the QR code in WhatsApp settings.',
+        });
+      }
+    } else if (isDirectLog) {
+      const targetPhone =
+        log.recipientPhone ||
+        (log.groupId?.startsWith('DIRECT_') ? log.groupId.replace(/^DIRECT_/, '') : '') ||
+        customerPhone;
+      if (botStatus.isConnected && targetPhone) {
+        console.log(`[Retry] Retrying 1-to-1 direct WhatsApp message via WhatsApp Web Bot to ${targetPhone}`);
+        sendResult = await whatsAppWebBot.sendDirectMessage(targetPhone, log.messageText);
+      } else {
+        return res.status(400).json({
+          success: false,
+          requiresScan: true,
+          botStatus: botStatus.status,
+          qrCode: botStatus.qrCode,
+          message: 'WhatsApp Web Bot is not connected. Please scan the QR code in WhatsApp settings.',
+        });
+      }
+    } else if (log.groupId) {
       // Group message: Use WhatsApp Web Bot, do not use WATI
       if (botStatus.isConnected && inviteTarget) {
         console.log(`[Retry] Retrying group message via WhatsApp Web Bot for target: ${inviteTarget}`);
