@@ -67,7 +67,14 @@ import {
   mergeManualPatches,
   normalizeBaseOfferKey,
 } from '../../components/quotation/manualPdfEdits';
-import { renderUploadedPdfPages, DetectedTextMatch } from '../../lib/pdfRenderer';
+import {
+  renderUploadedPdfPages,
+  exportEditedUploadedPdfToJsPdf,
+  DetectedTextMatch,
+  PdfPageInfo,
+  PdfTextBlock,
+  UploadedPdfEditorState,
+} from '../../lib/pdfRenderer';
 import toast from 'react-hot-toast';
 
 export default function QuotationCreatorPage() {
@@ -80,11 +87,20 @@ export default function QuotationCreatorPage() {
   const [downloadProgress, setDownloadProgress] = useState<string>('');
   const [currentUser, setCurrentUser] = useState<any>(null);
 
-  // PDF Upload & Rendering State
+  // PDF Upload & Full Interactive Editor State
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [uploadedPages, setUploadedPages] = useState<PdfPageInfo[]>([]);
   const [uploadedPageImages, setUploadedPageImages] = useState<string[]>([]);
   const [uploadedMatches, setUploadedMatches] = useState<DetectedTextMatch[]>([]);
+  const [uploadedInitialTextBlocks, setUploadedInitialTextBlocks] = useState<PdfTextBlock[]>([]);
+  const [uploadedEditorState, setUploadedEditorState] = useState<UploadedPdfEditorState>({
+    textBlocks: [],
+    whiteoutBoxes: [],
+    imageOverlays: [],
+  });
+  const uploadedEditBaselineRef = useRef<UploadedPdfEditorState | null>(null);
   const [isRenderingPdf, setIsRenderingPdf] = useState(false);
+  const [renderPdfProgress, setRenderPdfProgress] = useState<string>('');
   const [previewSource, setPreviewSource] = useState<'uploaded' | 'template'>('template');
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -99,7 +115,25 @@ export default function QuotationCreatorPage() {
 
   const activeTemplateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
   const activeManualEdits: ManualPdfEditsByPage = manualEditsStore[activeTemplateKey] || {};
-  const editedPagesCount = getEditedPageNumbers(activeManualEdits).length;
+  const uploadedEditedPagesSet = React.useMemo(() => {
+    const s = new Set<number>();
+    uploadedEditorState.textBlocks.forEach((b) => {
+      if (b.source === 'added' || b.isModified || b.isDeleted) s.add(b.page);
+    });
+    uploadedEditorState.whiteoutBoxes.forEach((w) => s.add(w.page));
+    uploadedEditorState.imageOverlays.forEach((im) => s.add(im.page));
+    return s;
+  }, [uploadedEditorState]);
+  const uploadedTotalEditsCount = React.useMemo(() => {
+    const txtEdits = uploadedEditorState.textBlocks.filter(
+      (b) => b.source === 'added' || b.isModified || b.isDeleted
+    ).length;
+    return txtEdits + uploadedEditorState.whiteoutBoxes.length + uploadedEditorState.imageOverlays.length;
+  }, [uploadedEditorState]);
+  const isUploadedMode = previewSource === 'uploaded' && uploadedPages.length > 0;
+  const editedPagesCount = isUploadedMode
+    ? uploadedEditedPagesSet.size
+    : getEditedPageNumbers(activeManualEdits).length;
 
   // 4-Stage Quotation Lifecycle State (Stage 1: Initial, Stage 2: Negotiation, Stage 3: Negotiation 2, Stage 4: Final)
   const [currentStage, setCurrentStage] = useState<1 | 2 | 3 | 4>(1);
@@ -515,37 +549,44 @@ export default function QuotationCreatorPage() {
 
       let activeStore = manualEditsStore;
       try {
-        if (isPdfEditing) {
-          activeStore = captureAndPersistEditedPages(true);
-          await new Promise((r) => setTimeout(r, 120));
-        }
-        if (activePage !== null) setActivePage(null);
-        setScale(1.0);
-        await new Promise((r) => setTimeout(r, 200));
-
-        const { jsPDF } = await import('jspdf');
-        const html2canvas = (await import('html2canvas')).default;
-        const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
-        const totalPages = previewSource === 'uploaded' && uploadedPageImages.length > 0
-          ? uploadedPageImages.length
-          : (data.templateType === 'circle' ? 5 : 11);
-
-        for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-          const pageEl = document.getElementById(`quotation-page-${pageNum}`);
-          if (pageEl) {
-            const canvas = await html2canvas(pageEl, {
-              scale: 1.5,
-              useCORS: true,
-              allowTaint: true,
-              logging: false,
-              backgroundColor: '#ffffff',
-            });
-            const imgData = canvas.toDataURL('image/png');
-            if (pageNum > 1) pdf.addPage('a4', 'p');
-            pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+        if (previewSource === 'uploaded' && uploadedPages.length > 0) {
+          if (isPdfEditing) {
+            uploadedEditBaselineRef.current = null;
+            setIsPdfEditing(false);
           }
+          const pdf = await exportEditedUploadedPdfToJsPdf(uploadedPages, uploadedEditorState);
+          pdfBase64 = pdf.output('datauristring');
+        } else {
+          if (isPdfEditing) {
+            activeStore = captureAndPersistEditedPages(true);
+            await new Promise((r) => setTimeout(r, 120));
+          }
+          if (activePage !== null) setActivePage(null);
+          setScale(1.0);
+          await new Promise((r) => setTimeout(r, 200));
+
+          const { jsPDF } = await import('jspdf');
+          const html2canvas = (await import('html2canvas')).default;
+          const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
+          const totalPages = data.templateType === 'circle' ? 5 : 11;
+
+          for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+            const pageEl = document.getElementById(`quotation-page-${pageNum}`);
+            if (pageEl) {
+              const canvas = await html2canvas(pageEl, {
+                scale: 1.5,
+                useCORS: true,
+                allowTaint: true,
+                logging: false,
+                backgroundColor: '#ffffff',
+              });
+              const imgData = canvas.toDataURL('image/png');
+              if (pageNum > 1) pdf.addPage('a4', 'p');
+              pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+            }
+          }
+          pdfBase64 = pdf.output('datauristring');
         }
-        pdfBase64 = pdf.output('datauristring');
       } catch (renderErr: any) {
         console.warn('Client-side PDF render fallback to server-side PDFKit generator:', renderErr.message);
       } finally {
@@ -709,12 +750,10 @@ export default function QuotationCreatorPage() {
     editBaselineHtmlRef.current = {};
   }, [data.offerNo, data.templateType]);
 
-  // Snapshot baseline HTML for each rendered page while Direct PDF Editing is active
+  // Snapshot baseline HTML for each rendered template page while Direct PDF Editing is active
   useEffect(() => {
-    if (!isPdfEditing) return;
-    const totalPages = previewSource === 'uploaded' && uploadedPageImages.length > 0
-      ? uploadedPageImages.length
-      : (data.templateType === 'circle' ? 5 : 11);
+    if (!isPdfEditing || isUploadedMode) return;
+    const totalPages = data.templateType === 'circle' ? 5 : 11;
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       if (editBaselineHtmlRef.current[pageNum] === undefined) {
         const pageEl = document.getElementById(`quotation-page-${pageNum}`);
@@ -723,19 +762,27 @@ export default function QuotationCreatorPage() {
         }
       }
     }
-  }, [isPdfEditing, activePage, data.templateType, previewSource, uploadedPageImages.length]);
+  }, [isPdfEditing, isUploadedMode, activePage, data.templateType]);
 
-  // Clamp activePage if switching between 11-page and 5-page formats
+  // Clamp activePage if switching between 11-page and 5-page template formats
   useEffect(() => {
-    if (data.templateType === 'circle' && activePage !== null && activePage > 5) {
+    if (!isUploadedMode && data.templateType === 'circle' && activePage !== null && activePage > 5) {
       setActivePage(null);
     }
-  }, [data.templateType, activePage]);
+  }, [isUploadedMode, data.templateType, activePage]);
 
   const captureAndPersistEditedPages = (
     exitEditMode: boolean,
     skipSetData: boolean = false
   ): ManualPdfEditsStore => {
+    if (isUploadedMode) {
+      if (exitEditMode) {
+        uploadedEditBaselineRef.current = null;
+        setIsPdfEditing(false);
+      }
+      return manualEditsStore;
+    }
+
     if (typeof document !== 'undefined') {
       const activeEl = document.activeElement as HTMLElement | null;
       if (activeEl && activeEl.isContentEditable) {
@@ -744,9 +791,7 @@ export default function QuotationCreatorPage() {
     }
 
     const templateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
-    const totalPages = previewSource === 'uploaded' && uploadedPageImages.length > 0
-      ? uploadedPageImages.length
-      : (templateKey === 'circle' ? 5 : 11);
+    const totalPages = templateKey === 'circle' ? 5 : 11;
 
     const updatedTemplatePages: ManualPdfEditsByPage = { ...(manualEditsStore[templateKey] || {}) };
     let capturedCount = 0;
@@ -811,7 +856,33 @@ export default function QuotationCreatorPage() {
     return manualEditsStore;
   };
 
+  const cloneUploadedEditorState = (s: UploadedPdfEditorState): UploadedPdfEditorState => ({
+    textBlocks: s.textBlocks.map((b) => ({ ...b })),
+    whiteoutBoxes: s.whiteoutBoxes.map((w) => ({ ...w })),
+    imageOverlays: s.imageOverlays.map((im) => ({ ...im })),
+  });
+
+  const handleStartPdfEditing = () => {
+    if (!showPdfPreview) setShowPdfPreview(true);
+    setMobileTab('preview');
+    if (previewSource === 'uploaded' && uploadedPages.length > 0) {
+      uploadedEditBaselineRef.current = cloneUploadedEditorState(uploadedEditorState);
+    }
+    setIsPdfEditing(true);
+  };
+
   const handleSavePdfContent = () => {
+    if (previewSource === 'uploaded' && uploadedPages.length > 0) {
+      uploadedEditBaselineRef.current = null;
+      setIsPdfEditing(false);
+      toast.success(
+        uploadedTotalEditsCount > 0
+          ? `Saved ${uploadedTotalEditsCount} ${uploadedTotalEditsCount === 1 ? 'edit' : 'edits'} on ${uploadedFile?.name || 'uploaded PDF'}! Click Download PDF to save.`
+          : 'Uploaded PDF edits saved!'
+      );
+      return;
+    }
+
     const updatedStore = captureAndPersistEditedPages(true);
     const templateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
     const count = getEditedPageNumbers(updatedStore[templateKey]).length;
@@ -823,6 +894,15 @@ export default function QuotationCreatorPage() {
   };
 
   const handleCancelPdfEditing = () => {
+    if (previewSource === 'uploaded' && uploadedPages.length > 0) {
+      if (uploadedEditBaselineRef.current) {
+        setUploadedEditorState(cloneUploadedEditorState(uploadedEditBaselineRef.current));
+        uploadedEditBaselineRef.current = null;
+      }
+      setIsPdfEditing(false);
+      return;
+    }
+
     dirtyEditedPagesRef.current.clear();
     editBaselineHtmlRef.current = {};
     setIsPdfEditing(false);
@@ -830,13 +910,28 @@ export default function QuotationCreatorPage() {
   };
 
   const handleSelectActivePage = (nextPage: number | null) => {
-    if (isPdfEditing) {
+    if (isPdfEditing && previewSource === 'template') {
       captureAndPersistEditedPages(false);
     }
     setActivePage(nextPage);
   };
 
   const handleResetPdfContent = () => {
+    if (previewSource === 'uploaded' && uploadedPages.length > 0) {
+      if (confirm('Reset this uploaded PDF back to its original untouched content? All text edits, whiteouts, and added images will be removed.')) {
+        const fresh: UploadedPdfEditorState = {
+          textBlocks: uploadedInitialTextBlocks.map((b) => ({ ...b })),
+          whiteoutBoxes: [],
+          imageOverlays: [],
+        };
+        setUploadedEditorState(fresh);
+        uploadedEditBaselineRef.current = null;
+        setIsPdfEditing(false);
+        toast.success('Uploaded PDF reset to original file.');
+      }
+      return;
+    }
+
     if (confirm('Reset live preview back to default template? Any manual in-preview text edits for this customer will be removed across all stages.')) {
       const templateKey: 'standard' | 'circle' = data.templateType === 'circle' ? 'circle' : 'standard';
       const nextStore = cleanManualEditsStore({
@@ -1243,38 +1338,59 @@ export default function QuotationCreatorPage() {
   const handleZoomOut = () => setScale((prev) => Math.max(prev - 0.1, 0.4));
   const handleFit = () => setScale(0.7);
 
-  // PDF File Upload Handler: Renders the PDF directly below WITHOUT overwriting user form data
+  // PDF File Upload Handler: Renders ANY uploaded PDF into the Studio with full interactive PDF Editor support
   const processUploadedPdf = async (file: File) => {
-    if (!file || file.type !== 'application/pdf') {
-      toast.error('Please upload a valid PDF document.');
+    if (!file || (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf'))) {
+      toast.error('Please upload a valid PDF document (.pdf).');
       return;
     }
 
     setIsRenderingPdf(true);
+    setRenderPdfProgress(`Loading ${file.name}...`);
     setUploadedFile(file);
+    setShowPdfPreview(true);
+    setMobileTab('preview');
+    setIsPdfEditing(false);
+    uploadedEditBaselineRef.current = null;
 
     try {
-      toast.loading(`Rendering ${file.name} for live editing...`, { id: 'pdf-render' });
-      const result = await renderUploadedPdfPages(file);
+      toast.loading(`Loading ${file.name} into Quotation Studio PDF Editor...`, { id: 'pdf-render' });
+      const result = await renderUploadedPdfPages(file, (cur, total) => {
+        setRenderPdfProgress(`Rendering & indexing Page ${cur} of ${total}...`);
+      });
 
+      const initialBlocks = result.textBlocks.map((b) => ({ ...b }));
+      setUploadedPages(result.pages);
       setUploadedPageImages(result.pageImages);
       setUploadedMatches(result.matches);
+      setUploadedInitialTextBlocks(initialBlocks);
+      setUploadedEditorState({
+        textBlocks: initialBlocks.map((b) => ({ ...b })),
+        whiteoutBoxes: [],
+        imageOverlays: [],
+      });
+      setActivePage(null);
       setPreviewSource('uploaded');
 
       toast.success(
-        `PDF rendered! Type in the input fields on the right to see the name & details reflected on the uploaded PDF.`,
-        { id: 'pdf-render', duration: 4500 }
+        `${file.name} loaded (${result.numPages} ${result.numPages === 1 ? 'page' : 'pages'})! Click "Edit on PDF" to edit any text, add text/whiteout/images, then click Download PDF.`,
+        { id: 'pdf-render', duration: 5500 }
       );
     } catch (err: any) {
       console.error('PDF render error:', err);
-      toast.error('Failed to render uploaded PDF. Showing live template instead.', { id: 'pdf-render' });
+      setUploadedFile(null);
+      setUploadedPages([]);
+      setUploadedPageImages([]);
+      toast.error(`Failed to open uploaded PDF: ${err?.message || 'Unsupported or corrupted PDF file.'}`, { id: 'pdf-render' });
     } finally {
       setIsRenderingPdf(false);
+      setRenderPdfProgress('');
     }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) {
       processUploadedPdf(file);
     }
@@ -1291,18 +1407,63 @@ export default function QuotationCreatorPage() {
 
   const handleRemoveUploadedPdf = () => {
     setUploadedFile(null);
+    setUploadedPages([]);
     setUploadedPageImages([]);
     setUploadedMatches([]);
+    setUploadedInitialTextBlocks([]);
+    setUploadedEditorState({ textBlocks: [], whiteoutBoxes: [], imageOverlays: [] });
+    uploadedEditBaselineRef.current = null;
+    setIsPdfEditing(false);
+    setActivePage(null);
     setPreviewSource('template');
     toast.success('Uploaded PDF removed. Showing live proposal template.');
   };
 
-  // Multi-page PDF Download using jsPDF and html2canvas with full text visibility and exact live preview alignment
+  // Multi-page PDF Download (Direct High-Res Canvas Export for Uploaded PDFs, Exact HTML2Canvas for Templates)
   const handleDownloadPdf = async () => {
-    if (currentStage === 4) {
+    const downloadingUploaded = previewSource === 'uploaded' && uploadedPages.length > 0;
+
+    if (!downloadingUploaded && currentStage === 4) {
       toast.error('Download option is disabled for Stage 4 Quotation.');
       return;
     }
+
+    if (downloadingUploaded) {
+      setIsDownloading(true);
+      setDownloadProgress('Preparing edited PDF for download...');
+      try {
+        if (isPdfEditing) {
+          uploadedEditBaselineRef.current = null;
+          setIsPdfEditing(false);
+        }
+
+        const pdf = await exportEditedUploadedPdfToJsPdf(
+          uploadedPages,
+          uploadedEditorState,
+          (pageNum, totalPages) => {
+            setDownloadProgress(`Exporting Page ${pageNum} of ${totalPages}...`);
+          }
+        );
+
+        setDownloadProgress('Saving edited PDF file...');
+        const baseName = (uploadedFile?.name || 'document.pdf')
+          .replace(/\.pdf$/i, '')
+          .replace(/[^a-zA-Z0-9._-\s]/g, '_')
+          .trim() || 'document';
+        const suffix = uploadedTotalEditsCount > 0 ? '_edited' : '';
+        const filename = `${baseName}${suffix}.pdf`;
+        pdf.save(filename);
+        toast.success(`Downloaded ${filename} successfully!`);
+      } catch (err: any) {
+        console.error('Uploaded PDF export error:', err);
+        toast.error(`PDF download failed: ${err?.message || 'Could not generate edited PDF.'}`);
+      } finally {
+        setIsDownloading(false);
+        setDownloadProgress('');
+      }
+      return;
+    }
+
     setIsDownloading(true);
     setDownloadProgress('Preparing high-resolution PDF with your updated name & details...');
 
@@ -1570,7 +1731,12 @@ export default function QuotationCreatorPage() {
 
   const handlePrint = () => {
     if (isPdfEditing) {
-      captureAndPersistEditedPages(true);
+      if (previewSource === 'uploaded' && uploadedPages.length > 0) {
+        uploadedEditBaselineRef.current = null;
+        setIsPdfEditing(false);
+      } else {
+        captureAndPersistEditedPages(true);
+      }
     }
     // If a single page is active, switch to all pages before printing
     if (activePage !== null) {
@@ -1587,8 +1753,8 @@ export default function QuotationCreatorPage() {
     }
   };
 
-  const totalPageCount = previewSource === 'uploaded' && uploadedPageImages.length > 0
-    ? uploadedPageImages.length
+  const totalPageCount = previewSource === 'uploaded' && uploadedPages.length > 0
+    ? uploadedPages.length
     : (data.templateType === 'circle' ? 5 : 11);
 
   return (
@@ -1678,7 +1844,7 @@ export default function QuotationCreatorPage() {
               {isSavingStage ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
               <span>Save</span>
             </button>
-            {currentStage !== 4 && (
+            {(currentStage !== 4 || isUploadedMode) && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
@@ -1745,12 +1911,19 @@ export default function QuotationCreatorPage() {
             </Link>
             <button
               type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-2.5 py-1 bg-teal-500/20 text-teal-300 border border-teal-500/30 rounded-lg flex items-center gap-1 cursor-pointer"
+            >
+              <FileUp className="w-3 h-3" />
+              <span>Upload PDF</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 if (isPdfEditing) {
                   handleSavePdfContent();
                 } else {
-                  setMobileTab('preview');
-                  setIsPdfEditing(true);
+                  handleStartPdfEditing();
                 }
               }}
               className="px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg flex items-center gap-1 cursor-pointer"
@@ -1795,7 +1968,9 @@ export default function QuotationCreatorPage() {
             </button>
             {Array.from({ length: totalPageCount }).map((_, idx) => {
               const num = idx + 1;
-              const isPageEdited = Boolean(activeManualEdits[num] && activeManualEdits[num].length > 0);
+              const isPageEdited = isUploadedMode
+                ? uploadedEditedPagesSet.has(num)
+                : Boolean(activeManualEdits[num] && activeManualEdits[num].length > 0);
               return (
                 <button
                   key={num}
@@ -1876,6 +2051,22 @@ export default function QuotationCreatorPage() {
             )}
           </button>
 
+          {/* Upload Any PDF Quick Button */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isRenderingPdf}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
+              isUploadedMode
+                ? 'bg-teal-600/25 hover:bg-teal-600/40 text-teal-200 border-teal-400/50'
+                : 'bg-slate-800 hover:bg-slate-700 text-teal-300 border-slate-700'
+            }`}
+            title="Upload any PDF file to view, edit, and download in Quotation Studio"
+          >
+            <FileUp className="w-3.5 h-3.5 text-teal-400" />
+            <span className="hidden xl:inline">{uploadedFile ? 'Change PDF' : 'Upload PDF'}</span>
+          </button>
+
           {/* Edit on PDF & Save Content Buttons on Top Header Bar */}
           {isPdfEditing ? (
             <div className="flex items-center gap-1.5 bg-emerald-950/90 p-1 rounded-xl border border-emerald-500 shadow-md">
@@ -1902,9 +2093,13 @@ export default function QuotationCreatorPage() {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setIsPdfEditing(true)}
+                onClick={handleStartPdfEditing}
                 className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-amber-950/40 transition-all active:scale-95 cursor-pointer ring-1 ring-amber-300/60"
-                title="Edit words, letters, and spaces directly on the live preview PDF"
+                title={
+                  isUploadedMode
+                    ? 'Open PDF Editor to edit text, add text, whiteout, or place images on your uploaded PDF'
+                    : 'Edit words, letters, and spaces directly on the live preview PDF'
+                }
               >
                 <Edit3 className="w-3.5 h-3.5 text-slate-950" />
                 <span>Edit on PDF</span>
@@ -1914,7 +2109,11 @@ export default function QuotationCreatorPage() {
                   type="button"
                   onClick={handleResetPdfContent}
                   className="px-2 py-1.5 bg-slate-850 hover:bg-rose-950 text-amber-300 hover:text-rose-300 border border-amber-500/40 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                  title="Reset edited PDF pages back to original template"
+                  title={
+                    isUploadedMode
+                      ? 'Reset edited uploaded PDF back to original file'
+                      : 'Reset edited PDF pages back to original template'
+                  }
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span className="hidden sm:inline">Reset ({editedPagesCount})</span>
@@ -1974,8 +2173,8 @@ export default function QuotationCreatorPage() {
             <span className="hidden md:inline">BDM Pipeline</span>
           </Link>
 
-          {/* Download PDF Button - Shown in Stages 1, 2 & 3; Hidden in Stage 4 */}
-          {currentStage !== 4 && (
+          {/* Download PDF Button - Always available for Uploaded PDFs; for Templates shown in Stages 1, 2 & 3 */}
+          {(currentStage !== 4 || isUploadedMode) && (
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -1990,7 +2189,7 @@ export default function QuotationCreatorPage() {
               ) : (
                 <>
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download PDF</span>
+                  <span>{isUploadedMode ? 'Download Edited PDF' : 'Download PDF'}</span>
                 </>
               )}
             </button>
@@ -2008,7 +2207,7 @@ export default function QuotationCreatorPage() {
       {isRenderingPdf && (
         <div className="no-print bg-sky-900/90 text-sky-100 px-4 py-2 text-xs flex items-center justify-center gap-2.5 border-b border-sky-700/60 shadow-inner z-30 animate-pulse">
           <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
-          <span className="font-semibold">Rendering uploaded PDF pages for live editing below...</span>
+          <span className="font-semibold">{renderPdfProgress || 'Rendering uploaded PDF pages for live editing...'}</span>
         </div>
       )}
 
@@ -2049,7 +2248,7 @@ export default function QuotationCreatorPage() {
               </button>
             </div>
 
-          {/* UPLOAD OPTION FOR PDF (Placed directly after the line requested by user) */}
+          {/* UPLOAD OPTION FOR ANY PDF (Full PDF Editor inside Quotation Studio) */}
           {!uploadedFile ? (
             <div
               onClick={() => fileInputRef.current?.click()}
@@ -2072,13 +2271,13 @@ export default function QuotationCreatorPage() {
                 </div>
                 <div>
                   <div className="text-xs font-bold text-white flex items-center gap-2">
-                    <span>Upload Proposal PDF to Preview & Edit Live</span>
+                    <span>Upload Any PDF to View, Edit &amp; Download</span>
                     <span className="text-[10px] bg-teal-500/30 text-teal-300 px-2 py-0.5 rounded-full font-mono">
-                      .pdf
+                      PDF Editor
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Upload your PDF below: any name or details changed in the right-side form will be reflected directly on the uploaded PDF!
+                    Drop or upload any PDF file here to display it in Studio, click &ldquo;Edit on PDF&rdquo; to edit text, add text, whiteout, or insert signatures, and download the edited PDF.
                   </p>
                 </div>
               </div>
@@ -2092,49 +2291,71 @@ export default function QuotationCreatorPage() {
             </div>
           ) : (
             <div
-              style={{ maxWidth: scale !== 1 ? Math.round(793.28 * scale) : 793.28 }}
-              className="no-print w-full mb-5 bg-slate-850/95 border border-teal-500/40 rounded-2xl p-3 shadow-lg space-y-2.5"
+              style={{ maxWidth: scale !== 1 ? Math.max(540, Math.round(793.28 * scale)) : 793.28 }}
+              className="no-print w-full mb-4 bg-slate-850/95 border border-teal-500/40 rounded-2xl p-3 shadow-lg space-y-2.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-lg bg-teal-500/20 text-teal-300 flex items-center justify-center shrink-0">
                     <FileCheck className="w-4 h-4 text-teal-400" />
                   </div>
-                  <div>
-                    <div className="text-xs font-bold text-white flex items-center gap-2">
-                      <span className="truncate max-w-[240px]">{uploadedFile.name}</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
+                      <span className="truncate max-w-[220px]">{uploadedFile.name}</span>
                       <span className="text-[10px] text-teal-300 font-mono">
-                        ({(uploadedFile.size / 1024 / 1024).toFixed(2)} MB)
+                        ({uploadedPages.length} {uploadedPages.length === 1 ? 'pg' : 'pgs'} • {(uploadedFile.size / 1024 / 1024).toFixed(2)} MB)
                       </span>
+                      {uploadedTotalEditsCount > 0 && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          {uploadedTotalEditsCount} {uploadedTotalEditsCount === 1 ? 'edit' : 'edits'}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-emerald-400 font-medium flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" />
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
                       <span>
-                        PDF Active below: changing the name or fields on the right reflects live on this PDF!
+                        {isUploadedMode
+                          ? isPdfEditing
+                            ? 'PDF Editor active — edit any text, add text/whiteout/images, then click Save Content or Download PDF.'
+                            : 'Uploaded PDF ready — click "Edit on PDF" to edit directly or "Download PDF" to export.'
+                          : 'Viewing built-in template. Switch back to "Uploaded PDF" anytime.'}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Switch between Uploaded PDF with live name reflection and standard 10-page template */}
-                <div className="flex items-center gap-1.5">
+                {/* Switch between Uploaded PDF Editor and Built-in Proposal Template + Quick Actions */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setPreviewSource('uploaded')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                    onClick={() => {
+                      if (isPdfEditing && previewSource === 'template') {
+                        captureAndPersistEditedPages(true);
+                      }
+                      setActivePage(null);
+                      setPreviewSource('uploaded');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
                       previewSource === 'uploaded'
                         ? 'bg-teal-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white bg-slate-800'
                     }`}
-                    title="View uploaded PDF with live reflected name"
+                    title="View and edit your uploaded PDF"
                   >
                     <FileText className="w-3 h-3" />
-                    <span>Uploaded PDF (Live Reflected)</span>
+                    <span>Uploaded PDF</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPreviewSource('template')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                    onClick={() => {
+                      if (isPdfEditing && previewSource === 'uploaded') {
+                        uploadedEditBaselineRef.current = null;
+                        setIsPdfEditing(false);
+                      }
+                      setActivePage(null);
+                      setPreviewSource('template');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
                       previewSource === 'template'
                         ? 'bg-teal-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white bg-slate-800'
@@ -2142,21 +2363,46 @@ export default function QuotationCreatorPage() {
                     title="View built-in quotation template"
                   >
                     <Sparkles className="w-3 h-3" />
-                    <span>{data.templateType === 'circle' ? 'Circle Presentation (5 Pgs)' : 'Proposal Template (11 Pgs)'}</span>
+                    <span>{data.templateType === 'circle' ? 'Circle (5 Pgs)' : 'Template (11 Pgs)'}</span>
                   </button>
+
+                  {isUploadedMode && !isPdfEditing && (
+                    <button
+                      type="button"
+                      onClick={handleStartPdfEditing}
+                      className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs rounded-lg font-black transition-colors flex items-center gap-1 cursor-pointer"
+                      title="Edit this uploaded PDF"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>Edit PDF</span>
+                    </button>
+                  )}
+
+                  {isUploadedMode && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadPdf}
+                      disabled={isDownloading}
+                      className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white text-xs rounded-lg font-bold transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Download edited uploaded PDF"
+                    >
+                      {isDownloading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                      <span>Download</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg font-semibold transition-colors"
-                    title="Upload different PDF"
+                    className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-lg font-semibold transition-colors cursor-pointer"
+                    title="Upload a different PDF"
                   >
                     Change
                   </button>
                   <button
                     type="button"
                     onClick={handleRemoveUploadedPdf}
-                    className="p-1 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-colors"
+                    className="p-1 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
                     title="Remove uploaded file"
                   >
                     <X className="w-4 h-4" />
@@ -2166,8 +2412,8 @@ export default function QuotationCreatorPage() {
             </div>
           )}
 
-          {/* Direct PDF Editing Active Banner */}
-          {isPdfEditing && (
+          {/* Direct PDF Editing Active Banner (Only for built-in Templates; Uploaded PDF renders its own rich PDF Editor toolbar) */}
+          {isPdfEditing && !isUploadedMode && (
             <div
               className="no-print w-full mb-4 p-3.5 bg-gradient-to-r from-amber-500/25 via-amber-500/15 to-transparent border-2 border-amber-500/80 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xl z-20"
               style={{ maxWidth: scale !== 1 ? Math.round(793.28 * scale) : 793.28, margin: '0 auto' }}
@@ -2205,13 +2451,17 @@ export default function QuotationCreatorPage() {
             </div>
           )}
 
-          {/* DOCUMENT PREVIEW BELOW: Either the Uploaded PDF with Live Reflected Name or the 10-Page Template */}
+          {/* DOCUMENT PREVIEW BELOW: Either the Uploaded PDF Editor or the Built-in Proposal Template */}
           <div className="w-full flex flex-col items-center justify-center">
-            {previewSource === 'uploaded' && uploadedPageImages.length > 0 ? (
+            {isUploadedMode ? (
               <UploadedPdfLiveView
-                pageImages={uploadedPageImages}
-                matches={uploadedMatches}
-                data={data}
+                pages={uploadedPages}
+                editorState={uploadedEditorState}
+                onChangeEditorState={setUploadedEditorState}
+                isEditing={isPdfEditing}
+                onSaveContent={handleSavePdfContent}
+                onCancelEdit={handleCancelPdfEditing}
+                onResetAll={handleResetPdfContent}
                 activePage={activePage}
                 scale={scale}
               />
@@ -2617,7 +2867,7 @@ export default function QuotationCreatorPage() {
               <span>Save</span>
             </button>
 
-            {currentStage !== 4 && (
+            {(currentStage !== 4 || isUploadedMode) && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
@@ -2653,7 +2903,7 @@ export default function QuotationCreatorPage() {
               <span>WhatsApp</span>
             </button>
 
-            {currentStage !== 4 && (
+            {(currentStage !== 4 || isUploadedMode) && (
               <button
                 type="button"
                 onClick={handleDownloadPdf}
