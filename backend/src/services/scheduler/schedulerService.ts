@@ -967,9 +967,9 @@ export async function processDueWhatsAppUpdates(): Promise<{
 }
 
 /**
- * Dispatches 1-to-1 WhatsApp reminder to CRM, Admin, AND the Connected WhatsApp Bot Number
- * to update the Site Visit (PM) schedule date & time.
- * Deduplicates phone numbers so each recipient receives the alert once.
+ * Dispatches "Schedule Site Visit" WhatsApp reminder EXCLUSIVELY to Yourself
+ * (the connected WhatsApp Bot's own "Message yourself" self-chat).
+ * Never sends this alert to Admin, CRM, Technical Manager, or any other user's phone number.
  */
 export async function dispatchSiteVisitWhatsAppReminders(
   projectId: any,
@@ -991,166 +991,52 @@ export async function dispatchSiteVisitWhatsAppReminders(
     const customerLocation = customer?.city || customer?.address || 'Site Address';
     const amtStr = (paidAmount || project.totalPaid || 0).toLocaleString('en-IN');
 
-    // 1. Gather all active CRM, Admin & Technical Manager (Kishore) users
-    const notifyUsers = await User.find({
-      role: { $in: ['CRM', 'ADMIN', 'TECHNICAL_MANAGER'] },
-      isActive: { $ne: false },
-    });
-
-    // 2. Build deduplicated map of target phone numbers: cleanPhone -> { name, role }
-    const targetMap = new Map<string, { phone: string; name: string; role: string }>();
-
-    for (const u of notifyUsers) {
-      if (u.phone) {
-        const clean = normalizeWhatsAppPhone(u.phone);
-        if (clean) {
-          targetMap.set(clean, {
-            phone: clean,
-            name: u.name || 'CRM Team',
-            role: u.role || 'CRM',
-          });
-        }
-      }
-    }
-
-    // 3. Include the LIVE Connected WhatsApp Bot phone number (Yourself Message)
     const botStatus = whatsAppWebBot.getStatus();
-    const liveBotPhone = botStatus.botPhoneNumber ? normalizeWhatsAppPhone(botStatus.botPhoneNumber) : null;
-    if (liveBotPhone) {
-      const existing = targetMap.get(liveBotPhone);
-      targetMap.set(liveBotPhone, {
-        phone: liveBotPhone,
-        name: existing ? `${existing.name} (Yourself / Bot)` : 'Yourself (WhatsApp Bot)',
-        role: 'CONNECTED_BOT_SELF',
-        isSelf: true,
-      } as any);
+    if (!botStatus.isConnected) {
+      const errMsg = 'WhatsApp Web Bot is not connected (self-only Site Visit reminder skipped).';
+      console.warn(`[SiteVisitReminder] ${errMsg}`);
+      return { success: false, sentCount: 0, errors: [errMsg] };
     }
 
-    // 4. Include project configured bot phone number or default Alpha Elevators bot phone
-    const candidateBotPhones = [
-      project.whatsapp?.botPhoneNumber,
-      (project as any).botPhoneNumber,
-      process.env.WHATSAPP_BOT_PHONE_NUMBER,
-      process.env.BOT_PHONE_NUMBER,
-      '+91 93848 20316',
-    ].filter(Boolean) as string[];
+    const liveBotPhone = botStatus.botPhoneNumber
+      ? normalizeWhatsAppPhone(botStatus.botPhoneNumber)
+      : 'SELF';
 
-    for (const bp of candidateBotPhones) {
-      const cleanBp = normalizeWhatsAppPhone(bp);
-      if (cleanBp && !targetMap.has(cleanBp)) {
-        targetMap.set(cleanBp, {
-          phone: cleanBp,
-          name: 'Yourself (Alpha Bot)',
-          role: 'PROJECT_BOT_SELF',
-          isSelf: true,
-        } as any);
-      }
-    }
-
-    if (targetMap.size === 0) {
-      console.warn('[SiteVisitReminder] No target phone numbers found for dispatch.');
-      return { success: false, sentCount: 0, errors: ['No valid phone numbers found'] };
-    }
-
-    console.log(`[SiteVisitReminder] Dispatching 1-to-1 WhatsApp reminders for ${project.projectName} to ${targetMap.size} recipients:`, Array.from(targetMap.keys()));
+    const siteVisitMsg =
+      `🔔 *Action Required: Schedule Site Visit (Self Reminder)* 🔔\n\n` +
+      `Dear Team / Admin (Yourself),\n` +
+      `Advance payment has been officially recorded for Project *${project.projectName}* (${project.projectId})!\n\n` +
+      `*Project & Customer Summary:*\n` +
+      `• *Customer Name:* ${customerName}\n` +
+      `• *Customer Phone:* ${customerPhone}\n` +
+      `• *Location:* ${customerLocation}\n` +
+      `• *Advance Received:* ₹${amtStr}\n` +
+      `• *Current Stage:* Advance Payment Received ✅\n\n` +
+      `👉 *Next Step Required:*\n` +
+      `Please contact the customer and schedule the date & time for the *Site Visit (PM)* measurement on the Alpha Elevators CRM timeline.\n\n` +
+      `Thank you,\nAlpha Elevators CRM`;
 
     const now = new Date();
+    console.log(`[SiteVisitReminder] Dispatching self-only WhatsApp reminder for ${project.projectName} (${project.projectId}) via sendSelfMessage`);
 
-    for (const recipient of targetMap.values()) {
-      const isSelfRecipient = Boolean((recipient as any).isSelf || (liveBotPhone && recipient.phone === liveBotPhone));
-      const siteVisitMsg = isSelfRecipient
-        ? `🔔 *Action Required: Schedule Site Visit (Self Reminder)* 🔔\n\n` +
-          `Dear Team / Admin (Yourself),\n` +
-          `Advance payment has been officially recorded for Project *${project.projectName}* (${project.projectId})!\n\n` +
-          `*Project & Customer Summary:*\n` +
-          `• *Customer Name:* ${customerName}\n` +
-          `• *Customer Phone:* ${customerPhone}\n` +
-          `• *Location:* ${customerLocation}\n` +
-          `• *Advance Received:* ₹${amtStr}\n` +
-          `• *Current Stage:* Advance Payment Received ✅\n\n` +
-          `👉 *Next Step Required:*\n` +
-          `Please contact the customer and schedule the date & time for the *Site Visit (PM)* measurement on the Alpha Elevators CRM timeline.\n\n` +
-          `Thank you,\nAlpha Elevators CRM`
-        : `🔔 *Action Required: Schedule Site Visit* 🔔\n\n` +
-          `Dear ${recipient.name},\n` +
-          `Advance payment has been officially recorded for Project *${project.projectName}* (${project.projectId})!\n\n` +
-          `*Project & Customer Summary:*\n` +
-          `• *Customer Name:* ${customerName}\n` +
-          `• *Customer Phone:* ${customerPhone}\n` +
-          `• *Location:* ${customerLocation}\n` +
-          `• *Advance Received:* ₹${amtStr}\n` +
-          `• *Current Stage:* Advance Payment Received ✅\n\n` +
-          `👉 *Next Step Required:*\n` +
-          `Please contact the customer and schedule the date & time for the *Site Visit (PM)* measurement on the Alpha Elevators CRM timeline.\n\n` +
-          `Thank you,\nAlpha Elevators CRM`;
+    try {
+      const res = await whatsAppWebBot.sendSelfMessage(siteVisitMsg);
+      if (res.success) {
+        sentCount = 1;
+        console.log(`[SiteVisitReminder] Self-only WhatsApp reminder sent to Yourself (+${liveBotPhone}) via Web Bot`);
 
-      let sent = false;
-      let messageId: string | undefined;
-
-      // Primary: Send via connected Web Bot (Baileys)
-      if (botStatus.isConnected) {
-        try {
-          let res: any;
-          if (isSelfRecipient) {
-            // First attempt: Dedicated sendSelfMessage
-            res = await whatsAppWebBot.sendSelfMessage(siteVisitMsg);
-            if (!res.success) {
-              res = await whatsAppWebBot.sendDirectMessage(recipient.phone, siteVisitMsg);
-            }
-          } else {
-            res = await whatsAppWebBot.sendDirectMessage(recipient.phone, siteVisitMsg);
-          }
-
-          if (res.success) {
-            sent = true;
-            messageId = res.messageId;
-            console.log(`[SiteVisitReminder] 1-to-1 WhatsApp reminder sent to ${recipient.role} ${recipient.name} (+${recipient.phone}) via Web Bot`);
-          } else {
-            console.warn(`[SiteVisitReminder] Web Bot failed for ${recipient.phone}: ${res.error}`);
-            errors.push(`WebBot ${recipient.phone}: ${res.error}`);
-          }
-        } catch (botErr: any) {
-          console.error(`[SiteVisitReminder] Web Bot exception for ${recipient.phone}:`, botErr.message);
-          errors.push(`WebBot Exception ${recipient.phone}: ${botErr.message}`);
-        }
-      }
-
-      // Fallback: Send via WATI if Web Bot is offline or delivery failed (and recipient is not self)
-      if (!sent && !isSelfRecipient) {
-        try {
-          const watiRes = await watiService.sendGroupText({
-            target: recipient.phone,
-            targetType: 'DIRECT',
-            text: siteVisitMsg,
-            contactName: recipient.name,
-          });
-          if (watiRes.success) {
-            sent = true;
-            messageId = watiRes.messageId;
-            console.log(`[SiteVisitReminder] 1-to-1 WhatsApp reminder sent to ${recipient.role} ${recipient.name} (+${recipient.phone}) via WATI`);
-          } else {
-            errors.push(`WATI ${recipient.phone}: ${watiRes.error}`);
-          }
-        } catch (wErr: any) {
-          console.warn(`[SiteVisitReminder] WATI exception for ${recipient.phone}:`, wErr.message);
-          errors.push(`WATI Exception ${recipient.phone}: ${wErr.message}`);
-        }
-      }
-
-      if (sent) {
-        sentCount++;
         try {
           await WhatsAppMessageLog.create({
             projectId: project._id,
-            groupId: isSelfRecipient ? ('SELF_' + recipient.phone) : ('DIRECT_' + recipient.phone),
-            recipientPhone: recipient.phone,
-            recipientName: recipient.name,
-            messageText: `[SITE VISIT REMINDER 1-TO-1 (${reason})]:\n${siteVisitMsg}`,
+            groupId: `SELF_${liveBotPhone}`,
+            recipientPhone: liveBotPhone,
+            recipientName: 'Yourself (WhatsApp Bot)',
+            messageText: `[SITE VISIT REMINDER SELF-ONLY (${reason})]:\n${siteVisitMsg}`,
             messageType: 'text',
             scheduledAt: now,
             attemptedAt: now,
             sentAt: now,
-            providerMessageId: messageId,
+            providerMessageId: res.messageId,
             status: 'SENT',
             attemptCount: 1,
             isDryRun: false,
@@ -1158,16 +1044,20 @@ export async function dispatchSiteVisitWhatsAppReminders(
         } catch (logErr: any) {
           console.warn('[SiteVisitReminder] Failed to create message log:', logErr.message);
         }
-      }
-    }
 
-    if (sentCount > 0) {
-      await logProjectActivity({
-        projectId: project._id,
-        projectCode: project.projectId,
-        type: 'WHATSAPP_SENT',
-        description: `Site visit scheduling reminder WhatsApp alert dispatched to ${sentCount} recipients (including CRM, Admin, and Connected Bot Number).`,
-      });
+        await logProjectActivity({
+          projectId: project._id,
+          projectCode: project.projectId,
+          type: 'WHATSAPP_SENT',
+          description: `Site visit scheduling reminder WhatsApp alert dispatched to Yourself (Connected Bot Self-Chat only).`,
+        });
+      } else {
+        console.warn(`[SiteVisitReminder] Web Bot sendSelfMessage failed: ${res.error}`);
+        errors.push(`WebBot Self: ${res.error}`);
+      }
+    } catch (botErr: any) {
+      console.error(`[SiteVisitReminder] Web Bot sendSelfMessage exception:`, botErr.message);
+      errors.push(`WebBot Self Exception: ${botErr.message}`);
     }
 
     return { success: sentCount > 0, sentCount, errors };
