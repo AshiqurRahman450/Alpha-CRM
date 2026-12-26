@@ -141,13 +141,6 @@ export default function QCPage() {
     (r) => !r.approvalStatus || r.approvalStatus === 'PENDING'
   );
 
-  const getDynamicGreeting = () => {
-    const hours = new Date().getHours();
-    if (hours < 12) return 'Good Morning';
-    if (hours < 17) return 'Good Afternoon';
-    return 'Good Evening';
-  };
-
   const handleDownloadPdf = async (report: any) => {
     try {
       toast.loading(`Generating PDF for ${report.jobNo}...`, { id: 'pdf-dl' });
@@ -920,7 +913,7 @@ export default function QCPage() {
                     <div className="flex items-start gap-2.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mt-1.5 shrink-0"></span>
                       <span>
-                        Official milestone template message ({getDynamicGreeting()} Sir) posted to customer&apos;s WhatsApp group.
+                        Official Site Visit Completed template message posted to customer&apos;s WhatsApp group.
                       </span>
                     </div>
                     <div className="flex items-start gap-2.5">
@@ -946,17 +939,16 @@ export default function QCPage() {
                       WhatsApp Group Message Preview
                     </span>
                     <span className="text-[9.5px] bg-slate-800/80 text-emerald-300 px-2 py-0.5 rounded border border-emerald-500/30 font-mono">
-                      {getDynamicGreeting()}
+                      Site Visit Completed
                     </span>
                   </div>
                   <div className="bg-[#111B21] border border-slate-800/80 rounded-xl p-3 my-2 text-slate-200 text-xs leading-relaxed whitespace-pre-line shadow-sm">
-                    {getDynamicGreeting()} Sir,
+                    Dear Sir/Madam,
                     {'\n\n'}We have successfully completed the site visit on the scheduled date and shared the site visit report with you in this WhatsApp group.
-                    {'\n\n'}Kindly review the report and confirm your approval by replying in this group so that we can initiate the drawing process based on the site measurements.
+                    {'\n\n'}Kindly review the report. Our team will now initiate the drawing process based on the site measurements.
                     {'\n\n'}Thank you for your support and cooperation.
                     {'\n\n'}Regards,
-                    {'\n'}CRM Department
-                    {'\n'}Alpha Elevators
+                    {'\n'}Alpha Elevators Team
                   </div>
                 </div>
 
