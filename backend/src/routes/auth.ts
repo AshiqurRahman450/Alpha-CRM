@@ -145,6 +145,7 @@ authRouter.post('/login', async (req: Request, res: Response) => {
       }
     );
 
+    // Issue a non-expiring JWT token so logged-in users stay signed in until they manually log out
     const token = jwt.sign(
       {
         id: user._id,
@@ -152,8 +153,7 @@ authRouter.post('/login', async (req: Request, res: Response) => {
         role: resolvedRole,
         name: resolvedName,
       },
-      config.jwtSecret,
-      { expiresIn: '7d' }
+      config.jwtSecret
     );
 
     return res.status(200).json({

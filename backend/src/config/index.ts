@@ -8,7 +8,7 @@ export const config = {
     process.env.MONGODB_URI ||
     'mongodb+srv://asksarkar0786_db_user:zk5gV4YNpPeLBtkx@cluster0.jrqz9vl.mongodb.net/alpha_crm?retryWrites=true&w=majority',
   jwtSecret: process.env.JWT_SECRET || 'alpha_elevators_jwt_super_secret_key_2026',
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '',
 
   // Meta WhatsApp Business Cloud API
   meta: {

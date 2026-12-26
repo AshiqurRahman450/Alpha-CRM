@@ -24,7 +24,7 @@ async function optionalAuth(req: any, res: Response, next: NextFunction) {
     }
 
     if (token) {
-      const decoded = jwt.verify(token, config.jwtSecret) as any;
+      const decoded = jwt.verify(token, config.jwtSecret, { ignoreExpiration: true }) as any;
       if (decoded && decoded.id) {
         const user = await User.findById(decoded.id);
         if (user && user.isActive) {

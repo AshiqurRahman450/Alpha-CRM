@@ -33,7 +33,11 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     if (!token) {
       return res.status(401).json({ success: false, message: 'Authentication required. No token provided.' });
     }
-    const decoded = jwt.verify(token, config.jwtSecret) as { id: string; email: string; role: UserRole };
+    const decoded = jwt.verify(token, config.jwtSecret, { ignoreExpiration: true }) as {
+      id: string;
+      email: string;
+      role: UserRole;
+    };
 
     const cacheKey = String(decoded.id);
     const now = Date.now();
