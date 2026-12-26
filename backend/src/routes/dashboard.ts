@@ -8,6 +8,41 @@ export const dashboardRouter = Router();
 
 dashboardRouter.use(authenticate);
 
+function getISTTodayRange(now: Date = new Date()): { startOfTodayIST: Date; endOfTodayIST: Date } {
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+  const startOfTodayIST = new Date(
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS
+  );
+  const endOfTodayIST = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000 - 1);
+  return { startOfTodayIST, endOfTodayIST };
+}
+
+function formatDeliveredMessageRecord(m: any) {
+  const proj = m.projectId && typeof m.projectId === 'object' ? m.projectId : null;
+  return {
+    _id: m._id,
+    projectId: proj?._id || m.projectId,
+    projectCode: m.projectCode,
+    projectName: proj?.projectName || '',
+    projectStatus: proj?.projectStatus || '',
+    customerId: m.customerId,
+    customerName: m.customerName || 'Customer',
+    groupId: m.groupId,
+    groupName: proj?.whatsappGroupName || '',
+    templateName: m.templateName || '',
+    messageType: m.messageType || 'template',
+    recipientType: m.recipientType || 'group',
+    direction: m.direction || 'OUTGOING',
+    senderName: m.senderName || '',
+    messageContent: m.messageContent,
+    status: m.status,
+    isAutomated: m.isAutomated !== false,
+    sentAt: m.deliveredAt || m.sentAt || m.createdAt,
+    createdAt: m.createdAt,
+  };
+}
+
 /**
  * GET /api/dashboard
  */
@@ -18,6 +53,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const { startOfTodayIST, endOfTodayIST } = getISTTodayRange(now);
 
     const startOfTomorrow = new Date(startOfToday);
     startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
@@ -96,6 +132,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
       crmPaymentRequests,
       upcomingAutomationProjects,
       recentMessages,
+      todayDeliveredMessagesRaw,
       pilotProjects,
     ] = await Promise.all([
       Customer.countDocuments({ ...customerFilter }),
@@ -156,6 +193,19 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
         .select('projectId projectCode customerId customerName groupId templateName messageType recipientType direction senderName messageContent status sentAt createdAt')
         .sort({ createdAt: -1 })
         .limit(8)
+        .lean(),
+      WhatsAppMessage.find({
+        direction: { $ne: 'INCOMING' },
+        status: { $in: ['SENT', 'DELIVERED', 'READ'] },
+        $or: [
+          { deliveredAt: { $gte: startOfTodayIST, $lte: endOfTodayIST } },
+          { sentAt: { $gte: startOfTodayIST, $lte: endOfTodayIST } },
+          { createdAt: { $gte: startOfTodayIST, $lte: endOfTodayIST } },
+        ],
+      })
+        .select('projectId projectCode customerId customerName groupId templateName messageType recipientType direction senderName messageContent status isAutomated sentAt deliveredAt createdAt')
+        .populate('projectId', 'projectName projectStatus whatsappGroupName')
+        .sort({ sentAt: -1, createdAt: -1 })
         .lean(),
       Project.find()
         .select('projectId projectName customerId projectStatus whatsappGroupId nextUpdateAt')
@@ -265,6 +315,8 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
       }
     }
 
+    const todayDeliveredMessages = todayDeliveredMessagesRaw.map(formatDeliveredMessageRecord);
+
     return {
         cards: {
           totalCustomers,
@@ -279,6 +331,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
           installationOngoing: installationOngoingCount,
           handoverCount,
           whatsappUpdatesDueToday: updatesDueTodayProjects.length,
+          whatsappMessagesDeliveredToday: todayDeliveredMessages.length,
           whatsappMessagesSent: messagesSentCount,
           whatsappMessagesFailed: messagesFailedCount,
           pendingApprovalCount,
@@ -353,6 +406,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
         },
         statusDistribution,
         recentMessages,
+        todayDeliveredMessages,
         pilotMode: {
           enabled: settings?.pilotModeEnabled ?? true,
           limit: settings?.pilotCustomerLimit ?? 10,
@@ -392,6 +446,7 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const { startOfTodayIST, endOfTodayIST } = getISTTodayRange(now);
 
     const startOfTomorrow = new Date(startOfToday);
     startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
@@ -721,6 +776,29 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
           { nextUpdateAt: 1 }
         );
         items = projects.map(formatProject);
+        break;
+      }
+
+      case 'whatsappMessagesDeliveredToday':
+      case 'todayDeliveredMessages':
+      case 'deliveredToday': {
+        title = "Today's Delivered Messages";
+        subtitle = 'All outgoing WhatsApp messages delivered today (IST) with full message & project details';
+        itemType = 'message';
+        const messages = await WhatsAppMessage.find({
+          direction: { $ne: 'INCOMING' },
+          status: { $in: ['SENT', 'DELIVERED', 'READ'] },
+          $or: [
+            { deliveredAt: { $gte: startOfTodayIST, $lte: endOfTodayIST } },
+            { sentAt: { $gte: startOfTodayIST, $lte: endOfTodayIST } },
+            { createdAt: { $gte: startOfTodayIST, $lte: endOfTodayIST } },
+          ],
+        })
+          .select('projectId projectCode customerId customerName groupId templateName messageType recipientType direction senderName messageContent status isAutomated sentAt deliveredAt createdAt')
+          .populate('projectId', 'projectName projectStatus whatsappGroupName')
+          .sort({ sentAt: -1, createdAt: -1 })
+          .lean();
+        items = messages.map(formatDeliveredMessageRecord);
         break;
       }
 

@@ -13,6 +13,7 @@ import {
   Wrench,
   Truck,
   CheckCircle2,
+  CheckCheck,
   AlertTriangle,
   AlertCircle,
   Send,
@@ -132,6 +133,9 @@ function DashboardListContent() {
         return (
           item.customerName?.toLowerCase().includes(q) ||
           item.projectCode?.toLowerCase().includes(q) ||
+          item.projectName?.toLowerCase().includes(q) ||
+          item.templateName?.toLowerCase().includes(q) ||
+          item.groupName?.toLowerCase().includes(q) ||
           item.customerPhone?.toLowerCase().includes(q) ||
           item.groupId?.toLowerCase().includes(q) ||
           item.messageContent?.toLowerCase().includes(q) ||
@@ -251,6 +255,16 @@ function DashboardListContent() {
           icon: Calendar,
           openLink: '/projects',
           openLabel: 'View in Projects',
+        };
+      case 'whatsappMessagesDeliveredToday':
+      case 'todayDeliveredMessages':
+      case 'deliveredToday':
+        return {
+          gradient: 'from-[#0F766E] via-[#0D9488] to-[#10B981]',
+          badgeBg: 'bg-teal-300/20 text-teal-100 border-teal-200/30',
+          icon: CheckCheck,
+          openLink: '/whatsapp',
+          openLabel: 'Open WhatsApp Hub',
         };
       case 'whatsappMessagesSent':
         return {
@@ -589,24 +603,60 @@ function DashboardListContent() {
                       <span className="font-extrabold text-slate-900 block">
                         {m.customerName || 'Customer'}
                       </span>
-                      {m.projectCode && (
-                        <span className="font-mono text-[10px] text-sky-600 font-bold block">
-                          {m.projectCode}
+                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                        {m.projectCode && (
+                          m.projectId ? (
+                            <Link
+                              href={`/projects/${m.projectId}`}
+                              className="font-mono text-[10px] text-sky-700 bg-sky-50 hover:bg-sky-100 px-1.5 py-0.5 rounded border border-sky-200 font-bold"
+                            >
+                              {m.projectCode}
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-[10px] text-sky-600 font-bold block">
+                              {m.projectCode}
+                            </span>
+                          )
+                        )}
+                        {m.projectName && (
+                          <span className="text-[10px] text-slate-500 truncate max-w-[160px]">
+                            {m.projectName}
+                          </span>
+                        )}
+                      </div>
+                      {m.templateName && (
+                        <span className="mt-1 inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                          {String(m.templateName).replace(/_/g, ' ')}
                         </span>
                       )}
                     </td>
 
                     <td className="py-3 px-4">
-                      <span className="font-medium text-slate-700 block truncate max-w-[180px]">
-                        {m.groupId || m.customerPhone || 'Direct'}
+                      <span
+                        className="font-medium text-slate-700 block truncate max-w-[180px]"
+                        title={m.groupName || m.groupId || m.customerPhone || 'Direct'}
+                      >
+                        {m.groupName || m.groupId || m.customerPhone || 'Direct'}
                       </span>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        {m.direction || 'OUTGOING'}
-                      </span>
+                      <div className="flex items-center gap-1 mt-0.5">
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {m.direction || 'OUTGOING'}
+                        </span>
+                        {m.recipientType && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 uppercase">
+                            {m.recipientType}
+                          </span>
+                        )}
+                        {typeof m.isAutomated === 'boolean' && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700">
+                            {m.isAutomated ? 'Auto' : 'Manual'}
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="py-3 px-4 max-w-md">
-                      <p className="text-slate-700 text-xs line-clamp-2 bg-slate-50 p-2 rounded-xl border border-slate-200/60 font-sans">
+                      <p className="text-slate-700 text-xs whitespace-pre-line bg-slate-50 p-2.5 rounded-xl border border-slate-200/60 font-sans max-h-36 overflow-y-auto">
                         {m.messageContent}
                       </p>
                       {m.lastError && (
@@ -635,8 +685,18 @@ function DashboardListContent() {
                       </span>
                     </td>
 
-                    <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
-                      {m.createdAt ? new Date(m.createdAt).toLocaleString('en-GB') : '—'}
+                    <td className="py-3 px-4 text-slate-500 font-mono text-[11px] whitespace-nowrap">
+                      {(m.sentAt || m.createdAt)
+                        ? new Date(m.sentAt || m.createdAt).toLocaleString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: true,
+                            timeZone: 'Asia/Kolkata',
+                          })
+                        : '—'}
                     </td>
 
                     <td className="py-3 px-4 text-right">

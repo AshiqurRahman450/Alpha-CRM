@@ -27,6 +27,9 @@ import {
   PackageCheck,
   CheckCheck,
   Layers,
+  Search,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { api, getStoredUser } from '../lib/api';
 import { formatProjectStatus } from '../components/Timeline';
@@ -67,6 +70,20 @@ export default function DashboardPage() {
   const [isSendModalOpen, setIsSendModalOpen] = useState(false);
   const [isPostponeModalOpen, setIsPostponeModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [todayDeliveredSearch, setTodayDeliveredSearch] = useState('');
+  const [expandedDeliveredIds, setExpandedDeliveredIds] = useState<Record<string, boolean>>({});
+
+  const toggleDeliveredExpand = (id: string) => {
+    setExpandedDeliveredIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const formatTemplateLabel = (templateName?: string) => {
+    if (!templateName) return 'WhatsApp Update';
+    return templateName
+      .replace(/_/g, ' ')
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  };
 
   const fetchDashboard = async () => {
     try {
@@ -866,6 +883,31 @@ export default function DashboardPage() {
               </div>
             </Link>
 
+            {/* Today Delivered Messages */}
+            <Link href="/dashboard/list?type=whatsappMessagesDeliveredToday" className="block group">
+              <div className="bg-gradient-to-br from-teal-50 via-emerald-50/70 to-cyan-50/50 p-5 rounded-2xl border border-teal-200 shadow-sm hover:border-teal-400 hover:shadow-md hover:scale-[1.02] transition-all cursor-pointer h-full flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between text-teal-900 text-xs font-bold">
+                    <span>Today Delivered Messages</span>
+                    <div className="flex items-center gap-1">
+                      <CheckCheck className="w-4 h-4 text-teal-600" />
+                      <ArrowUpRight className="w-3.5 h-3.5 text-teal-400 group-hover:text-teal-700 transition-colors" />
+                    </div>
+                  </div>
+                  <div className="text-2xl font-black text-teal-700 mt-2">
+                    {cards.whatsappMessagesDeliveredToday ?? data?.todayDeliveredMessages?.length ?? 0}
+                  </div>
+                  <div className="text-[11px] text-teal-700/80 mt-1 font-medium">
+                    WhatsApp updates delivered today
+                  </div>
+                </div>
+                <div className="mt-2 pt-2 border-t border-teal-100 flex items-center justify-between text-[10px] text-teal-800 font-bold opacity-0 group-hover:opacity-100 transition-opacity">
+                  <span>View Today&apos;s Details</span>
+                  <span>→</span>
+                </div>
+              </div>
+            </Link>
+
             {/* WhatsApp Sent */}
             <Link href="/dashboard/list?type=whatsappMessagesSent" className="block group">
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:border-emerald-400 hover:shadow-md hover:scale-[1.02] transition-all cursor-pointer h-full flex flex-col justify-between">
@@ -1065,6 +1107,203 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
+
+      {/* TODAY'S DELIVERED MESSAGES DETAILS CARD */}
+      {(() => {
+        const allTodayDelivered: any[] = data?.todayDeliveredMessages || [];
+        const q = todayDeliveredSearch.trim().toLowerCase();
+        const filteredTodayDelivered = q
+          ? allTodayDelivered.filter(
+              (m: any) =>
+                m.customerName?.toLowerCase().includes(q) ||
+                m.projectCode?.toLowerCase().includes(q) ||
+                m.projectName?.toLowerCase().includes(q) ||
+                m.templateName?.toLowerCase().includes(q) ||
+                m.groupName?.toLowerCase().includes(q) ||
+                m.messageContent?.toLowerCase().includes(q)
+            )
+          : allTodayDelivered;
+
+        return (
+          <div className="bg-white rounded-3xl p-6 border border-teal-200/80 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-teal-600 to-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                  <CheckCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-base font-extrabold text-slate-900 tracking-tight">
+                      Today&apos;s Delivered Messages
+                    </h3>
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-teal-100 text-teal-800 border border-teal-300">
+                      {allTodayDelivered.length} Delivered Today
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Live breakdown of every WhatsApp message delivered today with customer, project, stage template &amp; time
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                {allTodayDelivered.length > 0 && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={todayDeliveredSearch}
+                      onChange={(e) => setTodayDeliveredSearch(e.target.value)}
+                      placeholder="Search project, client, message..."
+                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 w-52"
+                    />
+                  </div>
+                )}
+                <Link
+                  href="/dashboard/list?type=whatsappMessagesDeliveredToday"
+                  className="px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shrink-0"
+                >
+                  <span>Full Details</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            </div>
+
+            {allTodayDelivered.length === 0 ? (
+              <div className="p-8 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                <p className="text-xs font-bold text-slate-700">No WhatsApp messages delivered yet today</p>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  As soon as automated or manual WhatsApp updates are sent today, their count and details will appear here.
+                </p>
+              </div>
+            ) : filteredTodayDelivered.length === 0 ? (
+              <div className="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-xs text-slate-500">
+                No delivered messages matched &ldquo;{todayDeliveredSearch}&rdquo;.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
+                {filteredTodayDelivered.map((msg: any) => {
+                  const isExpanded = !!expandedDeliveredIds[msg._id];
+                  const deliveredDate = msg.sentAt || msg.createdAt;
+                  const timeLabel = deliveredDate
+                    ? new Date(deliveredDate).toLocaleTimeString('en-IN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: true,
+                        timeZone: 'Asia/Kolkata',
+                      })
+                    : '—';
+
+                  return (
+                    <div
+                      key={msg._id}
+                      className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-white hover:border-teal-300 transition-all space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {msg.projectId ? (
+                              <Link
+                                href={`/projects/${msg.projectId}`}
+                                className="font-mono text-[11px] font-extrabold text-sky-700 bg-sky-50 hover:bg-sky-100 px-2 py-0.5 rounded-md border border-sky-200 transition-colors"
+                              >
+                                {msg.projectCode || 'PROJECT'}
+                              </Link>
+                            ) : (
+                              <span className="font-mono text-[11px] font-extrabold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
+                                {msg.projectCode || 'PROJECT'}
+                              </span>
+                            )}
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 truncate max-w-[200px]">
+                              {formatTemplateLabel(msg.templateName)}
+                            </span>
+                          </div>
+                          <h4 className="text-xs font-extrabold text-slate-900 mt-1 truncate">
+                            {msg.customerName}
+                            {msg.projectName ? (
+                              <span className="font-medium text-slate-500"> • {msg.projectName}</span>
+                            ) : null}
+                          </h4>
+                        </div>
+
+                        <div className="text-right shrink-0 space-y-1">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                              msg.status === 'READ'
+                                ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                : msg.status === 'DELIVERED'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-teal-50 text-teal-700 border-teal-200'
+                            }`}
+                          >
+                            <CheckCheck className="w-3 h-3" />
+                            <span>{msg.status}</span>
+                          </span>
+                          <div className="text-[10px] font-mono text-slate-500">{timeLabel}</div>
+                        </div>
+                      </div>
+
+                      <div className="bg-white rounded-xl p-2.5 border border-slate-200/80 text-[11px] text-slate-700 leading-relaxed">
+                        <p className={isExpanded ? 'whitespace-pre-line' : 'line-clamp-2 whitespace-pre-line'}>
+                          {msg.messageContent}
+                        </p>
+                        {msg.messageContent && msg.messageContent.length > 110 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleDeliveredExpand(msg._id)}
+                            className="mt-1.5 text-[10px] font-bold text-teal-700 hover:text-teal-900 inline-flex items-center gap-0.5"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <span>Show less</span>
+                                <ChevronUp className="w-3 h-3" />
+                              </>
+                            ) : (
+                              <>
+                                <span>Show full message</span>
+                                <ChevronDown className="w-3 h-3" />
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
+                        <div className="flex items-center gap-1.5 truncate">
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-bold ${
+                              msg.recipientType === 'individual'
+                                ? 'bg-indigo-50 text-indigo-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {msg.recipientType === 'individual' ? 'Direct' : 'Group'}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
+                            {msg.isAutomated ? 'Automated' : 'Manual'}
+                          </span>
+                          <span className="truncate max-w-[160px]" title={msg.groupName || msg.groupId}>
+                            {msg.groupName || msg.groupId}
+                          </span>
+                        </div>
+                        {msg.projectId && (
+                          <Link
+                            href={`/projects/${msg.projectId}`}
+                            className="font-bold text-sky-600 hover:text-sky-800 shrink-0 ml-2"
+                          >
+                            View Project →
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* UPCOMING UPDATES & STATUS DISTRIBUTION */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
