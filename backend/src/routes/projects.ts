@@ -449,7 +449,7 @@ export async function dispatchSiteVisitCompletedMessage(project: any, user?: any
 
 We have successfully completed the site visit on the scheduled date and shared the site visit report with you in this WhatsApp group.
 
-Kindly review the report and confirm your approval by replying in this group so that we can initiate the drawing process based on the site measurements.
+Kindly review the report. Our team will now initiate the drawing process based on the site measurements.
 
 Thank you for your support and cooperation.
 

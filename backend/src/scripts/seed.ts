@@ -26,7 +26,7 @@ export const TEMPLATES = [
     displayName: 'Site Visit Completed',
     category: 'UTILITY',
     stageMapping: 'SITE_MEASUREMENT',
-    bodyText: 'Dear Sir/Madam,\n\nWe have successfully completed the site visit on the scheduled date and shared the site visit report with you in this WhatsApp group.\n\nKindly review the report and confirm your approval by replying in this group so that we can initiate the drawing process based on the site measurements.\n\nThank you for your support and cooperation.\n\nRegards,\nAlpha Elevators Team',
+    bodyText: 'Dear Sir/Madam,\n\nWe have successfully completed the site visit on the scheduled date and shared the site visit report with you in this WhatsApp group.\n\nKindly review the report. Our team will now initiate the drawing process based on the site measurements.\n\nThank you for your support and cooperation.\n\nRegards,\nAlpha Elevators Team',
     variablesList: [],
   },
   {
