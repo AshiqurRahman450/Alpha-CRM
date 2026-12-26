@@ -345,11 +345,17 @@ Alpha Elevators Team`,
  * Generates verified, fact-checked project update message text from database attributes
  * using the 20 approved Alpha Elevators WhatsApp templates.
  */
-// Stages eligible for automated Production Stage 1-6 interval messages
-// Note: QUALITY_CHECK (Readiness Payment) is explicitly excluded so Production stage messages are never sent during Readiness Payment
+// Stages eligible for automated Production Stage 1-6 interval messages:
+// ONLY while the project is actively in Production in Progress (MANUFACTURING / PRODUCTION_IN_PROGRESS).
+// Once moved to Readiness Payment (QUALITY_CHECK) or any later stage, NO Production stage messages are sent.
 export const POST_PRODUCTION_PAYMENT_STAGES: string[] = [
   'MANUFACTURING',
   'PRODUCTION_IN_PROGRESS',
+];
+
+// Readiness Payment and every stage after it — Production Stage 1-6 messages must NEVER be sent in these stages
+export const READINESS_AND_LATER_STAGES: string[] = [
+  'QUALITY_CHECK',
   'DISPATCH',
   'MATERIAL_DISPATCHED',
   'MATERIAL_IN_TRANSIT',
@@ -358,6 +364,7 @@ export const POST_PRODUCTION_PAYMENT_STAGES: string[] = [
   'INSTALLATION',
   'INSTALLATION_DONE_PAYMENT_PENDING',
   'TESTING',
+  'COMPLETED',
 ];
 
 export function generateProjectUpdateText(
@@ -560,13 +567,32 @@ export async function processDueWhatsAppUpdates(): Promise<{
     console.log(`[Scheduler] Evaluated ${dueProjects.length} candidate projects due for WhatsApp update at ${now.toISOString()}`);
 
     for (const project of dueProjects) {
-      // Never send Production stage messages while project is in Readiness Payment (QUALITY_CHECK)
-      if (project.projectStatus === 'QUALITY_CHECK') {
+      // Never send Production stage messages once project has moved to Readiness Payment (QUALITY_CHECK) or any later stage,
+      // or if Production in Progress / Readiness Payment is already marked executed
+      const stageDatesAny = project.stageDates as any;
+      const mfgExecuted = stageDatesAny?.get
+        ? stageDatesAny.get('MANUFACTURING')?.executedDate
+        : stageDatesAny?.['MANUFACTURING']?.executedDate;
+      const qcExecuted = stageDatesAny?.get
+        ? stageDatesAny.get('QUALITY_CHECK')?.executedDate
+        : stageDatesAny?.['QUALITY_CHECK']?.executedDate;
+
+      if (
+        !POST_PRODUCTION_PAYMENT_STAGES.includes(project.projectStatus) ||
+        READINESS_AND_LATER_STAGES.includes(project.projectStatus) ||
+        mfgExecuted ||
+        qcExecuted
+      ) {
+        if (project.nextUpdateAt || project.whatsapp?.nextUpdateAt) {
+          project.nextUpdateAt = undefined;
+          if (project.whatsapp) project.whatsapp.nextUpdateAt = undefined;
+          await project.save().catch(() => {});
+        }
         skippedCount++;
         results.push({
           projectId: project.projectId,
           status: 'SKIPPED',
-          reason: 'Readiness Payment stage does not send Production stage messages',
+          reason: 'Project is in Readiness Payment or a later stage — Production stage messages disabled',
         });
         continue;
       }
@@ -2123,6 +2149,24 @@ export function initScheduler(): void {
     await processDueProductionPaymentReminders();
     await processDueReadinessPaymentReminders();
   });
+
+  // Clear any stale Production stage nextUpdateAt on projects already in Readiness Payment or later stages
+  Project.updateMany(
+    {
+      projectStatus: { $in: READINESS_AND_LATER_STAGES },
+      $or: [
+        { nextUpdateAt: { $exists: true, $ne: null } },
+        { 'whatsapp.nextUpdateAt': { $exists: true, $ne: null } },
+      ],
+    },
+    { $unset: { nextUpdateAt: '', 'whatsapp.nextUpdateAt': '' } }
+  )
+    .then((res) => {
+      if (res.modifiedCount > 0) {
+        console.log(`[Scheduler] Cleared stale Production stage nextUpdateAt on ${res.modifiedCount} project(s) already at/past Readiness Payment.`);
+      }
+    })
+    .catch((err) => console.error('[Scheduler] Cleanup stale nextUpdateAt notice:', err.message));
 
   // Initial check on server start
   checkScheduleDateReminders().catch((err) => console.error('[Scheduler] Initial checkScheduleDateReminders error:', err));

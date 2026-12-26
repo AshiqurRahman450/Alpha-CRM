@@ -20,6 +20,7 @@ import {
   generateProjectUpdateText,
   formatProjectStatus,
   POST_PRODUCTION_PAYMENT_STAGES,
+  READINESS_AND_LATER_STAGES,
   handleSixStageProductionCompletedWorkflow,
 } from '../services/scheduler/schedulerService';
 import { config } from '../config';
@@ -467,10 +468,13 @@ whatsappRouter.post('/send', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEA
 
     const templateName = templateNameOverride || STAGE_TEMPLATE_MAP[project.projectStatus] || 'SITE_VISIT_SCHEDULE_PM';
 
-    if (project.projectStatus === 'QUALITY_CHECK' && /^PRODUCTION_UPDATE_STAGE_/i.test(templateName)) {
+    if (
+      READINESS_AND_LATER_STAGES.includes(project.projectStatus) &&
+      /^PRODUCTION_UPDATE_STAGE_/i.test(templateName)
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'Production stage messages cannot be sent when the current stage is Readiness Payment.',
+        message: 'Production stage messages cannot be sent once the project has moved to Readiness Payment or a later stage.',
       });
     }
 
@@ -823,7 +827,14 @@ whatsappRouter.post('/resume', authorize('ADMIN', 'CRM', 'MANAGER'), async (req:
 
     project.automationEnabled = true;
     project.pauseReason = undefined;
-    project.nextUpdateAt = calculateNextUpdateDate(project.updateFrequencyDays || 20, new Date());
+    if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
+      project.nextUpdateAt = undefined;
+      if (project.whatsapp) {
+        project.whatsapp.nextUpdateAt = undefined;
+      }
+    } else {
+      project.nextUpdateAt = calculateNextUpdateDate(project.updateFrequencyDays || 20, new Date());
+    }
     await project.save();
 
     await WhatsAppChannel.findOneAndUpdate({ projectId: project._id }, { automationEnabled: true, groupStatus: 'ACTIVE' });
@@ -832,7 +843,9 @@ whatsappRouter.post('/resume', authorize('ADMIN', 'CRM', 'MANAGER'), async (req:
       projectId: project._id,
       projectCode: project.projectId,
       type: 'STATUS_CHANGE',
-      description: `WhatsApp automation RESUMED. Next update scheduled for ${project.nextUpdateAt.toDateString()}`,
+      description: project.nextUpdateAt
+        ? `WhatsApp automation RESUMED. Next update scheduled for ${project.nextUpdateAt.toDateString()}`
+        : `WhatsApp automation RESUMED (no Production stage updates scheduled for stage ${project.projectStatus})`,
       userId: req.user?._id,
       userName: req.user?.name,
     });
@@ -861,7 +874,14 @@ whatsappRouter.patch('/frequency', authorize('ADMIN', 'CRM', 'MANAGER'), async (
     }
 
     project.updateFrequencyDays = days;
-    project.nextUpdateAt = calculateNextUpdateDate(days, project.lastUpdateAt || new Date());
+    if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
+      project.nextUpdateAt = undefined;
+      if (project.whatsapp) {
+        project.whatsapp.nextUpdateAt = undefined;
+      }
+    } else {
+      project.nextUpdateAt = calculateNextUpdateDate(days, project.lastUpdateAt || new Date());
+    }
     await project.save();
 
     await WhatsAppChannel.findOneAndUpdate({ projectId: project._id }, { updateFrequencyDays: days });
@@ -870,7 +890,9 @@ whatsappRouter.patch('/frequency', authorize('ADMIN', 'CRM', 'MANAGER'), async (
       projectId: project._id,
       projectCode: project.projectId,
       type: 'CUSTOMER_UPDATE',
-      description: `WhatsApp update frequency changed to every ${days} days. Next update: ${project.nextUpdateAt.toDateString()}`,
+      description: project.nextUpdateAt
+        ? `WhatsApp update frequency changed to every ${days} days. Next update: ${project.nextUpdateAt.toDateString()}`
+        : `WhatsApp update frequency changed to every ${days} days.`,
       userId: req.user?._id,
       userName: req.user?.name,
     });
@@ -1035,7 +1057,8 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
     // Validate intervalDays
     const allowedIntervals = [0.001388, 0.0014, 0.0208, 0.0416, 1, 1.25, 10, 15, 20];
     const chosenInterval = allowedIntervals.includes(Number(intervalDays)) ? Number(intervalDays) : 15;
-    const nextUpdate = calculateNextUpdateDate(chosenInterval, new Date());
+    const isAtOrAfterReadiness = READINESS_AND_LATER_STAGES.includes(project.projectStatus);
+    const nextUpdate = isAtOrAfterReadiness ? undefined : calculateNextUpdateDate(chosenInterval, new Date());
 
     // If user provided an existing group link or existing group ID, link directly
     if (inputGroupId || inviteLink) {
@@ -1150,7 +1173,7 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
 
     if (result.success && result.groupId) {
       // Store in MongoDB
-      const nextUpdate = calculateNextUpdateDate(chosenInterval, new Date());
+      const nextUpdate = isAtOrAfterReadiness ? undefined : calculateNextUpdateDate(chosenInterval, new Date());
       project.whatsapp = {
         provider: 'WATI',
         groupId: result.groupId,
@@ -1437,8 +1460,13 @@ whatsappRouter.patch('/projects/:id/config', authorize('ADMIN', 'CRM', 'MANAGER'
       } else {
         project.whatsapp.intervalDays = parsedDays;
       }
-      project.nextUpdateAt = calculateNextUpdateDate(parsedDays, project.lastUpdateAt || new Date());
-      project.whatsapp.nextUpdateAt = project.nextUpdateAt;
+      if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
+        project.nextUpdateAt = undefined;
+        project.whatsapp.nextUpdateAt = undefined;
+      } else {
+        project.nextUpdateAt = calculateNextUpdateDate(parsedDays, project.lastUpdateAt || new Date());
+        project.whatsapp.nextUpdateAt = project.nextUpdateAt;
+      }
     }
 
     if (updatesEnabled !== undefined) {
@@ -1594,7 +1622,9 @@ whatsappRouter.post('/projects/:id/resume', authorize('ADMIN', 'CRM', 'MANAGER')
     project.automationEnabled = true;
     project.pauseReason = undefined;
     const interval = project.whatsapp?.intervalDays || project.updateFrequencyDays || 15;
-    project.nextUpdateAt = calculateNextUpdateDate(interval, new Date());
+    project.nextUpdateAt = READINESS_AND_LATER_STAGES.includes(project.projectStatus)
+      ? undefined
+      : calculateNextUpdateDate(interval, new Date());
     if (project.whatsapp) {
       project.whatsapp.paused = false;
       project.whatsapp.updatesEnabled = true;
@@ -1607,7 +1637,9 @@ whatsappRouter.post('/projects/:id/resume', authorize('ADMIN', 'CRM', 'MANAGER')
       projectId: project._id,
       projectCode: project.projectId,
       type: 'STATUS_CHANGE',
-      description: `WhatsApp automation resumed. Next update: ${project.nextUpdateAt.toDateString()}`,
+      description: project.nextUpdateAt
+        ? `WhatsApp automation resumed. Next update: ${project.nextUpdateAt.toDateString()}`
+        : `WhatsApp automation resumed (no Production stage updates scheduled for stage ${project.projectStatus})`,
       userId: req.user?._id,
       userName: req.user?.name,
     });

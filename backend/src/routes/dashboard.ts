@@ -127,7 +127,22 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
       Project.find({
         automationEnabled: true,
         whatsappGroupId: { $exists: true, $ne: '' },
-        projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD', 'QUALITY_CHECK'] },
+        projectStatus: {
+          $nin: [
+            'COMPLETED',
+            'CANCELLED',
+            'ON_HOLD',
+            'QUALITY_CHECK',
+            'DISPATCH',
+            'MATERIAL_DISPATCHED',
+            'MATERIAL_IN_TRANSIT',
+            'DELIVERY',
+            'MATERIAL_DELIVERY',
+            'INSTALLATION',
+            'INSTALLATION_DONE_PAYMENT_PENDING',
+            'TESTING',
+          ],
+        },
         $or: [
           { nextUpdateAt: { $lte: in7Days } },
           { nextUpdateAt: { $exists: false } },
@@ -604,7 +619,22 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
             ...bdmFilter,
             automationEnabled: true,
             whatsappGroupId: { $exists: true, $ne: '' },
-            projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD', 'QUALITY_CHECK'] },
+            projectStatus: {
+              $nin: [
+                'COMPLETED',
+                'CANCELLED',
+                'ON_HOLD',
+                'QUALITY_CHECK',
+                'DISPATCH',
+                'MATERIAL_DISPATCHED',
+                'MATERIAL_IN_TRANSIT',
+                'DELIVERY',
+                'MATERIAL_DELIVERY',
+                'INSTALLATION',
+                'INSTALLATION_DONE_PAYMENT_PENDING',
+                'TESTING',
+              ],
+            },
             $and: [
               {
                 $or: [
@@ -637,7 +667,22 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
             ...bdmFilter,
             automationEnabled: true,
             whatsappGroupId: { $exists: true, $ne: '' },
-            projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD', 'QUALITY_CHECK'] },
+            projectStatus: {
+              $nin: [
+                'COMPLETED',
+                'CANCELLED',
+                'ON_HOLD',
+                'QUALITY_CHECK',
+                'DISPATCH',
+                'MATERIAL_DISPATCHED',
+                'MATERIAL_IN_TRANSIT',
+                'DELIVERY',
+                'MATERIAL_DELIVERY',
+                'INSTALLATION',
+                'INSTALLATION_DONE_PAYMENT_PENDING',
+                'TESTING',
+              ],
+            },
             nextUpdateAt: { $gte: startOfTomorrow, $lte: endOfTomorrow },
           },
           { nextUpdateAt: 1 }
@@ -655,7 +700,22 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
             ...bdmFilter,
             automationEnabled: true,
             whatsappGroupId: { $exists: true, $ne: '' },
-            projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD', 'QUALITY_CHECK'] },
+            projectStatus: {
+              $nin: [
+                'COMPLETED',
+                'CANCELLED',
+                'ON_HOLD',
+                'QUALITY_CHECK',
+                'DISPATCH',
+                'MATERIAL_DISPATCHED',
+                'MATERIAL_IN_TRANSIT',
+                'DELIVERY',
+                'MATERIAL_DELIVERY',
+                'INSTALLATION',
+                'INSTALLATION_DONE_PAYMENT_PENDING',
+                'TESTING',
+              ],
+            },
             nextUpdateAt: { $gt: endOfTomorrow, $lte: in7Days },
           },
           { nextUpdateAt: 1 }
