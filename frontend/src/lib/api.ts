@@ -105,6 +105,8 @@ interface ProjectAmcOverride {
   motorWarranty?: string;
   manufacturingWarranty?: string;
   freeMaintenance?: string;
+  amcStartDate?: string | null;
+  amcCompleteDate?: string | null;
   amcSource?: 'QUOTATION' | 'MANUAL';
 }
 
@@ -1200,6 +1202,8 @@ export const api = {
       motorWarranty?: string;
       manufacturingWarranty?: string;
       freeMaintenance?: string;
+      amcStartDate?: string | null;
+      amcCompleteDate?: string | null;
       amcSource?: 'QUOTATION' | 'MANUAL';
     },
     projectCode?: string

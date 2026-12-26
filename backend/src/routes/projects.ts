@@ -1829,6 +1829,8 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
           'Lead Source': leadSource,
           'Assigned TL': p.assignedTl || customer.assignedTl || '',
           'AMC / Warranty': p.amcWarranty || '',
+          'AMC Start Date': p.amcStartDate ? formatDate(p.amcStartDate) : '',
+          'AMC Complete Date': p.amcCompleteDate ? formatDate(p.amcCompleteDate) : '',
           'Old Customer': isOldCustomer,
           'Customer Notes': customerNotes,
           'Project Notes': projectNotes,
@@ -1923,6 +1925,8 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
         'Lead Source': leadSource,
         'Assigned TL': p.assignedTl || customer.assignedTl || '',
         'AMC / Warranty': p.amcWarranty || '',
+        'AMC Start Date': p.amcStartDate ? formatDate(p.amcStartDate) : '',
+        'AMC Complete Date': p.amcCompleteDate ? formatDate(p.amcCompleteDate) : '',
         'Old Customer': isOldCustomer,
         'Customer Notes': customerNotes,
         'Project Notes': projectNotes,
@@ -2288,6 +2292,8 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       shaftDiscountAmount: incomingShaftDiscount,
       orderDate: incomingOrderDate,
       materialDeliveryTime: incomingMaterialDeliveryTime,
+      amcStartDate: incomingAmcStartDate,
+      amcCompleteDate: incomingAmcCompleteDate,
       ...restBody
     } = req.body;
     const rawIncomingCustId =
@@ -2342,6 +2348,28 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
           : NaN;
         if (!isNaN(parsedDays) && parsedDays > 0) {
           project.productionTimelineDays = parsedDays;
+        }
+      }
+    }
+
+    if (incomingAmcStartDate !== undefined) {
+      if (!incomingAmcStartDate || String(incomingAmcStartDate).trim() === '') {
+        project.amcStartDate = undefined;
+      } else {
+        const parsed = parseProjectInputDate(incomingAmcStartDate) || new Date(incomingAmcStartDate);
+        if (!isNaN(parsed.getTime())) {
+          project.amcStartDate = parsed;
+        }
+      }
+    }
+
+    if (incomingAmcCompleteDate !== undefined) {
+      if (!incomingAmcCompleteDate || String(incomingAmcCompleteDate).trim() === '') {
+        project.amcCompleteDate = undefined;
+      } else {
+        const parsed = parseProjectInputDate(incomingAmcCompleteDate) || new Date(incomingAmcCompleteDate);
+        if (!isNaN(parsed.getTime())) {
+          project.amcCompleteDate = parsed;
         }
       }
     }
@@ -2458,7 +2486,7 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
  * PATCH /api/projects/:id/amc
  * Add or update AMC (Warranty) details on a project (for manual handover customers or warranty adjustments)
  */
-projectRouter.patch('/:id/amc', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BDM', 'TECHNICAL_LEAD'), async (req: AuthRequest, res: Response) => {
+projectRouter.patch('/:id/amc', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     let project: any = null;
     if (Types.ObjectId.isValid(req.params.id)) {
@@ -2470,11 +2498,42 @@ projectRouter.patch('/:id/amc', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT
       return res.status(404).json({ success: false, message: 'Project not found' });
     }
 
-    const { amcWarranty, motorWarranty, manufacturingWarranty, freeMaintenance, amcSource } = req.body;
+    const {
+      amcWarranty,
+      motorWarranty,
+      manufacturingWarranty,
+      freeMaintenance,
+      amcStartDate,
+      amcCompleteDate,
+      amcSource,
+    } = req.body;
     if (amcWarranty !== undefined) project.amcWarranty = String(amcWarranty).trim();
     if (motorWarranty !== undefined) project.motorWarranty = String(motorWarranty).trim();
     if (manufacturingWarranty !== undefined) project.manufacturingWarranty = String(manufacturingWarranty).trim();
     if (freeMaintenance !== undefined) project.freeMaintenance = String(freeMaintenance).trim();
+
+    if (amcStartDate !== undefined) {
+      if (!amcStartDate || String(amcStartDate).trim() === '') {
+        project.amcStartDate = undefined;
+      } else {
+        const parsed = parseProjectInputDate(amcStartDate) || new Date(amcStartDate);
+        if (!isNaN(parsed.getTime())) {
+          project.amcStartDate = parsed;
+        }
+      }
+    }
+
+    if (amcCompleteDate !== undefined) {
+      if (!amcCompleteDate || String(amcCompleteDate).trim() === '') {
+        project.amcCompleteDate = undefined;
+      } else {
+        const parsed = parseProjectInputDate(amcCompleteDate) || new Date(amcCompleteDate);
+        if (!isNaN(parsed.getTime())) {
+          project.amcCompleteDate = parsed;
+        }
+      }
+    }
+
     project.amcSource = amcSource === 'QUOTATION' ? 'QUOTATION' : 'MANUAL';
 
     await project.save();

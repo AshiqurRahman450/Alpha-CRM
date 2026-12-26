@@ -83,6 +83,8 @@ export interface IProject extends Document {
   motorWarranty?: string;
   manufacturingWarranty?: string;
   freeMaintenance?: string;
+  amcStartDate?: Date;
+  amcCompleteDate?: Date;
   amcSource?: 'QUOTATION' | 'MANUAL';
   quotationOfferNo?: string;
 
@@ -463,6 +465,12 @@ const ProjectSchema = new Schema<IProject>(
     freeMaintenance: {
       type: String,
       trim: true,
+    },
+    amcStartDate: {
+      type: Date,
+    },
+    amcCompleteDate: {
+      type: Date,
     },
     amcSource: {
       type: String,

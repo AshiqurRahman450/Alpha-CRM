@@ -53,8 +53,40 @@ export default function HandoverCustomersPage() {
   const [amcMfgWarranty, setAmcMfgWarranty] = useState<string>('5 years');
   const [amcFreeMaintenance, setAmcFreeMaintenance] = useState<string>('1 Years');
   const [amcIncludeBattery, setAmcIncludeBattery] = useState<boolean>(false);
+  const [amcStartDate, setAmcStartDate] = useState<string>('');
+  const [amcCompleteDate, setAmcCompleteDate] = useState<string>('');
   const [amcFullText, setAmcFullText] = useState<string>('');
   const [savingAmc, setSavingAmc] = useState<boolean>(false);
+
+  const toDateInputValue = (val?: string | Date | null): string => {
+    if (!val) return '';
+    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+      return val.trim();
+    }
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const formatShortDate = (val?: string | Date | null): string => {
+    if (!val) return '';
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
+  const computeCompleteDateFromStart = (startStr: string, freeMaintLabel: string): string => {
+    if (!startStr) return '';
+    const parts = startStr.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return '';
+    const yearsMatch = String(freeMaintLabel || '').match(/(\d+)/);
+    const years = yearsMatch ? Math.max(1, parseInt(yearsMatch[1], 10)) : 1;
+    const endDate = new Date(parts[0] + years, parts[1] - 1, parts[2]);
+    return toDateInputValue(endDate);
+  };
 
   const fetchHandoverProjects = async () => {
     try {
@@ -171,6 +203,8 @@ export default function HandoverCustomersPage() {
     setAmcMfgWarranty(mfg);
     setAmcFreeMaintenance(maint);
     setAmcIncludeBattery(isEv);
+    setAmcStartDate(toDateInputValue(proj.amcStartDate));
+    setAmcCompleteDate(toDateInputValue(proj.amcCompleteDate));
     setAmcFullText(full);
   };
 
@@ -189,6 +223,9 @@ export default function HandoverCustomersPage() {
     setAmcMfgWarranty(nextMfg);
     setAmcFreeMaintenance(nextMaint);
     setAmcIncludeBattery(nextBat);
+    if (updates.freeMaintenance !== undefined && amcStartDate) {
+      setAmcCompleteDate(computeCompleteDateFromStart(amcStartDate, nextMaint));
+    }
     setAmcFullText(
       buildWarrantyText({
         motorWarranty: nextMotor,
@@ -199,12 +236,23 @@ export default function HandoverCustomersPage() {
     );
   };
 
+  const handleAmcStartDateChange = (nextStart: string) => {
+    setAmcStartDate(nextStart);
+    if (nextStart && !amcCompleteDate) {
+      setAmcCompleteDate(computeCompleteDateFromStart(nextStart, amcFreeMaintenance));
+    }
+  };
+
   const handleSaveAmc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!amcModalProject) return;
     const cleanText = amcFullText.trim();
     if (!cleanText) {
       toast.error('Please enter or select AMC / Warranty details');
+      return;
+    }
+    if (amcStartDate && amcCompleteDate && amcCompleteDate < amcStartDate) {
+      toast.error('AMC Complete Date cannot be earlier than AMC Start Date');
       return;
     }
     try {
@@ -216,6 +264,8 @@ export default function HandoverCustomersPage() {
         motorWarranty: amcMotorWarranty,
         manufacturingWarranty: amcMfgWarranty,
         freeMaintenance: amcFreeMaintenance,
+        amcStartDate: amcStartDate || null,
+        amcCompleteDate: amcCompleteDate || null,
         amcSource: source,
       };
       await api.updateProjectAmc(amcModalProject._id, payload, amcModalProject.projectId);
@@ -610,6 +660,18 @@ export default function HandoverCustomersPage() {
                                 </span>
                               )}
                             </div>
+                            {(proj.amcStartDate || proj.amcCompleteDate) && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] bg-sky-50/80 text-sky-900 px-2 py-1 rounded-lg border border-sky-200/80">
+                                <Calendar className="w-3 h-3 text-sky-600 shrink-0" />
+                                <span>
+                                  <strong>Start:</strong> {formatShortDate(proj.amcStartDate) || '—'}
+                                </span>
+                                <span className="text-sky-400">•</span>
+                                <span>
+                                  <strong>Complete:</strong> {formatShortDate(proj.amcCompleteDate) || '—'}
+                                </span>
+                              </div>
+                            )}
                             <div
                               className="text-[10px] text-slate-500 line-clamp-2 leading-snug"
                               title={proj.amcWarranty}
@@ -826,6 +888,33 @@ export default function HandoverCustomersPage() {
                     <option value="4 Years">4 Years</option>
                     <option value="5 Years">5 Years</option>
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    AMC Start Date:
+                  </label>
+                  <input
+                    type="date"
+                    value={amcStartDate}
+                    onChange={(e) => handleAmcStartDateChange(e.target.value)}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-teal-500 font-semibold text-slate-800"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    AMC Complete Date:
+                  </label>
+                  <input
+                    type="date"
+                    value={amcCompleteDate}
+                    min={amcStartDate || undefined}
+                    onChange={(e) => setAmcCompleteDate(e.target.value)}
+                    className="w-full text-xs px-3 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-teal-500 font-semibold text-slate-800"
+                  />
                 </div>
               </div>
 
