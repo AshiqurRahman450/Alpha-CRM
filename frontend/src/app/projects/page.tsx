@@ -364,23 +364,6 @@ export default function ProjectsPage() {
     currentUser?.role === 'LOGISTICS_TL' ||
     currentUser?.role === 'SITE_INSPECTOR';
 
-  const userRoleUpper = String(currentUser?.role || '').toUpperCase();
-  const userNameLower = String(currentUser?.name || '').toLowerCase();
-  const userEmailLower = String(currentUser?.email || '').toLowerCase();
-  const isRestrictedFinancialCardRole =
-    !currentUser ||
-    userRoleUpper === 'CRM' ||
-    userRoleUpper === 'TECHNICAL_MANAGER' ||
-    userRoleUpper === 'BDM' ||
-    userRoleUpper === 'LOGISTICS_TL' ||
-    userRoleUpper === 'TECHNICAL_LEAD' ||
-    userRoleUpper === 'TL' ||
-    userRoleUpper === 'TEAM_LEAD' ||
-    userRoleUpper === 'SITE_INSPECTOR' ||
-    userNameLower.includes('kishore') ||
-    userEmailLower.includes('kishore') ||
-    Boolean(getTlNameForUser(currentUser));
-
   // Edit Project Modal State
   const [editingProject, setEditingProject] = useState<any>(null);
   const [isEditProjectOpen, setIsEditProjectOpen] = useState(false);
@@ -510,8 +493,6 @@ export default function ProjectsPage() {
   const hasAnyFilterActive = Boolean(
     hasDateFilterActive || statusFilter || paymentFilter || tlFilter || staffFilter || modelFilter || search.trim()
   );
-
-  const hideFinancialCardAmounts = isRestrictedFinancialCardRole && !hasAnyFilterActive;
 
   const activeFilterChips = useMemo(() => {
     const chips: Array<{ key: string; label: string }> = [];
@@ -1113,14 +1094,10 @@ export default function ProjectsPage() {
             </div>
           </div>
           <div className="text-xl sm:text-2xl font-black text-slate-900 truncate">
-            {hideFinancialCardAmounts ? '-' : `₹${projectMetrics.totalOrderValue.toLocaleString('en-IN')}`}
+            ₹{projectMetrics.totalOrderValue.toLocaleString('en-IN')}
           </div>
           <div className="text-[11px] text-slate-400 font-medium truncate">
-            {hideFinancialCardAmounts
-              ? 'Apply a filter to view amount'
-              : hasDateFilterActive
-              ? activeCalendarSummaryLabel
-              : 'Combined contract value'}
+            {hasDateFilterActive ? activeCalendarSummaryLabel : 'Combined contract value'}
           </div>
         </div>
 
@@ -1135,12 +1112,10 @@ export default function ProjectsPage() {
             </div>
           </div>
           <div className="text-xl sm:text-2xl font-black text-emerald-700 truncate">
-            {hideFinancialCardAmounts ? '-' : `₹${projectMetrics.totalPaid.toLocaleString('en-IN')}`}
+            ₹{projectMetrics.totalPaid.toLocaleString('en-IN')}
           </div>
           <div className="text-[11px] text-slate-500 font-medium truncate">
-            {hideFinancialCardAmounts
-              ? 'Apply a filter to view amount'
-              : `${projectMetrics.fullyPaidCount} of ${projectMetrics.count} fully paid`}
+            {projectMetrics.fullyPaidCount} of {projectMetrics.count} fully paid
           </div>
         </div>
 
@@ -1155,12 +1130,10 @@ export default function ProjectsPage() {
             </div>
           </div>
           <div className="text-xl sm:text-2xl font-black text-amber-700 truncate">
-            {hideFinancialCardAmounts ? '-' : `₹${projectMetrics.totalBalance.toLocaleString('en-IN')}`}
+            ₹{projectMetrics.totalBalance.toLocaleString('en-IN')}
           </div>
           <div className="text-[11px] text-slate-500 font-medium truncate">
-            {hideFinancialCardAmounts
-              ? 'Apply a filter to view amount'
-              : `${projectMetrics.whatsappLinkedCount} / ${projectMetrics.count} WhatsApp linked`}
+            {projectMetrics.whatsappLinkedCount} / {projectMetrics.count} WhatsApp linked
           </div>
         </div>
       </div>
