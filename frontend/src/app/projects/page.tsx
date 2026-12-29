@@ -603,7 +603,7 @@ export default function ProjectsPage() {
         const summaryParts = [
           statusFilterLabel
             ? `Stage: ${statusFilterLabel}`
-            : 'Scope: Active Projects (Pre-Handover)',
+            : 'Scope: All Projects (Including Handover)',
           ...(activeFilterChips
             .filter((c) => c.key !== 'status')
             .map((c) => c.label)),
@@ -616,7 +616,7 @@ export default function ProjectsPage() {
           tl: tlFilter || undefined,
           employee: staffFilter && staffFilter !== 'UNASSIGNED' ? staffFilter : undefined,
           liftModel: modelFilter || undefined,
-          excludeHandover: !statusFilter,
+          excludeHandover: false,
           projectIds: filteredIds,
           filterSummary: summaryParts.join(' | '),
         };
@@ -681,7 +681,6 @@ export default function ProjectsPage() {
         api.getProjects({
           status: statusFilter || undefined,
           paymentStatus: paymentFilter || undefined,
-          excludeHandover: !statusFilter,
         }),
         api.getCustomers(),
       ]);
@@ -1173,13 +1172,13 @@ export default function ProjectsPage() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-bold text-slate-800">Handover Customers Segregated</span>
+              <span className="font-bold text-slate-800">Handover &amp; AMC Portal</span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                New Section
+                Included Below
               </span>
             </div>
             <p className="text-slate-500 text-[11px] mt-0.5">
-              Testing/Handover & Completed projects are organized in their dedicated <strong>Handover Customers</strong> section.
+              Handover &amp; Completed projects are shown in the list below and also available in the dedicated <strong>Handover Customers</strong> portal for AMC &amp; Warranty tracking.
             </p>
           </div>
         </div>
@@ -1222,8 +1221,8 @@ export default function ProjectsPage() {
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none bg-white text-slate-700 font-medium"
             >
-              <option value="">Active Execution Stages (Pre-Handover)</option>
-              {STAGES_ORDER.filter((s) => s.key !== 'TESTING' && s.key !== 'COMPLETED').map((stage) => (
+              <option value="">All Stages (Including Handover)</option>
+              {STAGES_ORDER.map((stage) => (
                 <option key={stage.key} value={stage.key}>
                   {stage.label}
                 </option>
