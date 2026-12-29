@@ -753,7 +753,7 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL
     if (project.projectStatus === 'CUSTOMER_APPROVAL' && project.drawingApprovalReminderNextDueAt && !project.drawingApprovalReminderStopped) {
       project.drawingApprovalReminderNextDueAt = newNextDate;
     }
-    if (project.productionPaymentReminderNextDueAt && !project.productionPaymentReminderStopped) {
+    if (project.projectStatus === 'ENGINEERING' && project.productionPaymentReminderNextDueAt && !project.productionPaymentReminderStopped) {
       project.productionPaymentReminderNextDueAt = newNextDate;
       project.productionPaymentReminderScheduledAt = newNextDate;
     }

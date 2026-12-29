@@ -2446,6 +2446,13 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       project.drawingApprovalReminderNextDueAt = undefined;
     }
 
+    // Production Payment reminders ONLY run while in ENGINEERING (after Drawing & Cabin Approval is Done)
+    if (project.projectStatus !== 'ENGINEERING') {
+      project.productionPaymentReminderStopped = true;
+      project.productionPaymentReminderNextDueAt = undefined;
+      project.productionPaymentReminderScheduledAt = undefined;
+    }
+
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
     if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
       project.nextUpdateAt = undefined;
@@ -2738,8 +2745,8 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       project.drawingApprovalReminderNextDueAt = undefined;
     }
 
-    if (isAfterProductionPayment) {
-      // Stop production payment reminders once in manufacturing, readiness payment, or beyond
+    if (effectiveStatus !== 'ENGINEERING') {
+      // Production payment reminders ONLY apply while in ENGINEERING (after Drawing & Cabin Approval is Done)
       project.productionPaymentReminderStopped = true;
       project.productionPaymentReminderNextDueAt = undefined;
       project.productionPaymentReminderScheduledAt = undefined;
@@ -3157,6 +3164,13 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
       project.drawingApprovalReminderNextDueAt = undefined;
     }
 
+    // Production Payment reminders ONLY run while in ENGINEERING (after Drawing & Cabin Approval is Done)
+    if (project.projectStatus !== 'ENGINEERING') {
+      project.productionPaymentReminderStopped = true;
+      project.productionPaymentReminderNextDueAt = undefined;
+      project.productionPaymentReminderScheduledAt = undefined;
+    }
+
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
     if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
       project.nextUpdateAt = undefined;
@@ -3312,6 +3326,13 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
     if (project.projectStatus !== 'CUSTOMER_APPROVAL') {
       project.drawingApprovalReminderStopped = true;
       project.drawingApprovalReminderNextDueAt = undefined;
+    }
+
+    // Production Payment reminders ONLY run while in ENGINEERING (after Drawing & Cabin Approval is Done)
+    if (project.projectStatus !== 'ENGINEERING') {
+      project.productionPaymentReminderStopped = true;
+      project.productionPaymentReminderNextDueAt = undefined;
+      project.productionPaymentReminderScheduledAt = undefined;
     }
 
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled

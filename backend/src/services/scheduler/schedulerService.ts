@@ -1831,18 +1831,24 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
     const isEngExecuted =
       project.stageDates?.get?.('ENGINEERING')?.executedDate ||
       (project.stageDates as any)?.['ENGINEERING']?.executedDate;
+    const isCustomerApprovalExecuted =
+      project.stageDates?.get?.('CUSTOMER_APPROVAL')?.executedDate ||
+      (project.stageDates as any)?.['CUSTOMER_APPROVAL']?.executedDate;
 
+    // Production Payment reminders ONLY apply AFTER Drawing & Cabin Approval is Done
+    // (when current stage is Production Payment / ENGINEERING). Never send in DESIGN, CUSTOMER_APPROVAL, or later stages.
     if (
       existingPayment ||
       isEngExecuted ||
       project.paymentStatus === 'FULLY_PAID' ||
-      project.projectStatus === 'MANUFACTURING' ||
-      project.projectStatus === 'PRODUCTION_IN_PROGRESS' ||
-      ['QUALITY_CHECK', 'DISPATCH', 'MATERIAL_DISPATCHED', 'MATERIAL_IN_TRANSIT', 'DELIVERY', 'MATERIAL_DELIVERY', 'INSTALLATION', 'INSTALLATION_DONE_PAYMENT_PENDING', 'TESTING'].includes(project.projectStatus)
+      project.projectStatus !== 'ENGINEERING' ||
+      !isCustomerApprovalExecuted
     ) {
-      console.log(`[ProductionReminder] Project ${project.projectId} already received production payment or advanced. Stopping odd-day reminders.`);
+      console.log(
+        `[ProductionReminder] Project ${project.projectId} is not in ENGINEERING with Drawing & Cabin Approval completed (status: ${project.projectStatus}). Stopping odd-day reminders.`
+      );
       project.productionPaymentReminderStopped = true;
-      project.productionPaymentReminderSent = true;
+      project.productionPaymentReminderSent = Boolean(existingPayment || isEngExecuted || project.paymentStatus === 'FULLY_PAID');
       project.productionPaymentReminderNextDueAt = undefined;
       project.productionPaymentReminderScheduledAt = undefined;
       await project.save();
@@ -1936,30 +1942,17 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
  */
 export async function processDueProductionPaymentReminders(): Promise<void> {
   try {
+    if (!whatsAppWebBot.getStatus().isConnected) return;
+
     const now = new Date();
+    // Strictly only projects currently in Production Payment (ENGINEERING) after Drawing & Cabin Approval is Done
     const dueProjects = await Project.find({
+      projectStatus: 'ENGINEERING',
+      productionPaymentReminderStopped: { $ne: true },
       $or: [
         { productionPaymentReminderNextDueAt: { $lte: now } },
         { productionPaymentReminderScheduledAt: { $lte: now } },
       ],
-      productionPaymentReminderStopped: { $ne: true },
-      projectStatus: {
-        $nin: [
-          'COMPLETED',
-          'CANCELLED',
-          'MANUFACTURING',
-          'PRODUCTION_IN_PROGRESS',
-          'QUALITY_CHECK',
-          'DISPATCH',
-          'MATERIAL_DISPATCHED',
-          'MATERIAL_IN_TRANSIT',
-          'DELIVERY',
-          'MATERIAL_DELIVERY',
-          'INSTALLATION',
-          'INSTALLATION_DONE_PAYMENT_PENDING',
-          'TESTING',
-        ],
-      },
     });
 
     for (const p of dueProjects) {
@@ -2521,15 +2514,15 @@ export function collectScheduledWhatsAppActions(
       });
     }
 
-    // 3. Production Payment Reminder (Odd-Day)
+    // 3. Production Payment Reminder (Odd-Day — strictly only in ENGINEERING after Drawing & Cabin Approval is Done)
     const prodPayDue = p.productionPaymentReminderNextDueAt || p.productionPaymentReminderScheduledAt;
     if (
       !isPaused &&
       hasGroup &&
       !p.productionPaymentReminderStopped &&
       prodPayDue &&
-      !POST_PRODUCTION_PAYMENT_STAGES.includes(p.projectStatus) &&
-      !READINESS_AND_LATER_STAGES.includes(p.projectStatus) &&
+      p.projectStatus === 'ENGINEERING' &&
+      Boolean(getStageExec(p, 'CUSTOMER_APPROVAL')) &&
       !getStageExec(p, 'ENGINEERING') &&
       p.paymentStatus !== 'FULLY_PAID'
     ) {
@@ -2700,6 +2693,31 @@ export function initScheduler(): void {
       console.error('[Scheduler] Drawing approval reminder enrollment notice:', enrollErr.message);
     }
   })();
+
+  // Clear stale Production Payment reminder schedules on projects NOT in ENGINEERING
+  // (e.g. projects still in DESIGN or CUSTOMER_APPROVAL where Drawing & Cabin Approval is not Done yet)
+  Project.updateMany(
+    {
+      projectStatus: { $ne: 'ENGINEERING' },
+      $or: [
+        { productionPaymentReminderNextDueAt: { $exists: true, $ne: null } },
+        { productionPaymentReminderScheduledAt: { $exists: true, $ne: null } },
+      ],
+    },
+    {
+      $set: { productionPaymentReminderStopped: true },
+      $unset: {
+        productionPaymentReminderNextDueAt: '',
+        productionPaymentReminderScheduledAt: '',
+      },
+    }
+  )
+    .then((res) => {
+      if (res.modifiedCount > 0) {
+        console.log(`[Scheduler] Cleared stale Production Payment reminder schedule on ${res.modifiedCount} non-ENGINEERING project(s).`);
+      }
+    })
+    .catch((err) => console.error('[Scheduler] Cleanup stale production payment reminders notice:', err.message));
 
   // Clear any stale Production stage nextUpdateAt on projects already in Readiness Payment or later stages
   Project.updateMany(
