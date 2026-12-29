@@ -621,6 +621,18 @@ export async function processDueWhatsAppUpdates(): Promise<{
         continue;
       }
 
+      // Strict gate: never auto-send a Production Stage message to a customer group unless this project
+      // is currently authorized & listed in Today's Actions — Scheduled WhatsApp Updates for today (IST)
+      if (!isAuthorizedForTodayAutoGroupSend(project, 'PRODUCTION_STAGE', now)) {
+        skippedCount++;
+        results.push({
+          projectId: project.projectId,
+          status: 'SKIPPED',
+          reason: 'Not scheduled in Today\'s Actions for today (IST) — automatic group delivery strictly gated',
+        });
+        continue;
+      }
+
       // Check postpone date
       if (project.postponedUntil && project.postponedUntil > now) {
         console.log(`[Scheduler] Skipping project ${project.projectId}: Postponed until ${project.postponedUntil.toISOString()}`);
@@ -1497,14 +1509,19 @@ export async function scheduleEscalationMatrixDispatch(project: any): Promise<vo
  */
 export async function processDueEscalationMatrixUpdates(): Promise<void> {
   try {
+    if (!whatsAppWebBot.getStatus().isConnected) return;
+
     const now = new Date();
     const dueProjects = await Project.find({
       escalationMatrixScheduledAt: { $lte: now },
       escalationMatrixSent: { $ne: true },
-      projectStatus: { $nin: ['COMPLETED', 'CANCELLED'] },
+      projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] },
     });
 
     for (const project of dueProjects) {
+      if (!isAuthorizedForTodayAutoGroupSend(project, 'ESCALATION_MATRIX', now)) {
+        continue;
+      }
       await sendEscalationMatrixToProjectGroup(project._id);
     }
   } catch (err: any) {
@@ -1787,6 +1804,9 @@ export async function processDueDrawingApprovalReminders(): Promise<void> {
     });
 
     for (const p of dueProjects) {
+      if (!isAuthorizedForTodayAutoGroupSend(p, 'DRAWING_APPROVAL_REMINDER', now)) {
+        continue;
+      }
       await sendDrawingApprovalOddDayReminder(p._id);
     }
   } catch (err: any) {
@@ -1956,6 +1976,9 @@ export async function processDueProductionPaymentReminders(): Promise<void> {
     });
 
     for (const p of dueProjects) {
+      if (!isAuthorizedForTodayAutoGroupSend(p, 'PRODUCTION_PAYMENT_REMINDER', now)) {
+        continue;
+      }
       await sendProductionPaymentOddDayReminder(p._id);
     }
   } catch (err: any) {
@@ -2206,27 +2229,19 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
  */
 export async function processDueReadinessPaymentReminders(): Promise<void> {
   try {
+    if (!whatsAppWebBot.getStatus().isConnected) return;
+
     const now = new Date();
     const dueProjects = await Project.find({
       readinessPaymentReminderNextDueAt: { $lte: now },
       readinessPaymentReminderStopped: { $ne: true },
-      projectStatus: {
-        $nin: [
-          'COMPLETED',
-          'CANCELLED',
-          'DISPATCH',
-          'MATERIAL_DISPATCHED',
-          'MATERIAL_IN_TRANSIT',
-          'DELIVERY',
-          'MATERIAL_DELIVERY',
-          'INSTALLATION',
-          'INSTALLATION_DONE_PAYMENT_PENDING',
-          'TESTING',
-        ],
-      },
+      projectStatus: 'QUALITY_CHECK',
     });
 
     for (const p of dueProjects) {
+      if (!isAuthorizedForTodayAutoGroupSend(p, 'READINESS_PAYMENT_REMINDER', now)) {
+        continue;
+      }
       await sendReadinessPaymentOddDayReminder(p._id);
     }
   } catch (err: any) {
@@ -2402,12 +2417,56 @@ export interface ScheduledWhatsAppActionItem {
     | 'PRODUCTION_PAYMENT_REMINDER'
     | 'READINESS_PAYMENT_REMINDER'
     | 'ESCALATION_MATRIX'
-    | 'SITE_VISIT_SCHEDULE_REMINDER'
-    | 'NEXT_SCHEDULED_UPDATE';
+    | 'SITE_VISIT_SCHEDULE_REMINDER';
   reminderLabel: string;
   templateName: string;
   recipientLabel: string;
   scheduledAt: Date;
+}
+
+export function getISTDayRanges(now: Date = new Date()): {
+  startOfTodayIST: Date;
+  endOfTodayIST: Date;
+  startOfTomorrowIST: Date;
+  endOfTomorrowIST: Date;
+  in7DaysIST: Date;
+} {
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+  const startOfTodayIST = new Date(
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS
+  );
+  const endOfTodayIST = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const startOfTomorrowIST = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000);
+  const endOfTomorrowIST = new Date(startOfTomorrowIST.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const in7DaysIST = new Date(endOfTodayIST.getTime() + 7 * 24 * 60 * 60 * 1000);
+  return { startOfTodayIST, endOfTodayIST, startOfTomorrowIST, endOfTomorrowIST, in7DaysIST };
+}
+
+/**
+ * Strict gate for ALL automated customer WhatsApp group messages:
+ * Returns true ONLY if this project + reminderType is listed in Today's Actions (today IST)
+ * AND its scheduled time has arrived (<= now).
+ * Guarantees NO automatic group message is ever sent unless it is shown in Today's Actions.
+ */
+export function isAuthorizedForTodayAutoGroupSend(
+  project: any,
+  reminderType:
+    | 'PRODUCTION_STAGE'
+    | 'DRAWING_APPROVAL_REMINDER'
+    | 'PRODUCTION_PAYMENT_REMINDER'
+    | 'READINESS_PAYMENT_REMINDER'
+    | 'ESCALATION_MATRIX',
+  now: Date = new Date()
+): boolean {
+  const ranges = getISTDayRanges(now);
+  const { today } = collectScheduledWhatsAppActions([project], ranges);
+  return today.some(
+    (item) =>
+      item.reminderType === reminderType &&
+      item.recipientLabel === 'Customer Group' &&
+      item.scheduledAt.getTime() <= now.getTime()
+  );
 }
 
 export function collectScheduledWhatsAppActions(
@@ -2491,7 +2550,7 @@ export function collectScheduledWhatsAppActions(
     ) {
       const stg = p.productionStage || 1;
       const nextDt = p.nextUpdateAt || p.whatsapp?.nextUpdateAt || null;
-      pushBucket(p, nextDt ? new Date(nextDt) : null, {
+      pushBucket(p, nextDt ? new Date(nextDt) : new Date(startOfTodayIST), {
         reminderType: 'PRODUCTION_STAGE',
         reminderLabel: `Production Stage ${stg} Update`,
         templateName: `PRODUCTION_UPDATE_STAGE_${stg}`,
@@ -2582,44 +2641,6 @@ export function collectScheduledWhatsAppActions(
         templateName: 'SITE_VISIT_SCHEDULE_PM',
         recipientLabel: 'Self (Bot Chat)',
       });
-    }
-
-    // 7. Next Scheduled Update (explicit nextUpdateAt set on any pre-Readiness active project with a linked WhatsApp group)
-    const explicitNextUpdate = p.nextUpdateAt || p.whatsapp?.nextUpdateAt;
-    if (
-      !isPaused &&
-      hasGroup &&
-      automationOn &&
-      explicitNextUpdate &&
-      !POST_PRODUCTION_PAYMENT_STAGES.includes(p.projectStatus) &&
-      !READINESS_AND_LATER_STAGES.includes(p.projectStatus)
-    ) {
-      const nextDt = new Date(explicitNextUpdate);
-      if (!isNaN(nextDt.getTime())) {
-        const postponedDt = p.postponedUntil ? new Date(p.postponedUntil) : null;
-        const effectiveDt = postponedDt && postponedDt > nextDt ? postponedDt : nextDt;
-        const targetBucket =
-          effectiveDt >= startOfTodayIST && effectiveDt <= endOfTodayIST
-            ? today
-            : effectiveDt >= startOfTomorrowIST && effectiveDt <= endOfTomorrowIST
-            ? tomorrow
-            : effectiveDt > endOfTomorrowIST && effectiveDt <= in7DaysIST
-            ? next7Days
-            : null;
-        const alreadyInSameBucket = targetBucket
-          ? targetBucket.some(
-              (item) => String(item.project._id) === String(p._id) && item.recipientLabel === 'Customer Group'
-            )
-          : false;
-        if (targetBucket && !alreadyInSameBucket) {
-          pushBucket(p, nextDt, {
-            reminderType: 'NEXT_SCHEDULED_UPDATE',
-            reminderLabel: 'Next Scheduled Update',
-            templateName: STAGE_TEMPLATE_MAP[p.projectStatus] || 'SITE_VISIT_COMPLETED',
-            recipientLabel: 'Customer Group',
-          });
-        }
-      }
     }
   }
 

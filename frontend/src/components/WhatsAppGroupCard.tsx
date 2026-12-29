@@ -834,9 +834,13 @@ export default function WhatsAppGroupCard({
         {/* Next Scheduled Dispatch */}
         {(() => {
           const candidates: Array<{ date: Date; label: string }> = [];
-          if (nextUpdateAt) {
+          if (
+            nextUpdateAt &&
+            ['MANUFACTURING', 'PRODUCTION_IN_PROGRESS'].includes(project?.projectStatus) &&
+            (!project?.productionStage || project.productionStage <= 6)
+          ) {
             const d = new Date(nextUpdateAt);
-            if (!isNaN(d.getTime())) candidates.push({ date: d, label: 'Scheduled Update' });
+            if (!isNaN(d.getTime())) candidates.push({ date: d, label: 'Production Stage Update' });
           }
           if (
             project?.projectStatus === 'CUSTOMER_APPROVAL' &&
