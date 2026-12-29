@@ -2427,7 +2427,7 @@ export function collectScheduledWhatsAppActions(
   const today: ScheduledWhatsAppActionItem[] = [];
   const tomorrow: ScheduledWhatsAppActionItem[] = [];
   const next7Days: ScheduledWhatsAppActionItem[] = [];
-  const { endOfTodayIST, startOfTomorrowIST, endOfTomorrowIST, in7DaysIST } = ranges;
+  const { startOfTodayIST, endOfTodayIST, startOfTomorrowIST, endOfTomorrowIST, in7DaysIST } = ranges;
 
   const isValidWhatsAppGroup = (p: any): boolean => {
     const target = String(p?.whatsapp?.inviteLink || p?.whatsapp?.groupId || p?.whatsappGroupId || '').trim();
@@ -2461,7 +2461,8 @@ export function collectScheduledWhatsAppActions(
       scheduledAt: effectiveDt,
     };
 
-    if (effectiveDt <= endOfTodayIST) {
+    // Neglect dates before today (only show items scheduled for today, tomorrow, or next 7 days)
+    if (effectiveDt >= startOfTodayIST && effectiveDt <= endOfTodayIST) {
       today.push(record);
     } else if (effectiveDt >= startOfTomorrowIST && effectiveDt <= endOfTomorrowIST) {
       tomorrow.push(record);
@@ -2598,7 +2599,7 @@ export function collectScheduledWhatsAppActions(
         const postponedDt = p.postponedUntil ? new Date(p.postponedUntil) : null;
         const effectiveDt = postponedDt && postponedDt > nextDt ? postponedDt : nextDt;
         const targetBucket =
-          effectiveDt <= endOfTodayIST
+          effectiveDt >= startOfTodayIST && effectiveDt <= endOfTodayIST
             ? today
             : effectiveDt >= startOfTomorrowIST && effectiveDt <= endOfTomorrowIST
             ? tomorrow
