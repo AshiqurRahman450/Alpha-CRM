@@ -99,26 +99,30 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    const safeName = file.originalname ? path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_') : 'drawing';
+    const slotPrefix = file.fieldname === 'cabin' ? 'cabin' : 'drawing';
+    const safeName = file.originalname ? path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_') : slotPrefix;
     const ext = path.extname(safeName) || '.pdf';
-    cb(null, `${req.params.id}-drawing-${uniqueSuffix}${ext}`);
+    cb(null, `${req.params.id}-${slotPrefix}-${uniqueSuffix}${ext}`);
   },
 });
 
 const upload = multer({
   storage,
-  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB per file
 });
 
 const handleDrawingUploadMiddleware = (req: Request, res: Response, next: NextFunction) => {
-  upload.single('drawing')(req, res, (err: any) => {
+  upload.fields([
+    { name: 'drawing', maxCount: 1 },
+    { name: 'cabin', maxCount: 1 },
+  ])(req, res, (err: any) => {
     if (err) {
       console.error('[DrawingUpload] Multer error:', err);
       const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
       return res.status(400).json({
         success: false,
         message: isTooLarge
-          ? 'Drawing file is too large (max 50MB allowed)'
+          ? 'File is too large (max 50MB allowed per file)'
           : err.message || 'File upload failed',
       });
     }
@@ -3411,8 +3415,382 @@ projectRouter.post('/:id/notes', async (req: AuthRequest, res: Response) => {
   }
 });
 
+interface UploadedDrawingSlotFile {
+  slot: 'drawing' | 'cabin';
+  filename: string;
+  filePath: string;
+  originalName: string;
+  mimeType: string;
+}
+
+const MAX_MONGO_BACKUP_BYTES = 10 * 1024 * 1024; // Keep well under MongoDB 16MB BSON doc limit
+
+async function finalizeProjectDrawingAndCabinUpload(
+  project: any,
+  uploadedFiles: UploadedDrawingSlotFile[],
+  req: AuthRequest
+) {
+  const drawingFile = uploadedFiles.find((f) => f.slot === 'drawing');
+  const cabinFile = uploadedFiles.find((f) => f.slot === 'cabin');
+
+  for (const uf of uploadedFiles) {
+    const fileUrl = `/uploads/${uf.filename}`;
+    if (uf.slot === 'drawing') {
+      project.drawingUrl = fileUrl;
+      project.drawingMimeType = uf.mimeType || 'application/pdf';
+      project.drawingOriginalName = uf.originalName || uf.filename;
+    } else {
+      project.cabinDesignUrl = fileUrl;
+      project.cabinDesignMimeType = uf.mimeType || 'application/pdf';
+      project.cabinDesignOriginalName = uf.originalName || uf.filename;
+    }
+
+    try {
+      if (fs.existsSync(uf.filePath)) {
+        const stat = fs.statSync(uf.filePath);
+        if (stat.size <= MAX_MONGO_BACKUP_BYTES) {
+          const b64 = fs.readFileSync(uf.filePath).toString('base64');
+          await mongoose.connection.collection('project_drawings').updateOne(
+            { projectId: project._id, slot: uf.slot },
+            {
+              $set: {
+                projectId: project._id,
+                projectCode: project.projectId,
+                slot: uf.slot,
+                fileUrl,
+                fileData: b64,
+                mimeType: uf.mimeType || 'application/pdf',
+                originalName: uf.originalName || uf.filename,
+                ...(uf.slot === 'drawing'
+                  ? {
+                      drawingUrl: fileUrl,
+                      drawingData: b64,
+                      drawingMimeType: uf.mimeType || 'application/pdf',
+                      drawingOriginalName: uf.originalName || uf.filename,
+                    }
+                  : {
+                      cabinDesignUrl: fileUrl,
+                      cabinDesignData: b64,
+                      cabinDesignMimeType: uf.mimeType || 'application/pdf',
+                      cabinDesignOriginalName: uf.originalName || uf.filename,
+                    }),
+                updatedAt: new Date(),
+              },
+            },
+            { upsert: true }
+          );
+        }
+      }
+    } catch (encodeErr: any) {
+      console.warn(`[DrawingUpload] Unable to store ${uf.slot} base64 backup in MongoDB:`, encodeErr.message);
+    }
+  }
+
+  // Automatically set DESIGN schedule & executed dates to today
+  if (!project.stageDates) project.stageDates = new Map();
+  const currentDates = project.stageDates.get('DESIGN') || {};
+  currentDates.scheduleDate = new Date();
+  currentDates.executedDate = new Date();
+  project.stageDates.set('DESIGN', currentDates);
+
+  const prevStatus = project.projectStatus;
+  // Advance to next stage (CUSTOMER_APPROVAL) and schedule automatic Drawing & Cabin Approval odd-day reminders
+  project.projectStatus = 'CUSTOMER_APPROVAL';
+  const drawingNow = new Date();
+  project.drawingApprovalReminderCount = 1;
+  project.drawingApprovalReminderLastSentAt = drawingNow;
+  project.drawingApprovalReminderNextDueAt = new Date(drawingNow.getTime() + 2 * 24 * 60 * 60 * 1000);
+  project.drawingApprovalReminderStopped = false;
+
+  autoFillExecutedDatesForCompletedStages(project);
+  await project.save();
+
+  const uploadedLabels = [
+    drawingFile ? `Drawing (${drawingFile.originalName})` : null,
+    cabinFile ? `Cabin Design (${cabinFile.originalName})` : null,
+  ]
+    .filter(Boolean)
+    .join(' & ');
+
+  await logProjectActivity({
+    projectId: project._id,
+    projectCode: project.projectId,
+    type: 'DOCUMENT_UPLOAD',
+    description: `${uploadedLabels} uploaded. DESIGN stage auto-completed. Status advanced from ${prevStatus} to CUSTOMER_APPROVAL.`,
+    userId: req.user?._id,
+    userName: req.user?.name,
+  });
+
+  // Automatically send uploaded Drawing & Cabin Design document(s) + full message content to WhatsApp Group
+  let documentSentToGroup = false;
+  let documentsSentCount = 0;
+  const sentFiles: string[] = [];
+  let documentSendError: string | null = null;
+  const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
+
+  await ensureProjectCustomerPopulated(project);
+  if (inviteTarget) {
+    try {
+      const customer = (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId);
+      const customerName = resolveProjectCustomerName(project, customer);
+      const fullContentMessage = personalizeWhatsAppMessageForCustomer(
+        `Dear Sir/Madam,\n\nThe elevator drawing and cabin design are ready for your review and approval.\n\n*Project:* ${project.projectName} (${project.liftModel || 'Elevator'})\n*Customer:* ${customerName || project.projectName}\n*Stage:* Drawing and Cabin Design Approval\n\nKindly review and confirm your approval to proceed to the next stage.\n\nPlease note that once the cabin design is approved and the 40% production payment is received, we will proceed with production, and material delivery will take 120 days from that date.\n\nRegards,\nAlpha Elevators Team`,
+        customerName
+      );
+
+      const botStatus = whatsAppWebBot.getStatus();
+      if (botStatus.isConnected) {
+        // Order: Drawing first, Cabin Design second; attach full approval message on the final document
+        // so both files appear neatly stacked right above the full message content in WhatsApp.
+        const orderedDispatch: UploadedDrawingSlotFile[] = [
+          ...(drawingFile ? [drawingFile] : []),
+          ...(cabinFile ? [cabinFile] : []),
+        ];
+
+        const errors: string[] = [];
+        for (let i = 0; i < orderedDispatch.length; i++) {
+          const item = orderedDispatch[i];
+          const isLastDoc = i === orderedDispatch.length - 1;
+          const docCaption = isLastDoc
+            ? fullContentMessage
+            : `📄 *${item.slot === 'drawing' ? 'Elevator Drawing' : 'Cabin Design'}* — ${project.projectName} (${project.projectId})`;
+
+          if (i > 0) {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+
+          const docRes = await whatsAppWebBot.sendDocumentToGroup(
+            inviteTarget,
+            item.filePath,
+            item.originalName || item.filename,
+            docCaption
+          );
+
+          if (docRes.success) {
+            documentsSentCount++;
+            documentSentToGroup = true;
+            sentFiles.push(item.originalName || item.filename);
+
+            const sentAt = new Date();
+            await WhatsAppMessageLog.create({
+              projectId: project._id,
+              groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
+              messageText: `[DOCUMENT DISPATCHED (${item.slot === 'drawing' ? 'DRAWING' : 'CABIN DESIGN'})]: ${item.originalName || item.filename}\n${docCaption}`,
+              messageType: 'document',
+              scheduledAt: sentAt,
+              attemptedAt: sentAt,
+              sentAt,
+              providerMessageId: docRes.messageId,
+              status: 'SENT',
+              attemptCount: 1,
+              isDryRun: false,
+            });
+
+            if (isLastDoc) {
+              await WhatsAppMessage.create({
+                projectId: project._id,
+                projectCode: project.projectId,
+                customerId: customer?._id || project.customerId,
+                customerName: customerName || project.projectName || 'Customer',
+                groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
+                templateName: 'DRAWING_CABIN_APPROVAL',
+                messageType: 'document',
+                recipientType: 'group',
+                direction: 'OUTGOING',
+                messageContent: `[${sentFiles.join(' + ')}]\n\n${fullContentMessage}`,
+                status: 'SENT',
+                metaMessageId: docRes.messageId,
+                sentAt,
+                isAutomated: true,
+              }).catch(() => {});
+            }
+
+            console.log(`[DrawingDispatch] ${item.slot} document "${item.originalName}" sent to WhatsApp group for ${project.projectId}`);
+          } else {
+            errors.push(`${item.slot === 'drawing' ? 'Drawing' : 'Cabin Design'}: ${docRes.error || 'Failed to dispatch'}`);
+          }
+        }
+
+        if (documentsSentCount > 0) {
+          await logProjectActivity({
+            projectId: project._id,
+            projectCode: project.projectId,
+            type: 'WHATSAPP_SENT',
+            description: `${documentsSentCount} document(s) (${sentFiles.join(', ')}) + approval message sent directly to WhatsApp group via Web Bot (+${botStatus.botPhoneNumber || 'Bot'})`,
+            userId: req.user?._id,
+            userName: req.user?.name,
+          });
+        }
+        if (errors.length > 0) {
+          documentSendError = errors.join(' | ');
+        }
+      } else {
+        documentSendError = 'WhatsApp Web Bot is not connected. Files saved in CRM.';
+      }
+    } catch (err: any) {
+      console.error('[DrawingDispatch] Error sending document(s) to group:', err.message);
+      documentSendError = err.message;
+    }
+  }
+
+  // Automatically send 1-to-1 WhatsApp notification to assigned BDM
+  await sendBdmApprovalNotification(
+    project,
+    req.user?._id,
+    req.user?.name,
+    `${uploadedLabels} uploaded and ready for customer sign-off.`
+  );
+
+  invalidateApiCache('projects:');
+  invalidateApiCache('dashboard:');
+
+  const responseObj = project.toObject();
+  delete responseObj.drawingData;
+
+  return {
+    success: true,
+    data: responseObj,
+    documentSentToGroup,
+    documentsSentCount,
+    sentFiles,
+    documentSendError,
+    message: documentSentToGroup
+      ? documentsSentCount === 2
+        ? 'Drawing & Cabin Design (2 files) uploaded and automatically sent to WhatsApp group with message!'
+        : `${uploadedLabels} uploaded and automatically sent to WhatsApp group!`
+      : `${uploadedLabels} uploaded successfully.`,
+  };
+}
+
+/**
+ * POST /api/projects/:id/drawing-chunk
+ * Chunked upload receiver (~450KB per chunk) so large Drawing & Cabin Design PDFs/images
+ * never fail with HTTP 413 even behind Nginx's default 1MB client_max_body_size limit.
+ */
+projectRouter.post(
+  '/:id/drawing-chunk',
+  authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER'),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const { uploadId, slot, chunkIndex, totalChunks, data } = req.body || {};
+      if (!uploadId || typeof uploadId !== 'string') {
+        return res.status(400).json({ success: false, message: 'uploadId is required' });
+      }
+      if (slot !== 'drawing' && slot !== 'cabin') {
+        return res.status(400).json({ success: false, message: 'slot must be "drawing" or "cabin"' });
+      }
+      if (typeof data !== 'string' || !data) {
+        return res.status(400).json({ success: false, message: 'chunk data is required' });
+      }
+      const idx = Number(chunkIndex);
+      const total = Number(totalChunks);
+      if (!Number.isInteger(idx) || idx < 0 || !Number.isInteger(total) || total < 1 || idx >= total) {
+        return res.status(400).json({ success: false, message: 'Invalid chunkIndex or totalChunks' });
+      }
+
+      const safeUploadId = uploadId.replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeProjectId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const chunksDir = path.join(ensureUploadsDir(), 'tmp-chunks', `${safeProjectId}_${safeUploadId}_${slot}`);
+      if (!fs.existsSync(chunksDir)) {
+        fs.mkdirSync(chunksDir, { recursive: true });
+      }
+
+      const chunkBuf = Buffer.from(data, 'base64');
+      fs.writeFileSync(path.join(chunksDir, `${String(idx).padStart(6, '0')}.part`), chunkBuf);
+
+      return res.json({
+        success: true,
+        receivedChunk: idx,
+        totalChunks: total,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  }
+);
+
+/**
+ * POST /api/projects/:id/drawing-complete
+ * Reassembles chunked Drawing and/or Cabin Design files, saves them, and auto-dispatches both to WhatsApp group.
+ */
+projectRouter.post(
+  '/:id/drawing-complete',
+  authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER'),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const project = await Project.findById(req.params.id);
+      if (!project) return res.status(404).json({ success: false, message: 'Project not found' });
+
+      const { uploadId, files } = req.body || {};
+      if (!uploadId || !Array.isArray(files) || files.length === 0) {
+        return res.status(400).json({ success: false, message: 'uploadId and files metadata are required' });
+      }
+
+      const safeUploadId = String(uploadId).replace(/[^a-zA-Z0-9_-]/g, '');
+      const safeProjectId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const activeDir = ensureUploadsDir();
+      const assembledFiles: UploadedDrawingSlotFile[] = [];
+
+      for (const fMeta of files) {
+        const slot: 'drawing' | 'cabin' = fMeta?.slot === 'cabin' ? 'cabin' : 'drawing';
+        const totalChunks = Number(fMeta?.totalChunks || 0);
+        const origName = path.basename(String(fMeta?.originalName || `${slot}.pdf`));
+        const mimeType = String(fMeta?.mimeType || 'application/pdf');
+        const chunksDir = path.join(activeDir, 'tmp-chunks', `${safeProjectId}_${safeUploadId}_${slot}`);
+
+        if (!fs.existsSync(chunksDir) || totalChunks < 1) {
+          return res.status(400).json({ success: false, message: `Missing uploaded chunks for ${slot}` });
+        }
+
+        const safeCleanName = origName.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const ext = path.extname(safeCleanName) || '.pdf';
+        const finalFilename = `${project._id}-${slot}-${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+        const finalFilePath = path.join(activeDir, finalFilename);
+
+        const writeStream = fs.createWriteStream(finalFilePath);
+        try {
+          for (let i = 0; i < totalChunks; i++) {
+            const partPath = path.join(chunksDir, `${String(i).padStart(6, '0')}.part`);
+            if (!fs.existsSync(partPath)) {
+              writeStream.close();
+              throw new Error(`Missing chunk ${i + 1}/${totalChunks} for ${origName}`);
+            }
+            const partBuf = fs.readFileSync(partPath);
+            if (!writeStream.write(partBuf)) {
+              await new Promise<void>((resolve) => writeStream.once('drain', () => resolve()));
+            }
+          }
+          await new Promise<void>((resolve, reject) => {
+            writeStream.on('finish', () => resolve());
+            writeStream.on('error', reject);
+            writeStream.end();
+          });
+        } finally {
+          try {
+            fs.rmSync(chunksDir, { recursive: true, force: true });
+          } catch {}
+        }
+
+        assembledFiles.push({
+          slot,
+          filename: finalFilename,
+          filePath: finalFilePath,
+          originalName: origName,
+          mimeType,
+        });
+      }
+
+      const result = await finalizeProjectDrawingAndCabinUpload(project, assembledFiles, req);
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  }
+);
+
 /**
  * POST /api/projects/:id/drawing
+ * Direct multipart upload supporting 1 or 2 files: 'drawing' and/or 'cabin'
  */
 projectRouter.post(
   '/:id/drawing',
@@ -3422,151 +3800,43 @@ projectRouter.post(
     try {
       const project = await Project.findById(req.params.id);
       if (!project) return res.status(404).json({ success: false, message: 'Project not found' });
-      if (!req.file) return res.status(400).json({ success: false, message: 'No file uploaded' });
 
-      project.drawingUrl = `/uploads/${req.file.filename}`;
-      try {
-        const uploadedPath = req.file.path || path.join(ensureUploadsDir(), req.file.filename);
-        if (fs.existsSync(uploadedPath)) {
-          const b64 = fs.readFileSync(uploadedPath).toString('base64');
-          project.drawingMimeType = req.file.mimetype || 'application/pdf';
-          project.drawingOriginalName = req.file.originalname || req.file.filename;
-          await mongoose.connection.collection('project_drawings').updateOne(
-            { projectId: project._id },
-            {
-              $set: {
-                projectId: project._id,
-                projectCode: project.projectId,
-                drawingUrl: project.drawingUrl,
-                drawingData: b64,
-                drawingMimeType: project.drawingMimeType,
-                drawingOriginalName: project.drawingOriginalName,
-                updatedAt: new Date(),
-              },
-            },
-            { upsert: true }
-          );
-        }
-      } catch (encodeErr: any) {
-        console.warn('[DrawingUpload] Unable to store drawing base64 in MongoDB:', encodeErr.message);
+      const filesObj = (req.files || {}) as { [fieldname: string]: Express.Multer.File[] };
+      const drawingMulter = filesObj.drawing?.[0] || req.file;
+      const cabinMulter = filesObj.cabin?.[0];
+
+      if (!drawingMulter && !cabinMulter) {
+        return res.status(400).json({ success: false, message: 'Please attach at least one Drawing or Cabin Design file.' });
       }
 
-      // Automatically set DESIGN schedule & executed dates to today
-      if (!project.stageDates) project.stageDates = new Map();
-      const currentDates = project.stageDates.get('DESIGN') || {};
-      currentDates.scheduleDate = new Date();
-      currentDates.executedDate = new Date();
-      project.stageDates.set('DESIGN', currentDates);
-
-      const prevStatus = project.projectStatus;
-      // Advance to next stage (CUSTOMER_APPROVAL) and schedule automatic Drawing & Cabin Approval odd-day reminders
-      project.projectStatus = 'CUSTOMER_APPROVAL';
-      const drawingNow = new Date();
-      project.drawingApprovalReminderCount = 1;
-      project.drawingApprovalReminderLastSentAt = drawingNow;
-      project.drawingApprovalReminderNextDueAt = new Date(drawingNow.getTime() + 2 * 24 * 60 * 60 * 1000);
-      project.drawingApprovalReminderStopped = false;
-
-      autoFillExecutedDatesForCompletedStages(project);
-      await project.save();
-
-      await logProjectActivity({
-        projectId: project._id,
-        projectCode: project.projectId,
-        type: 'DOCUMENT_UPLOAD',
-        description: `Drawing uploaded. DESIGN stage auto-completed. Status advanced from ${prevStatus} to CUSTOMER_APPROVAL.`,
-        userId: req.user?._id,
-        userName: req.user?.name,
-      });
-
-      // Automatically send Drawing and Cabin Design document to the WhatsApp Group!
-      let documentSentToGroup = false;
-      let documentSendError: string | null = null;
-      const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
-
-      await ensureProjectCustomerPopulated(project);
-      if (inviteTarget) {
-        try {
-          const customer = (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId);
-          const customerName = resolveProjectCustomerName(project, customer);
-          const caption = personalizeWhatsAppMessageForCustomer(
-            `Dear Sir/Madam,\n\nThe elevator drawing and cabin design are ready for your review and approval.\n\n*Project:* ${project.projectName} (${project.liftModel || 'Elevator'})\n*Customer:* ${customerName || project.projectName}\n*Stage:* Drawing and Cabin Design Approval\n\nKindly review and confirm your approval to proceed to the next stage.\n\nPlease note that once the cabin design is approved and the 40% production payment is received, we will proceed with production, and material delivery will take 120 days from that date.\n\nRegards,\nAlpha Elevators Team`,
-            customerName
-          );
-
-          const activeDir = ensureUploadsDir();
-          const fullFilePath = req.file.path
-            ? path.resolve(req.file.path)
-            : path.resolve(activeDir, req.file.filename);
-          const botStatus = whatsAppWebBot.getStatus();
-
-          if (botStatus.isConnected) {
-            const docRes = await whatsAppWebBot.sendDocumentToGroup(
-              inviteTarget,
-              fullFilePath,
-              req.file.originalname || req.file.filename,
-              caption
-            );
-
-            if (docRes.success) {
-              documentSentToGroup = true;
-              await WhatsAppMessageLog.create({
-                projectId: project._id,
-                groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-                messageText: `[DOCUMENT DISPATCHED]: ${req.file.originalname || req.file.filename}\n${caption}`,
-                messageType: 'document',
-                scheduledAt: new Date(),
-                attemptedAt: new Date(),
-                sentAt: new Date(),
-                providerMessageId: docRes.messageId,
-                status: 'SENT',
-                attemptCount: 1,
-                isDryRun: false,
-              });
-
-              await logProjectActivity({
-                projectId: project._id,
-                projectCode: project.projectId,
-                type: 'WHATSAPP_SENT',
-                description: `Drawing & Cabin Design document "${req.file.originalname}" sent directly to WhatsApp group via Web Bot (+${botStatus.botPhoneNumber || 'Bot'})`,
-                userId: req.user?._id,
-                userName: req.user?.name,
-              });
-              console.log(`[DrawingDispatch] Drawing document sent to WhatsApp group for ${project.projectId}`);
-            } else {
-              documentSendError = docRes.error || 'Failed to dispatch document to WhatsApp group';
-            }
-          }
-        } catch (err: any) {
-          console.error('[DrawingDispatch] Error sending document to group:', err.message);
-          documentSendError = err.message;
-        }
+      const activeDir = ensureUploadsDir();
+      const uploadedFiles: UploadedDrawingSlotFile[] = [];
+      if (drawingMulter) {
+        uploadedFiles.push({
+          slot: 'drawing',
+          filename: drawingMulter.filename,
+          filePath: drawingMulter.path ? path.resolve(drawingMulter.path) : path.resolve(activeDir, drawingMulter.filename),
+          originalName: drawingMulter.originalname || drawingMulter.filename,
+          mimeType: drawingMulter.mimetype || 'application/pdf',
+        });
+      }
+      if (cabinMulter) {
+        uploadedFiles.push({
+          slot: 'cabin',
+          filename: cabinMulter.filename,
+          filePath: cabinMulter.path ? path.resolve(cabinMulter.path) : path.resolve(activeDir, cabinMulter.filename),
+          originalName: cabinMulter.originalname || cabinMulter.filename,
+          mimeType: cabinMulter.mimetype || 'application/pdf',
+        });
       }
 
-      // Automatically send 1-to-1 WhatsApp notification to assigned BDM via WATI
-      await sendBdmApprovalNotification(
-        project,
-        req.user?._id,
-        req.user?.name,
-        'Drawing and cabin design uploaded and ready for customer sign-off.'
-      );
-
-      const responseObj = project.toObject();
-      delete responseObj.drawingData;
-
-      return res.json({
-        success: true,
-        data: responseObj,
-        documentSentToGroup,
-        documentSendError,
-        message: documentSentToGroup
-          ? 'Drawing uploaded and automatically sent to WhatsApp group!'
-          : 'Drawing uploaded successfully.',
-      });
+      const result = await finalizeProjectDrawingAndCabinUpload(project, uploadedFiles, req);
+      return res.json(result);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err.message });
     }
-  });
+  }
+);
 
 /**
  * POST /api/projects/:id/notify-bdm

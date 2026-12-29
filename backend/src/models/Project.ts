@@ -70,6 +70,9 @@ export interface IProject extends Document {
   drawingData?: string;
   drawingMimeType?: string;
   drawingOriginalName?: string;
+  cabinDesignUrl?: string;
+  cabinDesignMimeType?: string;
+  cabinDesignOriginalName?: string;
   vrlLrNumber?: string;
   trackingNumber?: string;
   transportMode?: 'VRL' | 'INDIVIDUAL_VEHICLE';
@@ -423,6 +426,15 @@ const ProjectSchema = new Schema<IProject>(
       type: String,
     },
     drawingOriginalName: {
+      type: String,
+    },
+    cabinDesignUrl: {
+      type: String,
+    },
+    cabinDesignMimeType: {
+      type: String,
+    },
+    cabinDesignOriginalName: {
       type: String,
     },
     vrlLrNumber: {

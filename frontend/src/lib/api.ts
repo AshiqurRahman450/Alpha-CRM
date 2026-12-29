@@ -1454,13 +1454,113 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ note }),
     }),
-  uploadProjectDrawing: async (id: string, file: File) => {
+  uploadProjectDrawing: async (
+    id: string,
+    fileOrFiles: File | { drawing?: File | null; cabin?: File | null },
+    onProgress?: (pct: number) => void
+  ) => {
+    const fileList: Array<{ slot: 'drawing' | 'cabin'; file: File }> = [];
+    if (fileOrFiles instanceof File) {
+      fileList.push({ slot: 'drawing', file: fileOrFiles });
+    } else {
+      if (fileOrFiles?.drawing) fileList.push({ slot: 'drawing', file: fileOrFiles.drawing });
+      if (fileOrFiles?.cabin) fileList.push({ slot: 'cabin', file: fileOrFiles.cabin });
+    }
+    if (fileList.length === 0) {
+      throw new Error('Please select at least one Drawing or Cabin Design file.');
+    }
+
+    const CHUNK_SIZE = 450 * 1024; // 450KB raw (~600KB base64 JSON) — safely under Nginx default 1MB limit
+    const DIRECT_LIMIT = 600 * 1024; // Only send direct multipart if combined payload <= 600KB
+    const totalSize = fileList.reduce((sum, item) => sum + item.file.size, 0);
+
+    const runChunkedUpload = async () => {
+      const uploadId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const totalChunksAll = fileList.reduce(
+        (sum, item) => sum + Math.max(1, Math.ceil(item.file.size / CHUNK_SIZE)),
+        0
+      );
+      let completedChunks = 0;
+
+      const arrayBufferToBase64 = (buf: ArrayBuffer): string => {
+        const bytes = new Uint8Array(buf);
+        let binary = '';
+        const step = 0x8000;
+        for (let i = 0; i < bytes.length; i += step) {
+          binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + step)));
+        }
+        return btoa(binary);
+      };
+
+      const filesMeta: Array<{
+        slot: 'drawing' | 'cabin';
+        originalName: string;
+        mimeType: string;
+        totalChunks: number;
+      }> = [];
+
+      for (const { slot, file } of fileList) {
+        const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+        for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+          const start = chunkIndex * CHUNK_SIZE;
+          const end = Math.min(file.size, start + CHUNK_SIZE);
+          const sliceBuf = await file.slice(start, end).arrayBuffer();
+          const b64 = arrayBufferToBase64(sliceBuf);
+
+          await fetchWithAuth(`/api/projects/${id}/drawing-chunk`, {
+            method: 'POST',
+            body: JSON.stringify({
+              uploadId,
+              slot,
+              chunkIndex,
+              totalChunks,
+              data: b64,
+            }),
+          });
+
+          completedChunks++;
+          if (onProgress) {
+            onProgress(Math.min(95, Math.round((completedChunks / totalChunksAll) * 95)));
+          }
+        }
+
+        filesMeta.push({
+          slot,
+          originalName: file.name,
+          mimeType: file.type || 'application/pdf',
+          totalChunks,
+        });
+      }
+
+      const res = await fetchWithAuth(`/api/projects/${id}/drawing-complete`, {
+        method: 'POST',
+        body: JSON.stringify({ uploadId, files: filesMeta }),
+      });
+      if (onProgress) onProgress(100);
+      return res;
+    };
+
+    if (totalSize > DIRECT_LIMIT) {
+      return runChunkedUpload();
+    }
+
     const formData = new FormData();
-    formData.append('drawing', file);
-    return fetchWithAuth(`/api/projects/${id}/drawing`, {
-      method: 'POST',
-      body: formData,
-    });
+    for (const { slot, file } of fileList) {
+      formData.append(slot, file);
+    }
+    try {
+      const res = await fetchWithAuth(`/api/projects/${id}/drawing`, {
+        method: 'POST',
+        body: formData,
+      });
+      if (onProgress) onProgress(100);
+      return res;
+    } catch (err: any) {
+      if (String(err?.message || '').includes('413')) {
+        return runChunkedUpload();
+      }
+      throw err;
+    }
   },
   addProjectNote: (id: string, note: string) =>
     fetchWithAuth(`/api/projects/${id}/notes`, { method: 'POST', body: JSON.stringify({ note }) }),

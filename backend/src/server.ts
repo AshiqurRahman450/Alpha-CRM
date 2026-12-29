@@ -167,10 +167,40 @@ app.get(['/uploads/:filename', '/api/uploads/:filename'], async (req: Request, r
 
     const escapedFilename = safeFilename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const fileRegex = new RegExp(`${escapedFilename}$`, 'i');
-    const prefixMatch = safeFilename.match(/^([a-f0-9]{24})-drawing-/i);
+    const prefixMatch = safeFilename.match(/^([a-f0-9]{24})-(?:drawing|cabin)-/i);
 
-    // 2. Check Project drawing stored in MongoDB
-    const projectOrConditions: any[] = [{ drawingUrl: fileRegex }];
+    // 2. Check Project drawing / cabin design stored in MongoDB
+    const perFileBackup = await Customer.db.collection('project_drawings').findOne({
+      $or: [{ fileUrl: fileRegex }, { drawingUrl: fileRegex }, { cabinDesignUrl: fileRegex }],
+    });
+    if (perFileBackup) {
+      const isCabinMatch =
+        (perFileBackup.cabinDesignUrl && fileRegex.test(perFileBackup.cabinDesignUrl)) ||
+        perFileBackup.slot === 'cabin';
+      const b64 = isCabinMatch
+        ? perFileBackup.fileData || perFileBackup.cabinDesignData
+        : perFileBackup.fileData || perFileBackup.drawingData;
+      if (b64) {
+        const buffer = Buffer.from(b64, 'base64');
+        const origName = isCabinMatch
+          ? perFileBackup.originalName || perFileBackup.cabinDesignOriginalName || safeFilename
+          : perFileBackup.originalName || perFileBackup.drawingOriginalName || safeFilename;
+        const mimeType = getMimeTypeFromFilename(
+          safeFilename,
+          perFileBackup.mimeType ||
+            (isCabinMatch ? perFileBackup.cabinDesignMimeType : perFileBackup.drawingMimeType) ||
+            'application/pdf'
+        );
+        try {
+          fs.writeFileSync(path.join(uploadDirs[0], safeFilename), buffer);
+        } catch {}
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(origName)}"`);
+        return res.send(buffer);
+      }
+    }
+
+    const projectOrConditions: any[] = [{ drawingUrl: fileRegex }, { cabinDesignUrl: fileRegex }];
     if (prefixMatch && prefixMatch[1]) {
       projectOrConditions.push({ _id: prefixMatch[1] });
     }

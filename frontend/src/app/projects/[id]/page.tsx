@@ -110,8 +110,11 @@ export default function ProjectDetailPage() {
   const [newNote, setNewNote] = useState('');
   const [addingNote, setAddingNote] = useState(false);
 
-  // Drawing Upload
+  // Drawing & Cabin Design Upload (supports 2 files + chunked upload)
   const [uploadingDrawing, setUploadingDrawing] = useState(false);
+  const [uploadProgressPct, setUploadProgressPct] = useState(0);
+  const [selectedDrawingFile, setSelectedDrawingFile] = useState<File | null>(null);
+  const [selectedCabinFile, setSelectedCabinFile] = useState<File | null>(null);
 
   // Reminder Modal
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
@@ -265,32 +268,63 @@ export default function ProjectDetailPage() {
     }
   };
 
-  const handleDrawingUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSelectDrawingOrCabinFile = (
+    slot: 'drawing' | 'cabin',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     if (!e.target.files || e.target.files.length === 0) return;
     const file = e.target.files[0];
 
     if (file.size > 50 * 1024 * 1024) {
-      toast.error('File size exceeds 50MB limit. Please upload a smaller or compressed drawing file.');
+      toast.error('File size exceeds 50MB limit. Please upload a smaller or compressed file.');
       e.target.value = '';
       return;
     }
-    
+
+    if (slot === 'drawing') {
+      setSelectedDrawingFile(file);
+    } else {
+      setSelectedCabinFile(file);
+    }
+    e.target.value = '';
+  };
+
+  const handleSubmitDrawingAndCabinUpload = async () => {
+    if (!selectedDrawingFile && !selectedCabinFile) {
+      toast.error('Please select the Elevator Drawing and/or Cabin Design file first.');
+      return;
+    }
+
     try {
       setUploadingDrawing(true);
-      const res = await api.uploadProjectDrawing(projectId, file);
+      setUploadProgressPct(5);
+      const res = await api.uploadProjectDrawing(
+        projectId,
+        {
+          drawing: selectedDrawingFile,
+          cabin: selectedCabinFile,
+        },
+        (pct) => setUploadProgressPct(pct)
+      );
       if (res && res.documentSentToGroup) {
-        toast.success('Drawing & Cabin Design uploaded and automatically sent directly into the WhatsApp group!');
+        toast.success(
+          res.documentsSentCount === 2
+            ? 'Both Drawing & Cabin Design files uploaded and automatically dispatched to the WhatsApp group with message!'
+            : res.message || 'Drawing & Cabin Design uploaded and automatically sent to the WhatsApp group!'
+        );
       } else if (res && res.documentSendError) {
-        toast.success(`Drawing uploaded! (WhatsApp note: ${res.documentSendError})`);
+        toast.success(`Files uploaded! (WhatsApp note: ${res.documentSendError})`);
       } else {
-        toast.success(res?.message || 'Drawing uploaded successfully!');
+        toast.success(res?.message || 'Files uploaded successfully!');
       }
+      setSelectedDrawingFile(null);
+      setSelectedCabinFile(null);
       await fetchProject();
     } catch (err: any) {
       toast.error(`Failed to upload drawing: ${err.message || 'Server error or network failure'}`);
     } finally {
       setUploadingDrawing(false);
-      e.target.value = '';
+      setUploadProgressPct(0);
     }
   };
 
@@ -817,73 +851,258 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
-      {/* DRAWING UPLOAD CONTAINER (Visible if passed SITE_MEASUREMENT and user is not BDM or Accountant) */}
+      {/* DRAWING & CABIN DESIGN UPLOAD CONTAINER (Visible if passed SITE_MEASUREMENT and user is not BDM or Accountant) */}
       {!isAccountant && user?.role !== 'BDM' && STAGES_ORDER.findIndex(s => s.key === project.projectStatus) >= 2 && (
-        <div className="bg-white rounded-3xl p-6 md:p-8 border border-slate-200 shadow-sm space-y-4">
-          <div className="flex items-center space-x-3 border-b border-slate-100 pb-4">
-            <div className="w-10 h-10 rounded-2xl bg-sky-100 text-sky-600 flex items-center justify-center">
-              <FileText className="w-5 h-5" />
+        <div className="bg-white rounded-3xl p-6 md:p-8 border border-slate-200 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-center space-x-3">
+              <div className="w-10 h-10 rounded-2xl bg-sky-100 text-sky-600 flex items-center justify-center shrink-0">
+                <FileText className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Drawing and Cabin Design</h3>
+                <p className="text-xs text-slate-500">
+                  Upload Drawing &amp; Cabin Design (1 or both files) — auto-dispatches both documents with approval message to the WhatsApp group
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-base font-extrabold text-slate-900">Drawing and Cabin Design</h3>
-              <p className="text-xs text-slate-500">Upload approved cabin drawings</p>
-            </div>
-          </div>
-          
-          <div className="flex flex-col md:flex-row md:items-center gap-4">
-            {project.drawingUrl ? (
-              <div className="flex-1 p-5 bg-emerald-50 border border-emerald-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3 text-emerald-800 text-sm font-bold">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                  <div>
-                    <div className="font-extrabold text-emerald-950">Drawing & Cabin Design Uploaded</div>
-                    <div className="text-xs font-medium text-emerald-700">Dispatched directly to WhatsApp Group</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <a href={resolveUploadUrl(project.drawingUrl)} target="_blank" rel="noreferrer" className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm">
+            {(project.drawingUrl || project.cabinDesignUrl) && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {project.drawingUrl && (
+                  <a
+                    href={resolveUploadUrl(project.drawingUrl)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
+                    title={project.drawingOriginalName || 'View Drawing'}
+                  >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>View Drawing</span>
                   </a>
-                  <label htmlFor="drawingUpload" className={`cursor-pointer px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm ${uploadingDrawing ? 'opacity-50 pointer-events-none' : ''}`}>
-                    <Upload className="w-3.5 h-3.5 text-slate-500" />
-                    <span>{uploadingDrawing ? 'Uploading & Sending...' : 'Upload New & Send to Group'}</span>
-                  </label>
-                  <input 
-                    type="file"
-                    id="drawingUpload"
-                    className="hidden"
-                    onChange={handleDrawingUpload}
-                    accept=".pdf,.jpg,.jpeg,.png,.dwg"
-                    disabled={uploadingDrawing}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 p-6 bg-slate-50 border-2 border-dashed border-slate-300 rounded-2xl flex flex-col items-center justify-center text-center hover:bg-slate-100 transition-colors">
-                <input 
-                  type="file"
-                  id="drawingUpload"
-                  className="hidden"
-                  onChange={handleDrawingUpload}
-                  accept=".pdf,.jpg,.jpeg,.png,.dwg"
-                  disabled={uploadingDrawing}
-                />
-                <label htmlFor="drawingUpload" className={`cursor-pointer flex flex-col items-center gap-2 ${uploadingDrawing ? 'opacity-50' : ''}`}>
-                  <div className="w-12 h-12 rounded-full bg-sky-100 flex items-center justify-center text-sky-600 mb-2">
-                    {uploadingDrawing ? (
-                      <div className="w-5 h-5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <FileText className="w-6 h-6" />
-                    )}
-                  </div>
-                  <span className="text-sm font-bold text-slate-800">
-                    {uploadingDrawing ? 'Uploading & Sending to WhatsApp Group...' : 'Click to Upload Drawing & Cabin Design'}
-                  </span>
-                  <span className="text-xs text-slate-500">Auto-sends document directly to WhatsApp Group • PDF, JPG, PNG, or DWG</span>
-                </label>
+                )}
+                {project.cabinDesignUrl && (
+                  <a
+                    href={resolveUploadUrl(project.cabinDesignUrl)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
+                    title={project.cabinDesignOriginalName || 'View Cabin Design'}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>View Cabin Design</span>
+                  </a>
+                )}
               </div>
             )}
+          </div>
+
+          {(project.drawingUrl || project.cabinDesignUrl) && (
+            <div className="p-4 bg-emerald-50/80 border border-emerald-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2.5 text-emerald-900 font-bold">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <div>
+                  <div className="font-extrabold text-emerald-950">
+                    {project.drawingUrl && project.cabinDesignUrl
+                      ? 'Both Drawing & Cabin Design Uploaded'
+                      : project.drawingUrl
+                      ? 'Elevator Drawing Uploaded'
+                      : 'Cabin Design Uploaded'}
+                  </div>
+                  <div className="text-[11px] font-medium text-emerald-700 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                    {project.drawingOriginalName && <span>Drawing: {project.drawingOriginalName}</span>}
+                    {project.cabinDesignOriginalName && <span>Cabin: {project.cabinDesignOriginalName}</span>}
+                  </div>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold text-emerald-700 bg-white/80 px-2.5 py-1 rounded-lg border border-emerald-200">
+                Select new file(s) below to re-upload &amp; resend to group
+              </span>
+            </div>
+          )}
+
+          {/* Dual File Pickers: 1. Drawing File + 2. Cabin Design File */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Slot 1: Elevator Drawing */}
+            <div
+              className={`p-5 rounded-2xl border-2 border-dashed transition-colors ${
+                selectedDrawingFile
+                  ? 'bg-sky-50/70 border-sky-400'
+                  : 'bg-slate-50 border-slate-300 hover:bg-slate-100/80'
+              }`}
+            >
+              <input
+                type="file"
+                id="drawingUpload"
+                className="hidden"
+                onChange={(e) => handleSelectDrawingOrCabinFile('drawing', e)}
+                accept=".pdf,.jpg,.jpeg,.png,.dwg"
+                disabled={uploadingDrawing}
+              />
+              <div className="flex items-start justify-between gap-2 mb-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-sky-700 bg-sky-100 px-2 py-0.5 rounded-md">
+                    File 1 • Elevator Drawing
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-1">PDF, JPG, PNG, or DWG (up to 50MB)</p>
+                </div>
+                {selectedDrawingFile && !uploadingDrawing && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDrawingFile(null)}
+                    className="text-[11px] font-bold text-rose-600 hover:text-rose-800 px-2 py-0.5 rounded-lg hover:bg-rose-50 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+
+              {selectedDrawingFile ? (
+                <div className="bg-white rounded-xl p-3 border border-sky-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-4 h-4 text-sky-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate" title={selectedDrawingFile.name}>
+                        {selectedDrawingFile.name}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {(selectedDrawingFile.size / (1024 * 1024)).toFixed(2)} MB
+                      </div>
+                    </div>
+                  </div>
+                  <label
+                    htmlFor="drawingUpload"
+                    className="text-[11px] font-bold text-sky-700 hover:underline cursor-pointer shrink-0"
+                  >
+                    Change
+                  </label>
+                </div>
+              ) : (
+                <label
+                  htmlFor="drawingUpload"
+                  className={`cursor-pointer flex flex-col items-center justify-center py-4 text-center gap-1.5 ${
+                    uploadingDrawing ? 'opacity-50 pointer-events-none' : ''
+                  }`}
+                >
+                  <Upload className="w-5 h-5 text-sky-600" />
+                  <span className="text-xs font-bold text-slate-800">Choose Elevator Drawing File</span>
+                </label>
+              )}
+            </div>
+
+            {/* Slot 2: Cabin Design */}
+            <div
+              className={`p-5 rounded-2xl border-2 border-dashed transition-colors ${
+                selectedCabinFile
+                  ? 'bg-teal-50/70 border-teal-400'
+                  : 'bg-slate-50 border-slate-300 hover:bg-slate-100/80'
+              }`}
+            >
+              <input
+                type="file"
+                id="cabinUpload"
+                className="hidden"
+                onChange={(e) => handleSelectDrawingOrCabinFile('cabin', e)}
+                accept=".pdf,.jpg,.jpeg,.png,.dwg"
+                disabled={uploadingDrawing}
+              />
+              <div className="flex items-start justify-between gap-2 mb-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-teal-700 bg-teal-100 px-2 py-0.5 rounded-md">
+                    File 2 • Cabin Design
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-1">PDF, JPG, PNG, or DWG (up to 50MB)</p>
+                </div>
+                {selectedCabinFile && !uploadingDrawing && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCabinFile(null)}
+                    className="text-[11px] font-bold text-rose-600 hover:text-rose-800 px-2 py-0.5 rounded-lg hover:bg-rose-50 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+
+              {selectedCabinFile ? (
+                <div className="bg-white rounded-xl p-3 border border-teal-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-4 h-4 text-teal-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate" title={selectedCabinFile.name}>
+                        {selectedCabinFile.name}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {(selectedCabinFile.size / (1024 * 1024)).toFixed(2)} MB
+                      </div>
+                    </div>
+                  </div>
+                  <label
+                    htmlFor="cabinUpload"
+                    className="text-[11px] font-bold text-teal-700 hover:underline cursor-pointer shrink-0"
+                  >
+                    Change
+                  </label>
+                </div>
+              ) : (
+                <label
+                  htmlFor="cabinUpload"
+                  className={`cursor-pointer flex flex-col items-center justify-center py-4 text-center gap-1.5 ${
+                    uploadingDrawing ? 'opacity-50 pointer-events-none' : ''
+                  }`}
+                >
+                  <Upload className="w-5 h-5 text-teal-600" />
+                  <span className="text-xs font-bold text-slate-800">Choose Cabin Design File</span>
+                </label>
+              )}
+            </div>
+          </div>
+
+          {/* Progress Bar + Action Button */}
+          {uploadingDrawing && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-sky-800">
+                <span>Uploading files &amp; dispatching to WhatsApp group...</span>
+                <span>{uploadProgressPct}%</span>
+              </div>
+              <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all duration-300"
+                  style={{ width: `${uploadProgressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <p className="text-[11px] text-slate-500">
+              {selectedDrawingFile && selectedCabinFile
+                ? 'Ready to upload both Drawing & Cabin Design and auto-send both documents with message to the WhatsApp group.'
+                : selectedDrawingFile || selectedCabinFile
+                ? 'You can also attach the second file, or upload the selected file now.'
+                : 'Select Drawing, Cabin Design, or both files to upload & auto-dispatch to the customer WhatsApp group.'}
+            </p>
+            <button
+              type="button"
+              disabled={uploadingDrawing || (!selectedDrawingFile && !selectedCabinFile)}
+              onClick={handleSubmitDrawingAndCabinUpload}
+              className="px-5 py-2.5 bg-gradient-to-r from-sky-600 to-emerald-600 hover:from-sky-700 hover:to-emerald-700 disabled:from-slate-300 disabled:to-slate-300 text-white rounded-xl text-xs font-extrabold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shrink-0"
+            >
+              {uploadingDrawing ? (
+                <>
+                  <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span>Uploading &amp; Sending ({uploadProgressPct}%)...</span>
+                </>
+              ) : (
+                <>
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    {selectedDrawingFile && selectedCabinFile
+                      ? 'Upload Both Files & Send to WhatsApp Group'
+                      : 'Upload & Send to WhatsApp Group'}
+                  </span>
+                </>
+              )}
+            </button>
           </div>
         </div>
       )}
