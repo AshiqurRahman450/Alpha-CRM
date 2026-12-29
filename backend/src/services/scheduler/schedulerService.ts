@@ -2402,7 +2402,8 @@ export interface ScheduledWhatsAppActionItem {
     | 'PRODUCTION_PAYMENT_REMINDER'
     | 'READINESS_PAYMENT_REMINDER'
     | 'ESCALATION_MATRIX'
-    | 'SITE_VISIT_SCHEDULE_REMINDER';
+    | 'SITE_VISIT_SCHEDULE_REMINDER'
+    | 'NEXT_SCHEDULED_UPDATE';
   reminderLabel: string;
   templateName: string;
   recipientLabel: string;
@@ -2580,6 +2581,44 @@ export function collectScheduledWhatsAppActions(
         templateName: 'SITE_VISIT_SCHEDULE_PM',
         recipientLabel: 'Self (Bot Chat)',
       });
+    }
+
+    // 7. Next Scheduled Update (explicit nextUpdateAt set on any pre-Readiness active project with a linked WhatsApp group)
+    const explicitNextUpdate = p.nextUpdateAt || p.whatsapp?.nextUpdateAt;
+    if (
+      !isPaused &&
+      hasGroup &&
+      automationOn &&
+      explicitNextUpdate &&
+      !POST_PRODUCTION_PAYMENT_STAGES.includes(p.projectStatus) &&
+      !READINESS_AND_LATER_STAGES.includes(p.projectStatus)
+    ) {
+      const nextDt = new Date(explicitNextUpdate);
+      if (!isNaN(nextDt.getTime())) {
+        const postponedDt = p.postponedUntil ? new Date(p.postponedUntil) : null;
+        const effectiveDt = postponedDt && postponedDt > nextDt ? postponedDt : nextDt;
+        const targetBucket =
+          effectiveDt <= endOfTodayIST
+            ? today
+            : effectiveDt >= startOfTomorrowIST && effectiveDt <= endOfTomorrowIST
+            ? tomorrow
+            : effectiveDt > endOfTomorrowIST && effectiveDt <= in7DaysIST
+            ? next7Days
+            : null;
+        const alreadyInSameBucket = targetBucket
+          ? targetBucket.some(
+              (item) => String(item.project._id) === String(p._id) && item.recipientLabel === 'Customer Group'
+            )
+          : false;
+        if (targetBucket && !alreadyInSameBucket) {
+          pushBucket(p, nextDt, {
+            reminderType: 'NEXT_SCHEDULED_UPDATE',
+            reminderLabel: 'Next Scheduled Update',
+            templateName: STAGE_TEMPLATE_MAP[p.projectStatus] || 'SITE_VISIT_COMPLETED',
+            recipientLabel: 'Customer Group',
+          });
+        }
+      }
     }
   }
 

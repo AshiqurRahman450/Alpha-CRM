@@ -832,51 +832,95 @@ export default function WhatsAppGroupCard({
         </div>
 
         {/* Next Scheduled Dispatch */}
-        <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-1.5">
-          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Next Scheduled Update</span>
-          <strong className="text-sky-700 text-sm block font-bold">
-            {nextUpdateAt
-              ? new Date(nextUpdateAt).toLocaleString('en-GB', {
-                  day: '2-digit',
-                  month: 'short',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: true,
-                })
-              : 'Not Scheduled'}
-          </strong>
-          {['MANUFACTURING', 'PRODUCTION_IN_PROGRESS'].includes(project.projectStatus) && (
-            <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block mt-0.5">
-              {project.productionStage === 2
-                ? 'Production Stage 2 (Accessories & Hardware)'
-                : project.productionStage === 3
-                ? 'Production Stage 3 (Door Fabrication)'
-                : project.productionStage === 4
-                ? 'Production Stage 4 (Assembly)'
-                : project.productionStage === 5
-                ? 'Production Stage 5 (Finishing)'
-                : project.productionStage === 6
-                ? 'Production Stage 6 (Final Inspection)'
-                : project.productionStage >= 7
-                ? 'All 6 Production Stages Completed'
-                : 'Production Stage 1 (Fabrication)'}
-            </span>
-          )}
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isAutomationEnabled && groupId ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
-              }`}
-            ></span>
-            <span>{isAutomationEnabled && groupId ? 'Automation Active' : 'Automation Paused'}</span>
-          </div>
-          {project.pauseReason && (
-            <span className="text-[10px] text-rose-500 block truncate" title={project.pauseReason}>
-              {project.pauseReason}
-            </span>
-          )}
-        </div>
+        {(() => {
+          const candidates: Array<{ date: Date; label: string }> = [];
+          if (nextUpdateAt) {
+            const d = new Date(nextUpdateAt);
+            if (!isNaN(d.getTime())) candidates.push({ date: d, label: 'Scheduled Update' });
+          }
+          if (
+            project?.projectStatus === 'CUSTOMER_APPROVAL' &&
+            !project?.drawingApprovalReminderStopped &&
+            project?.drawingApprovalReminderNextDueAt
+          ) {
+            const d = new Date(project.drawingApprovalReminderNextDueAt);
+            if (!isNaN(d.getTime())) candidates.push({ date: d, label: 'Drawing & Cabin Approval Reminder' });
+          }
+          if (
+            project?.projectStatus === 'ENGINEERING' &&
+            !project?.productionPaymentReminderStopped &&
+            (project?.productionPaymentReminderNextDueAt || project?.productionPaymentReminderScheduledAt)
+          ) {
+            const d = new Date(project.productionPaymentReminderNextDueAt || project.productionPaymentReminderScheduledAt);
+            if (!isNaN(d.getTime())) candidates.push({ date: d, label: 'Production Payment Reminder' });
+          }
+          if (
+            project?.projectStatus === 'QUALITY_CHECK' &&
+            !project?.readinessPaymentReminderStopped &&
+            project?.readinessPaymentReminderNextDueAt
+          ) {
+            const d = new Date(project.readinessPaymentReminderNextDueAt);
+            if (!isNaN(d.getTime())) candidates.push({ date: d, label: 'Readiness Payment Reminder' });
+          }
+          if (!project?.escalationMatrixSent && project?.escalationMatrixScheduledAt) {
+            const d = new Date(project.escalationMatrixScheduledAt);
+            if (!isNaN(d.getTime())) candidates.push({ date: d, label: 'Escalation Matrix & Project Journey' });
+          }
+          candidates.sort((a, b) => a.date.getTime() - b.date.getTime());
+          const nextEffective = candidates[0] || null;
+
+          return (
+            <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Next Scheduled Update</span>
+              <strong className="text-sky-700 text-sm block font-bold">
+                {nextEffective
+                  ? nextEffective.date.toLocaleString('en-GB', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: true,
+                    })
+                  : 'Not Scheduled'}
+              </strong>
+              {['MANUFACTURING', 'PRODUCTION_IN_PROGRESS'].includes(project.projectStatus) ? (
+                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 inline-block mt-0.5">
+                  {project.productionStage === 2
+                    ? 'Production Stage 2 (Accessories & Hardware)'
+                    : project.productionStage === 3
+                    ? 'Production Stage 3 (Door Fabrication)'
+                    : project.productionStage === 4
+                    ? 'Production Stage 4 (Assembly)'
+                    : project.productionStage === 5
+                    ? 'Production Stage 5 (Finishing)'
+                    : project.productionStage === 6
+                    ? 'Production Stage 6 (Final Inspection)'
+                    : project.productionStage >= 7
+                    ? 'All 6 Production Stages Completed'
+                    : 'Production Stage 1 (Fabrication)'}
+                </span>
+              ) : nextEffective && nextEffective.label !== 'Scheduled Update' ? (
+                <span className="text-[10px] font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200 inline-block mt-0.5">
+                  {nextEffective.label}
+                </span>
+              ) : null}
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isAutomationEnabled && groupId ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                  }`}
+                ></span>
+                <span>{isAutomationEnabled && groupId ? 'Automation Active' : 'Automation Paused'}</span>
+              </div>
+              {project.pauseReason && (
+                <span className="text-[10px] text-rose-500 block truncate" title={project.pauseReason}>
+                  {project.pauseReason}
+                </span>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* WhatsApp Group Exclusive Channel Card (Group Purpose Only) */}

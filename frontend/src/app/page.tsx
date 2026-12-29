@@ -1076,6 +1076,8 @@ export default function DashboardPage() {
                               ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                               : action.reminderType === 'SITE_VISIT_SCHEDULE_REMINDER'
                               ? 'bg-teal-50 text-teal-800 border-teal-200'
+                              : action.reminderType === 'NEXT_SCHEDULED_UPDATE'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                               : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}
                         >
@@ -1103,7 +1105,9 @@ export default function DashboardPage() {
                     </span>
                   </div>
                   <span className="text-[10.5px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
-                    Auto-Send Today
+                    {action.reminderType === 'NEXT_SCHEDULED_UPDATE' && action.nextUpdateAt
+                      ? `Scheduled: ${new Date(action.nextUpdateAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}`
+                      : 'Auto-Send Today'}
                   </span>
                 </div>
 

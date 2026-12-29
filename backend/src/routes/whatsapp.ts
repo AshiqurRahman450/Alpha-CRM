@@ -744,7 +744,7 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL
     }
 
     project.postponedUntil = newNextDate;
-    if (POST_PRODUCTION_PAYMENT_STAGES.includes(project.projectStatus)) {
+    if (!READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
       project.nextUpdateAt = newNextDate;
       if (project.whatsapp) {
         project.whatsapp.nextUpdateAt = newNextDate;
