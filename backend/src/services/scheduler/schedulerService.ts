@@ -509,6 +509,14 @@ export async function processDueWhatsAppUpdates(): Promise<{
     return { processed: 0, sent: 0, awaitingCapability: 0, skipped: 0, failed: 0, details: [] };
   }
 
+  // Never claim or lock scheduled jobs when the WhatsApp Web Bot is disconnected (unless dryRun).
+  // This prevents disconnected instances (e.g. local dev laptops or brief disconnects) from poisoning
+  // MongoDB idempotency keys and blocking the connected production VPS from auto-sending.
+  const initialBotStatus = whatsAppWebBot.getStatus();
+  if (!config.wati.dryRun && !initialBotStatus.isConnected) {
+    return { processed: 0, sent: 0, awaitingCapability: 0, skipped: 0, failed: 0, details: [] };
+  }
+
   isJobRunning = true;
   const now = new Date();
   const results: any[] = [];
@@ -780,7 +788,22 @@ export async function processDueWhatsAppUpdates(): Promise<{
       // 3. Generate Fact-Checked Message Text for this specific stage
       const messageContent = generateProjectUpdateText(project, customer, undefined, templateKey);
 
-      // 4. Atomic Job Claiming via WhatsAppMessageLog
+      // Verify bot is still connected before claiming the atomic job lock
+      const botStatus = whatsAppWebBot.getStatus();
+      if (!config.wati.dryRun && !botStatus.isConnected) {
+        console.warn(`[Scheduler] Skipping ${project.projectId} without locking idempotency key: WhatsApp Web Bot is disconnected (${botStatus.status}).`);
+        skippedCount++;
+        results.push({
+          projectId: project.projectId,
+          status: 'SKIPPED',
+          reason: 'WhatsApp Web Bot disconnected — deferred for connected instance',
+        });
+        continue;
+      }
+
+      // 4. Atomic Job Claiming via WhatsAppMessageLog (reclaims previous AWAITING_PROVIDER_CAPABILITY / FAILED / stale SENDING logs)
+      const STALE_SENDING_MS = 5 * 60 * 1000; // 5 minutes
+      const FAILED_RETRY_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes cooldown before retrying a failed send
       let messageLog: any = null;
       try {
         messageLog = await WhatsAppMessageLog.create({
@@ -797,12 +820,48 @@ export async function processDueWhatsAppUpdates(): Promise<{
         });
       } catch (err: any) {
         if (err.code === 11000) {
-          // Another instance concurrently claimed this job
-          console.log(`[Scheduler] Job collision avoided for ${project.projectId} (idempotency key: ${idempotencyKey})`);
-          skippedCount++;
-          continue;
+          const existingLog = await WhatsAppMessageLog.findOne({ idempotencyKey });
+          if (existingLog) {
+            if (['SENT', 'DELIVERED', 'READ'].includes(existingLog.status)) {
+              console.log(`[Scheduler] Stage ${currentStage} for ${project.projectId} already sent (key: ${idempotencyKey}).`);
+              skippedCount++;
+              continue;
+            }
+            const lastAttemptMs = existingLog.attemptedAt ? new Date(existingLog.attemptedAt).getTime() : 0;
+            const elapsedMs = now.getTime() - lastAttemptMs;
+            const canReclaim =
+              existingLog.status === 'AWAITING_PROVIDER_CAPABILITY' ||
+              (existingLog.status === 'FAILED' && elapsedMs >= FAILED_RETRY_COOLDOWN_MS) ||
+              (existingLog.status === 'SENDING' && elapsedMs >= STALE_SENDING_MS);
+
+            if (canReclaim) {
+              messageLog = await WhatsAppMessageLog.findOneAndUpdate(
+                { _id: existingLog._id, status: existingLog.status },
+                {
+                  $set: {
+                    groupId: groupId!,
+                    messageText: messageContent,
+                    attemptedAt: now,
+                    status: 'SENDING',
+                    lastError: undefined,
+                    isDryRun: config.wati.dryRun,
+                  },
+                  $inc: { attemptCount: 1 },
+                },
+                { new: true }
+              );
+            }
+          }
+
+          if (!messageLog) {
+            console.log(`[Scheduler] Job collision/cooldown skipped for ${project.projectId} (idempotency key: ${idempotencyKey})`);
+            skippedCount++;
+            continue;
+          }
+          console.log(`[Scheduler] Reclaimed previous non-sent job for ${project.projectId} (key: ${idempotencyKey}, attempt #${messageLog.attemptCount})`);
+        } else {
+          throw err;
         }
-        throw err;
       }
 
       // Also create WhatsAppMessage record for backward-compatibility with UI stream
@@ -824,7 +883,6 @@ export async function processDueWhatsAppUpdates(): Promise<{
 
       // 5. Dispatch directly inside group via WhatsApp Web Bot (Use Bot for group interval messages, do not use WATI)
       const inviteTarget = project.whatsapp?.inviteLink || groupId!;
-      const botStatus = whatsAppWebBot.getStatus();
 
       let anySuccess = false;
       let lastMsgId = '';
@@ -2167,6 +2225,22 @@ export function initScheduler(): void {
       }
     })
     .catch((err) => console.error('[Scheduler] Cleanup stale nextUpdateAt notice:', err.message));
+
+  // Release stale idempotency keys on previous AWAITING_PROVIDER_CAPABILITY production stage logs
+  // so overdue/upcoming Production Stage 1-6 updates auto-send cleanly when the WhatsApp Bot is connected
+  WhatsAppMessageLog.updateMany(
+    {
+      idempotencyKey: /_prod_stage_/,
+      status: 'AWAITING_PROVIDER_CAPABILITY',
+    },
+    { $unset: { idempotencyKey: '' } }
+  )
+    .then((res) => {
+      if (res.modifiedCount > 0) {
+        console.log(`[Scheduler] Released ${res.modifiedCount} stale AWAITING_PROVIDER_CAPABILITY production stage lock(s).`);
+      }
+    })
+    .catch((err) => console.error('[Scheduler] Release stale prod_stage locks notice:', err.message));
 
   // Initial check on server start
   checkScheduleDateReminders().catch((err) => console.error('[Scheduler] Initial checkScheduleDateReminders error:', err));

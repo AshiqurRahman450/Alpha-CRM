@@ -763,18 +763,62 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
       }
 
       if (updateDue === 'today') {
-        const endOfDay = new Date();
-        endOfDay.setHours(23, 59, 59, 999);
-        query.automationEnabled = true;
-        query.whatsappGroupId = { $exists: true, $ne: '' };
-        query.projectStatus = { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD', ...READINESS_AND_LATER_STAGES] };
-        andConditions.push({
-          $or: [
-            { nextUpdateAt: { $lte: endOfDay } },
-            { nextUpdateAt: { $exists: false } },
-            { nextUpdateAt: null },
-          ],
-        });
+        const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+        const now = new Date();
+        const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+        const startOfTodayIST = new Date(
+          Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS
+        );
+        const endOfDay = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000 - 1);
+        query.projectStatus = { $in: POST_PRODUCTION_PAYMENT_STAGES };
+        andConditions.push(
+          {
+            $or: [
+              { productionStage: { $in: [1, 2, 3, 4, 5, 6] } },
+              { productionStage: { $exists: false } },
+              { productionStage: null },
+            ],
+          },
+          {
+            $or: [
+              { 'whatsapp.groupId': { $exists: true, $ne: '' } },
+              { whatsappGroupId: { $exists: true, $ne: '' } },
+              { 'whatsapp.inviteLink': { $exists: true, $ne: '' } },
+            ],
+          },
+          {
+            $or: [
+              { 'whatsapp.updatesEnabled': true },
+              { automationEnabled: true },
+            ],
+          },
+          {
+            $or: [
+              { 'whatsapp.paused': false },
+              { 'whatsapp.paused': { $exists: false } },
+            ],
+          },
+          {
+            $or: [
+              { isPaused: false },
+              { isPaused: { $exists: false } },
+            ],
+          },
+          {
+            $or: [
+              { nextUpdateAt: { $lte: endOfDay } },
+              { nextUpdateAt: { $exists: false } },
+              { nextUpdateAt: null },
+            ],
+          },
+          {
+            $or: [
+              { postponedUntil: { $exists: false } },
+              { postponedUntil: null },
+              { postponedUntil: { $lte: endOfDay } },
+            ],
+          }
+        );
       }
 
       if (search && typeof search === 'string' && search.trim()) {

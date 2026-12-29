@@ -3,19 +3,74 @@ import { Customer, Project, WhatsAppMessage, WhatsAppChannel, SystemSettings } f
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getTlRegexForUser, getCustomerTlFilter, isTlUser } from '../utils/tlAuth';
 import { getOrSetApiCache } from '../utils/apiCache';
+import { POST_PRODUCTION_PAYMENT_STAGES } from '../services/scheduler/schedulerService';
 
 export const dashboardRouter = Router();
 
 dashboardRouter.use(authenticate);
 
-function getISTTodayRange(now: Date = new Date()): { startOfTodayIST: Date; endOfTodayIST: Date } {
+function getISTTodayRange(now: Date = new Date()): {
+  startOfTodayIST: Date;
+  endOfTodayIST: Date;
+  startOfTomorrowIST: Date;
+  endOfTomorrowIST: Date;
+  in7DaysIST: Date;
+} {
   const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
   const istNow = new Date(now.getTime() + IST_OFFSET_MS);
   const startOfTodayIST = new Date(
     Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS
   );
   const endOfTodayIST = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000 - 1);
-  return { startOfTodayIST, endOfTodayIST };
+  const startOfTomorrowIST = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000);
+  const endOfTomorrowIST = new Date(startOfTomorrowIST.getTime() + 24 * 60 * 60 * 1000 - 1);
+  const in7DaysIST = new Date(endOfTodayIST.getTime() + 7 * 24 * 60 * 60 * 1000);
+  return { startOfTodayIST, endOfTodayIST, startOfTomorrowIST, endOfTomorrowIST, in7DaysIST };
+}
+
+/**
+ * Shared MongoDB filter for projects eligible for automated WhatsApp Production Stage (1-6) updates.
+ * Strictly matches processDueWhatsAppUpdates() in schedulerService.ts.
+ */
+function buildScheduledWhatsAppBaseFilter(extraFilter: Record<string, any> = {}): Record<string, any> {
+  return {
+    ...extraFilter,
+    projectStatus: { $in: POST_PRODUCTION_PAYMENT_STAGES },
+    $and: [
+      {
+        $or: [
+          { productionStage: { $in: [1, 2, 3, 4, 5, 6] } },
+          { productionStage: { $exists: false } },
+          { productionStage: null },
+        ],
+      },
+      {
+        $or: [
+          { 'whatsapp.groupId': { $exists: true, $ne: '' } },
+          { whatsappGroupId: { $exists: true, $ne: '' } },
+          { 'whatsapp.inviteLink': { $exists: true, $ne: '' } },
+        ],
+      },
+      {
+        $or: [
+          { 'whatsapp.updatesEnabled': true },
+          { automationEnabled: true },
+        ],
+      },
+      {
+        $or: [
+          { 'whatsapp.paused': false },
+          { 'whatsapp.paused': { $exists: false } },
+        ],
+      },
+      {
+        $or: [
+          { isPaused: false },
+          { isPaused: { $exists: false } },
+        ],
+      },
+    ],
+  };
 }
 
 function formatDeliveredMessageRecord(m: any) {
@@ -51,17 +106,18 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
     const cacheKey = `dashboard:main:${req.user?._id || 'anon'}:${req.user?.role || ''}`;
     const payload = await getOrSetApiCache(cacheKey, 20 * 1000, async () => {
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-    const { startOfTodayIST, endOfTodayIST } = getISTTodayRange(now);
-
-    const startOfTomorrow = new Date(startOfToday);
-    startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
-    const endOfTomorrow = new Date(endOfToday);
-    endOfTomorrow.setDate(endOfTomorrow.getDate() + 1);
-
-    const in7Days = new Date(endOfToday);
-    in7Days.setDate(in7Days.getDate() + 7);
+    const {
+      startOfTodayIST,
+      endOfTodayIST,
+      startOfTomorrowIST,
+      endOfTomorrowIST,
+      in7DaysIST,
+    } = getISTTodayRange(now);
+    const startOfToday = startOfTodayIST;
+    const endOfToday = endOfTodayIST;
+    const startOfTomorrow = startOfTomorrowIST;
+    const endOfTomorrow = endOfTomorrowIST;
+    const in7Days = in7DaysIST;
 
     const isBDM = req.user?.role === 'BDM';
     const isLogisticsTL = isTlUser(req.user);
@@ -162,31 +218,19 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
         .limit(25)
         .lean(),
       Project.find({
-        automationEnabled: true,
-        whatsappGroupId: { $exists: true, $ne: '' },
-        projectStatus: {
-          $nin: [
-            'COMPLETED',
-            'CANCELLED',
-            'ON_HOLD',
-            'QUALITY_CHECK',
-            'DISPATCH',
-            'MATERIAL_DISPATCHED',
-            'MATERIAL_IN_TRANSIT',
-            'DELIVERY',
-            'MATERIAL_DELIVERY',
-            'INSTALLATION',
-            'INSTALLATION_DONE_PAYMENT_PENDING',
-            'TESTING',
-          ],
-        },
-        $or: [
-          { nextUpdateAt: { $lte: in7Days } },
-          { nextUpdateAt: { $exists: false } },
-          { nextUpdateAt: null },
+        ...buildScheduledWhatsAppBaseFilter(),
+        $and: [
+          ...(buildScheduledWhatsAppBaseFilter().$and as any[]),
+          {
+            $or: [
+              { nextUpdateAt: { $lte: in7Days } },
+              { nextUpdateAt: { $exists: false } },
+              { nextUpdateAt: null },
+            ],
+          },
         ],
       })
-        .select('projectId projectName projectStatus customerId whatsappGroupId nextUpdateAt postponedUntil advancePercentage')
+        .select('projectId projectName projectStatus customerId whatsappGroupId whatsapp.inviteLink whatsapp.groupId nextUpdateAt postponedUntil advancePercentage productionStage')
         .populate('customerId', 'fullName phoneNumber whatsappOptIn')
         .lean(),
       WhatsAppMessage.find()
@@ -444,17 +488,18 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
   try {
     const { type, stage } = req.query;
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-    const { startOfTodayIST, endOfTodayIST } = getISTTodayRange(now);
-
-    const startOfTomorrow = new Date(startOfToday);
-    startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
-    const endOfTomorrow = new Date(endOfToday);
-    endOfTomorrow.setDate(endOfTomorrow.getDate() + 1);
-
-    const in7Days = new Date(endOfToday);
-    in7Days.setDate(in7Days.getDate() + 7);
+    const {
+      startOfTodayIST,
+      endOfTodayIST,
+      startOfTomorrowIST,
+      endOfTomorrowIST,
+      in7DaysIST,
+    } = getISTTodayRange(now);
+    const startOfToday = startOfTodayIST;
+    const endOfToday = endOfTodayIST;
+    const startOfTomorrow = startOfTomorrowIST;
+    const endOfTomorrow = endOfTomorrowIST;
+    const in7Days = in7DaysIST;
 
     const isBDM = req.user?.role === 'BDM';
     const isLogisticsTL = isTlUser(req.user);
@@ -667,30 +712,14 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
       case 'updatesDueToday':
       case 'upcoming_today': {
         title = "WhatsApp Updates Due Today";
-        subtitle = "Active projects scheduled for automated or manual WhatsApp group dispatch today";
+        subtitle = "Active Production projects scheduled for automated WhatsApp group dispatch today";
         itemType = 'project';
+        const baseFilter = buildScheduledWhatsAppBaseFilter(bdmFilter);
         const projects = await findCardProjects(
           {
-            ...bdmFilter,
-            automationEnabled: true,
-            whatsappGroupId: { $exists: true, $ne: '' },
-            projectStatus: {
-              $nin: [
-                'COMPLETED',
-                'CANCELLED',
-                'ON_HOLD',
-                'QUALITY_CHECK',
-                'DISPATCH',
-                'MATERIAL_DISPATCHED',
-                'MATERIAL_IN_TRANSIT',
-                'DELIVERY',
-                'MATERIAL_DELIVERY',
-                'INSTALLATION',
-                'INSTALLATION_DONE_PAYMENT_PENDING',
-                'TESTING',
-              ],
-            },
+            ...baseFilter,
             $and: [
+              ...(baseFilter.$and as any[]),
               {
                 $or: [
                   { nextUpdateAt: { $lte: endOfToday } },
@@ -715,29 +744,12 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
 
       case 'upcoming_tomorrow': {
         title = "WhatsApp Updates Due Tomorrow";
-        subtitle = "Projects scheduled for customer WhatsApp group dispatch in next 24 hours";
+        subtitle = "Production projects scheduled for customer WhatsApp group dispatch in next 24 hours";
         itemType = 'project';
+        const baseFilter = buildScheduledWhatsAppBaseFilter(bdmFilter);
         const projects = await findCardProjects(
           {
-            ...bdmFilter,
-            automationEnabled: true,
-            whatsappGroupId: { $exists: true, $ne: '' },
-            projectStatus: {
-              $nin: [
-                'COMPLETED',
-                'CANCELLED',
-                'ON_HOLD',
-                'QUALITY_CHECK',
-                'DISPATCH',
-                'MATERIAL_DISPATCHED',
-                'MATERIAL_IN_TRANSIT',
-                'DELIVERY',
-                'MATERIAL_DELIVERY',
-                'INSTALLATION',
-                'INSTALLATION_DONE_PAYMENT_PENDING',
-                'TESTING',
-              ],
-            },
+            ...baseFilter,
             nextUpdateAt: { $gte: startOfTomorrow, $lte: endOfTomorrow },
           },
           { nextUpdateAt: 1 }
@@ -748,29 +760,12 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
 
       case 'upcoming_next_7_days': {
         title = "WhatsApp Updates Due Next 7 Days";
-        subtitle = "Projects scheduled for customer WhatsApp group dispatch over the upcoming week";
+        subtitle = "Production projects scheduled for customer WhatsApp group dispatch over the upcoming week";
         itemType = 'project';
+        const baseFilter = buildScheduledWhatsAppBaseFilter(bdmFilter);
         const projects = await findCardProjects(
           {
-            ...bdmFilter,
-            automationEnabled: true,
-            whatsappGroupId: { $exists: true, $ne: '' },
-            projectStatus: {
-              $nin: [
-                'COMPLETED',
-                'CANCELLED',
-                'ON_HOLD',
-                'QUALITY_CHECK',
-                'DISPATCH',
-                'MATERIAL_DISPATCHED',
-                'MATERIAL_IN_TRANSIT',
-                'DELIVERY',
-                'MATERIAL_DELIVERY',
-                'INSTALLATION',
-                'INSTALLATION_DONE_PAYMENT_PENDING',
-                'TESTING',
-              ],
-            },
+            ...baseFilter,
             nextUpdateAt: { $gt: endOfTomorrow, $lte: in7Days },
           },
           { nextUpdateAt: 1 }
