@@ -28,6 +28,7 @@ import {
   STAGE_TEMPLATE_MAP,
   POST_PRODUCTION_PAYMENT_STAGES,
   READINESS_AND_LATER_STAGES,
+  collectScheduledWhatsAppActions,
   handleDrawingAndCabinApprovedWorkflow,
   handleSixStageProductionCompletedWorkflow,
 } from '../services/scheduler/schedulerService';
@@ -763,62 +764,7 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
       }
 
       if (updateDue === 'today') {
-        const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-        const now = new Date();
-        const istNow = new Date(now.getTime() + IST_OFFSET_MS);
-        const startOfTodayIST = new Date(
-          Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS
-        );
-        const endOfDay = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000 - 1);
-        query.projectStatus = { $in: POST_PRODUCTION_PAYMENT_STAGES };
-        andConditions.push(
-          {
-            $or: [
-              { productionStage: { $in: [1, 2, 3, 4, 5, 6] } },
-              { productionStage: { $exists: false } },
-              { productionStage: null },
-            ],
-          },
-          {
-            $or: [
-              { 'whatsapp.groupId': { $exists: true, $ne: '' } },
-              { whatsappGroupId: { $exists: true, $ne: '' } },
-              { 'whatsapp.inviteLink': { $exists: true, $ne: '' } },
-            ],
-          },
-          {
-            $or: [
-              { 'whatsapp.updatesEnabled': true },
-              { automationEnabled: true },
-            ],
-          },
-          {
-            $or: [
-              { 'whatsapp.paused': false },
-              { 'whatsapp.paused': { $exists: false } },
-            ],
-          },
-          {
-            $or: [
-              { isPaused: false },
-              { isPaused: { $exists: false } },
-            ],
-          },
-          {
-            $or: [
-              { nextUpdateAt: { $lte: endOfDay } },
-              { nextUpdateAt: { $exists: false } },
-              { nextUpdateAt: null },
-            ],
-          },
-          {
-            $or: [
-              { postponedUntil: { $exists: false } },
-              { postponedUntil: null },
-              { postponedUntil: { $lte: endOfDay } },
-            ],
-          }
-        );
+        query.projectStatus = { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] };
       }
 
       if (search && typeof search === 'string' && search.trim()) {
@@ -988,6 +934,28 @@ projectRouter.get('/', async (req: AuthRequest, res: Response) => {
 
       for (const p of projects) {
         autoFillExecutedDatesForCompletedStages(p);
+      }
+
+      if (updateDue === 'today') {
+        const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+        const now = new Date();
+        const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+        const startOfTodayIST = new Date(
+          Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST_OFFSET_MS
+        );
+        const endOfTodayIST = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000 - 1);
+        const startOfTomorrowIST = new Date(startOfTodayIST.getTime() + 24 * 60 * 60 * 1000);
+        const endOfTomorrowIST = new Date(startOfTomorrowIST.getTime() + 24 * 60 * 60 * 1000 - 1);
+        const in7DaysIST = new Date(endOfTodayIST.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const scheduled = collectScheduledWhatsAppActions(projects, {
+          startOfTodayIST,
+          endOfTodayIST,
+          startOfTomorrowIST,
+          endOfTomorrowIST,
+          in7DaysIST,
+        });
+        const dueIdSet = new Set(scheduled.today.map((item) => String(item.project._id)));
+        projects = projects.filter((p: any) => dueIdSet.has(String(p._id)));
       }
 
       return projects;
@@ -2473,6 +2441,11 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       project.paymentStatus = 'PENDING';
     }
 
+    if (project.projectStatus !== 'CUSTOMER_APPROVAL') {
+      project.drawingApprovalReminderStopped = true;
+      project.drawingApprovalReminderNextDueAt = undefined;
+    }
+
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
     if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
       project.nextUpdateAt = undefined;
@@ -2751,6 +2724,19 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
     const isEligibleForProductionStageMessages =
       POST_PRODUCTION_PAYMENT_STAGES.includes(effectiveStatus) &&
       !READINESS_AND_LATER_STAGES.includes(effectiveStatus);
+
+    if (effectiveStatus === 'CUSTOMER_APPROVAL') {
+      if (!project.drawingApprovalReminderNextDueAt) {
+        const nowTs = new Date();
+        project.drawingApprovalReminderCount = project.drawingApprovalReminderCount || 1;
+        project.drawingApprovalReminderLastSentAt = nowTs;
+        project.drawingApprovalReminderNextDueAt = new Date(nowTs.getTime() + 2 * 24 * 60 * 60 * 1000);
+        project.drawingApprovalReminderStopped = false;
+      }
+    } else {
+      project.drawingApprovalReminderStopped = true;
+      project.drawingApprovalReminderNextDueAt = undefined;
+    }
 
     if (isAfterProductionPayment) {
       // Stop production payment reminders once in manufacturing, readiness payment, or beyond
@@ -3166,6 +3152,11 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
       }
     }
 
+    if (project.projectStatus !== 'CUSTOMER_APPROVAL') {
+      project.drawingApprovalReminderStopped = true;
+      project.drawingApprovalReminderNextDueAt = undefined;
+    }
+
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
     if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
       project.nextUpdateAt = undefined;
@@ -3318,6 +3309,11 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
       project.projectStatus = 'SITE_MEASUREMENT';
     }
 
+    if (project.projectStatus !== 'CUSTOMER_APPROVAL') {
+      project.drawingApprovalReminderStopped = true;
+      project.drawingApprovalReminderNextDueAt = undefined;
+    }
+
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
     if (READINESS_AND_LATER_STAGES.includes(project.projectStatus)) {
       project.nextUpdateAt = undefined;
@@ -3442,8 +3438,13 @@ projectRouter.post(
       project.stageDates.set('DESIGN', currentDates);
 
       const prevStatus = project.projectStatus;
-      // Advance to next stage (CUSTOMER_APPROVAL)
+      // Advance to next stage (CUSTOMER_APPROVAL) and schedule automatic Drawing & Cabin Approval odd-day reminders
       project.projectStatus = 'CUSTOMER_APPROVAL';
+      const drawingNow = new Date();
+      project.drawingApprovalReminderCount = 1;
+      project.drawingApprovalReminderLastSentAt = drawingNow;
+      project.drawingApprovalReminderNextDueAt = new Date(drawingNow.getTime() + 2 * 24 * 60 * 60 * 1000);
+      project.drawingApprovalReminderStopped = false;
 
       autoFillExecutedDatesForCompletedStages(project);
       await project.save();

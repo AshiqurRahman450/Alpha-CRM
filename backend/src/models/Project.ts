@@ -103,6 +103,10 @@ export interface IProject extends Document {
   escalationMatrixSentAt?: Date;
   productionTimelineDays?: number; // Days from production payment to material delivery
   materialDeliveryTime?: string; // Exact "Time of Material Delivery" text from Quotation Page 5
+  drawingApprovalReminderCount?: number; // 1 = Initial drawing sent, 2 = Day 3 reminder, 3 = Day 5...
+  drawingApprovalReminderNextDueAt?: Date;
+  drawingApprovalReminderLastSentAt?: Date;
+  drawingApprovalReminderStopped?: boolean;
   productionPaymentReminderScheduledAt?: Date; // Scheduled 2 days after Drawing and cabin Approved
   productionPaymentReminderSent?: boolean;
   productionPaymentReminderSentAt?: Date;
@@ -554,6 +558,10 @@ const ProjectSchema = new Schema<IProject>(
     escalationMatrixSentAt: { type: Date },
     productionTimelineDays: { type: Number, default: 60 },
     materialDeliveryTime: { type: String, trim: true },
+    drawingApprovalReminderCount: { type: Number, default: 0 },
+    drawingApprovalReminderNextDueAt: { type: Date },
+    drawingApprovalReminderLastSentAt: { type: Date },
+    drawingApprovalReminderStopped: { type: Boolean, default: false },
     productionPaymentReminderScheduledAt: { type: Date },
     productionPaymentReminderSent: { type: Boolean, default: false },
     productionPaymentReminderSentAt: { type: Date },

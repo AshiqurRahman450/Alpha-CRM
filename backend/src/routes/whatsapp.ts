@@ -743,10 +743,25 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL
       );
     }
 
-    project.nextUpdateAt = newNextDate;
     project.postponedUntil = newNextDate;
-    if (project.whatsapp) {
-      project.whatsapp.nextUpdateAt = newNextDate;
+    if (POST_PRODUCTION_PAYMENT_STAGES.includes(project.projectStatus)) {
+      project.nextUpdateAt = newNextDate;
+      if (project.whatsapp) {
+        project.whatsapp.nextUpdateAt = newNextDate;
+      }
+    }
+    if (project.projectStatus === 'CUSTOMER_APPROVAL' && project.drawingApprovalReminderNextDueAt && !project.drawingApprovalReminderStopped) {
+      project.drawingApprovalReminderNextDueAt = newNextDate;
+    }
+    if (project.productionPaymentReminderNextDueAt && !project.productionPaymentReminderStopped) {
+      project.productionPaymentReminderNextDueAt = newNextDate;
+      project.productionPaymentReminderScheduledAt = newNextDate;
+    }
+    if (project.projectStatus === 'QUALITY_CHECK' && project.readinessPaymentReminderNextDueAt && !project.readinessPaymentReminderStopped) {
+      project.readinessPaymentReminderNextDueAt = newNextDate;
+    }
+    if (project.escalationMatrixScheduledAt && !project.escalationMatrixSent) {
+      project.escalationMatrixScheduledAt = newNextDate;
     }
     await project.save();
 

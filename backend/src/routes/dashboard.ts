@@ -3,7 +3,7 @@ import { Customer, Project, WhatsAppMessage, WhatsAppChannel, SystemSettings } f
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { getTlRegexForUser, getCustomerTlFilter, isTlUser } from '../utils/tlAuth';
 import { getOrSetApiCache } from '../utils/apiCache';
-import { POST_PRODUCTION_PAYMENT_STAGES } from '../services/scheduler/schedulerService';
+import { POST_PRODUCTION_PAYMENT_STAGES, collectScheduledWhatsAppActions } from '../services/scheduler/schedulerService';
 
 export const dashboardRouter = Router();
 
@@ -29,49 +29,10 @@ function getISTTodayRange(now: Date = new Date()): {
 }
 
 /**
- * Shared MongoDB filter for projects eligible for automated WhatsApp Production Stage (1-6) updates.
- * Strictly matches processDueWhatsAppUpdates() in schedulerService.ts.
+ * Projection fields needed by collectScheduledWhatsAppActions() to compute ALL 6 automated WhatsApp reminders.
  */
-function buildScheduledWhatsAppBaseFilter(extraFilter: Record<string, any> = {}): Record<string, any> {
-  return {
-    ...extraFilter,
-    projectStatus: { $in: POST_PRODUCTION_PAYMENT_STAGES },
-    $and: [
-      {
-        $or: [
-          { productionStage: { $in: [1, 2, 3, 4, 5, 6] } },
-          { productionStage: { $exists: false } },
-          { productionStage: null },
-        ],
-      },
-      {
-        $or: [
-          { 'whatsapp.groupId': { $exists: true, $ne: '' } },
-          { whatsappGroupId: { $exists: true, $ne: '' } },
-          { 'whatsapp.inviteLink': { $exists: true, $ne: '' } },
-        ],
-      },
-      {
-        $or: [
-          { 'whatsapp.updatesEnabled': true },
-          { automationEnabled: true },
-        ],
-      },
-      {
-        $or: [
-          { 'whatsapp.paused': false },
-          { 'whatsapp.paused': { $exists: false } },
-        ],
-      },
-      {
-        $or: [
-          { isPaused: false },
-          { isPaused: { $exists: false } },
-        ],
-      },
-    ],
-  };
-}
+const SCHEDULED_REMINDER_PROJECT_SELECT =
+  'projectId projectName projectStatus paymentStatus orderValue liftBaseAmount liftDiscountAmount shaftBaseAmount shaftDiscountAmount gstRate advanceAmount totalPaid balanceAmount liftModel siteAddress googleMapsLink customerId whatsappGroupId whatsappGroupName whatsapp.groupId whatsapp.groupName whatsapp.inviteLink whatsapp.updatesEnabled whatsapp.paused whatsapp.nextUpdateAt automationEnabled isPaused pauseReason nextUpdateAt postponedUntil advancePercentage productionStage stageDates drawingApprovalReminderNextDueAt drawingApprovalReminderStopped productionPaymentReminderNextDueAt productionPaymentReminderScheduledAt productionPaymentReminderStopped readinessPaymentReminderNextDueAt readinessPaymentReminderStopped escalationMatrixScheduledAt escalationMatrixSent createdAt';
 
 function formatDeliveredMessageRecord(m: any) {
   const proj = m.projectId && typeof m.projectId === 'object' ? m.projectId : null;
@@ -218,19 +179,9 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
         .limit(25)
         .lean(),
       Project.find({
-        ...buildScheduledWhatsAppBaseFilter(),
-        $and: [
-          ...(buildScheduledWhatsAppBaseFilter().$and as any[]),
-          {
-            $or: [
-              { nextUpdateAt: { $lte: in7Days } },
-              { nextUpdateAt: { $exists: false } },
-              { nextUpdateAt: null },
-            ],
-          },
-        ],
+        projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] },
       })
-        .select('projectId projectName projectStatus customerId whatsappGroupId whatsapp.inviteLink whatsapp.groupId nextUpdateAt postponedUntil advancePercentage productionStage')
+        .select(SCHEDULED_REMINDER_PROJECT_SELECT)
         .populate('customerId', 'fullName phoneNumber whatsappOptIn')
         .lean(),
       WhatsAppMessage.find()
@@ -336,28 +287,16 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
       }
     }
 
-    const updatesDueTodayProjects: any[] = [];
-    const updatesTomorrowProjects: any[] = [];
-    const updatesNext7DaysProjects: any[] = [];
-
-    for (const p of upcomingAutomationProjects) {
-      const nextDt = p.nextUpdateAt ? new Date(p.nextUpdateAt) : null;
-      const postponedDt = p.postponedUntil ? new Date(p.postponedUntil) : null;
-      const effectiveDt =
-        postponedDt && (!nextDt || postponedDt > nextDt)
-          ? postponedDt
-          : nextDt;
-
-      if (!effectiveDt) {
-        updatesDueTodayProjects.push(p);
-      } else if (effectiveDt <= endOfToday) {
-        updatesDueTodayProjects.push(p);
-      } else if (effectiveDt >= startOfTomorrow && effectiveDt <= endOfTomorrow) {
-        updatesTomorrowProjects.push(p);
-      } else if (effectiveDt > endOfTomorrow && effectiveDt <= in7Days) {
-        updatesNext7DaysProjects.push(p);
-      }
-    }
+    const scheduledReminders = collectScheduledWhatsAppActions(upcomingAutomationProjects, {
+      startOfTodayIST,
+      endOfTodayIST,
+      startOfTomorrowIST,
+      endOfTomorrowIST,
+      in7DaysIST,
+    });
+    const updatesDueTodayItems = scheduledReminders.today;
+    const updatesTomorrowItems = scheduledReminders.tomorrow;
+    const updatesNext7DaysItems = scheduledReminders.next7Days;
 
     const todayDeliveredMessages = todayDeliveredMessagesRaw.map(formatDeliveredMessageRecord);
 
@@ -374,7 +313,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
           projectsReadyForDelivery: readyForDeliveryCount,
           installationOngoing: installationOngoingCount,
           handoverCount,
-          whatsappUpdatesDueToday: updatesDueTodayProjects.length,
+          whatsappUpdatesDueToday: updatesDueTodayItems.length,
           whatsappMessagesDeliveredToday: todayDeliveredMessages.length,
           whatsappMessagesSent: messagesSentCount,
           whatsappMessagesFailed: messagesFailedCount,
@@ -417,35 +356,45 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
           paymentStatus: p.paymentStatus,
           paymentRequest: p.paymentRequest,
         })),
-        todayActions: updatesDueTodayProjects.map((p) => ({
-          _id: p._id,
-          projectId: p.projectId,
-          projectName: p.projectName,
-          projectStatus: p.projectStatus,
-          customerName: (p.customerId as any)?.fullName || 'Customer',
-          customerPhone: (p.customerId as any)?.phoneNumber,
-          whatsappGroupId: p.whatsappGroupId,
-          whatsappOptIn: (p.customerId as any)?.whatsappOptIn,
-          nextUpdateAt: p.nextUpdateAt,
-          advancePercentage: p.advancePercentage,
-        })),
+        todayActions: updatesDueTodayItems.map((item) => {
+          const p = item.project;
+          return {
+            _id: p._id,
+            projectId: p.projectId,
+            projectName: p.projectName,
+            projectStatus: p.projectStatus,
+            customerName: (p.customerId as any)?.fullName || 'Customer',
+            customerPhone: (p.customerId as any)?.phoneNumber,
+            whatsappGroupId: p.whatsapp?.groupName || p.whatsappGroupName || p.whatsapp?.inviteLink || p.whatsappGroupId,
+            whatsappOptIn: (p.customerId as any)?.whatsappOptIn,
+            nextUpdateAt: item.scheduledAt,
+            advancePercentage: p.advancePercentage,
+            reminderType: item.reminderType,
+            reminderLabel: item.reminderLabel,
+            templateName: item.templateName,
+            recipientLabel: item.recipientLabel,
+            autoSend: true,
+          };
+        }),
         upcomingSummary: {
-          todayCount: updatesDueTodayProjects.length,
-          tomorrowCount: updatesTomorrowProjects.length,
-          next7DaysCount: updatesNext7DaysProjects.length,
-          tomorrowList: updatesTomorrowProjects.map((p) => ({
-            id: p._id,
-            projectId: p.projectId,
-            projectName: p.projectName,
-            stage: p.projectStatus,
-            date: p.nextUpdateAt,
+          todayCount: updatesDueTodayItems.length,
+          tomorrowCount: updatesTomorrowItems.length,
+          next7DaysCount: updatesNext7DaysItems.length,
+          tomorrowList: updatesTomorrowItems.map((item) => ({
+            id: item.project._id,
+            projectId: item.project.projectId,
+            projectName: item.project.projectName,
+            stage: item.project.projectStatus,
+            reminderLabel: item.reminderLabel,
+            date: item.scheduledAt,
           })),
-          next7DaysList: updatesNext7DaysProjects.map((p) => ({
-            id: p._id,
-            projectId: p.projectId,
-            projectName: p.projectName,
-            stage: p.projectStatus,
-            date: p.nextUpdateAt,
+          next7DaysList: updatesNext7DaysItems.map((item) => ({
+            id: item.project._id,
+            projectId: item.project.projectId,
+            projectName: item.project.projectName,
+            stage: item.project.projectStatus,
+            reminderLabel: item.reminderLabel,
+            date: item.scheduledAt,
           })),
         },
         statusDistribution,
@@ -712,65 +661,88 @@ dashboardRouter.get('/card-items', async (req: AuthRequest, res: Response) => {
       case 'updatesDueToday':
       case 'upcoming_today': {
         title = "WhatsApp Updates Due Today";
-        subtitle = "Active Production projects scheduled for automated WhatsApp group dispatch today";
+        subtitle = "All automated WhatsApp updates & reminders scheduled to send automatically today";
         itemType = 'project';
-        const baseFilter = buildScheduledWhatsAppBaseFilter(bdmFilter);
-        const projects = await findCardProjects(
-          {
-            ...baseFilter,
-            $and: [
-              ...(baseFilter.$and as any[]),
-              {
-                $or: [
-                  { nextUpdateAt: { $lte: endOfToday } },
-                  { nextUpdateAt: { $exists: false } },
-                  { nextUpdateAt: null },
-                ],
-              },
-              {
-                $or: [
-                  { postponedUntil: { $exists: false } },
-                  { postponedUntil: null },
-                  { postponedUntil: { $lte: endOfToday } },
-                ],
-              },
-            ],
-          },
-          { nextUpdateAt: 1 }
-        );
-        items = projects.map(formatProject);
+        const activeProjects = await Project.find({
+          ...bdmFilter,
+          projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] },
+        })
+          .select(SCHEDULED_REMINDER_PROJECT_SELECT)
+          .populate('customerId', 'fullName phoneNumber whatsappNumber email googleMapsLink whatsappOptIn')
+          .lean();
+        const scheduled = collectScheduledWhatsAppActions(activeProjects, {
+          startOfTodayIST,
+          endOfTodayIST,
+          startOfTomorrowIST,
+          endOfTomorrowIST,
+          in7DaysIST,
+        });
+        items = scheduled.today.map((item) => ({
+          ...formatProject(item.project),
+          nextUpdateAt: item.scheduledAt,
+          reminderType: item.reminderType,
+          reminderLabel: item.reminderLabel,
+          templateName: item.templateName,
+          recipientLabel: item.recipientLabel,
+        }));
         break;
       }
 
       case 'upcoming_tomorrow': {
         title = "WhatsApp Updates Due Tomorrow";
-        subtitle = "Production projects scheduled for customer WhatsApp group dispatch in next 24 hours";
+        subtitle = "All automated WhatsApp updates & reminders scheduled for tomorrow (IST)";
         itemType = 'project';
-        const baseFilter = buildScheduledWhatsAppBaseFilter(bdmFilter);
-        const projects = await findCardProjects(
-          {
-            ...baseFilter,
-            nextUpdateAt: { $gte: startOfTomorrow, $lte: endOfTomorrow },
-          },
-          { nextUpdateAt: 1 }
-        );
-        items = projects.map(formatProject);
+        const activeProjects = await Project.find({
+          ...bdmFilter,
+          projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] },
+        })
+          .select(SCHEDULED_REMINDER_PROJECT_SELECT)
+          .populate('customerId', 'fullName phoneNumber whatsappNumber email googleMapsLink whatsappOptIn')
+          .lean();
+        const scheduled = collectScheduledWhatsAppActions(activeProjects, {
+          startOfTodayIST,
+          endOfTodayIST,
+          startOfTomorrowIST,
+          endOfTomorrowIST,
+          in7DaysIST,
+        });
+        items = scheduled.tomorrow.map((item) => ({
+          ...formatProject(item.project),
+          nextUpdateAt: item.scheduledAt,
+          reminderType: item.reminderType,
+          reminderLabel: item.reminderLabel,
+          templateName: item.templateName,
+          recipientLabel: item.recipientLabel,
+        }));
         break;
       }
 
       case 'upcoming_next_7_days': {
         title = "WhatsApp Updates Due Next 7 Days";
-        subtitle = "Production projects scheduled for customer WhatsApp group dispatch over the upcoming week";
+        subtitle = "All automated WhatsApp updates & reminders scheduled over the next 7 days (IST)";
         itemType = 'project';
-        const baseFilter = buildScheduledWhatsAppBaseFilter(bdmFilter);
-        const projects = await findCardProjects(
-          {
-            ...baseFilter,
-            nextUpdateAt: { $gt: endOfTomorrow, $lte: in7Days },
-          },
-          { nextUpdateAt: 1 }
-        );
-        items = projects.map(formatProject);
+        const activeProjects = await Project.find({
+          ...bdmFilter,
+          projectStatus: { $nin: ['COMPLETED', 'CANCELLED', 'ON_HOLD'] },
+        })
+          .select(SCHEDULED_REMINDER_PROJECT_SELECT)
+          .populate('customerId', 'fullName phoneNumber whatsappNumber email googleMapsLink whatsappOptIn')
+          .lean();
+        const scheduled = collectScheduledWhatsAppActions(activeProjects, {
+          startOfTodayIST,
+          endOfTodayIST,
+          startOfTomorrowIST,
+          endOfTomorrowIST,
+          in7DaysIST,
+        });
+        items = scheduled.next7Days.map((item) => ({
+          ...formatProject(item.project),
+          nextUpdateAt: item.scheduledAt,
+          reminderType: item.reminderType,
+          reminderLabel: item.reminderLabel,
+          templateName: item.templateName,
+          recipientLabel: item.recipientLabel,
+        }));
         break;
       }
 

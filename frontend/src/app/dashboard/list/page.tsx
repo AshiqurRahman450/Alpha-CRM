@@ -735,11 +735,11 @@ function DashboardListContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredItems.map((p: any) => {
+                {filteredItems.map((p: any, idx: number) => {
                   const isRequested = p.paymentRequest?.status === 'REQUESTED';
                   const isAccountant = currentUser?.role === 'ACCOUNTANT';
                   return (
-                    <tr key={p._id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={`${p._id}_${p.reminderType || idx}`} className="hover:bg-slate-50/70 transition-colors">
                       {/* Project Code & Name */}
                       <td className="py-3 px-4">
                         <Link
@@ -778,6 +778,11 @@ function DashboardListContent() {
                         <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-sky-50 text-sky-800 border border-sky-200 inline-block">
                           {formatProjectStatus(p.projectStatus)}
                         </span>
+                        {p.reminderLabel && (
+                          <span className="mt-1 block w-fit px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            {p.reminderLabel}
+                          </span>
+                        )}
                       </td>
 
                       {/* Financials */}

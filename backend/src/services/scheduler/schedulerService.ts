@@ -171,7 +171,7 @@ Alpha Elevators Team`,
 
   DRAWING_CABIN_APPROVAL_REMINDER: `Dear Sir/Madam,
 
-This is a gentle reminder to kindly review and approves the elevator drawing and cabin design shared with you, so that we can proceed with the next stage without delay.
+This is a gentle reminder to kindly review and approve the elevator drawing and cabin design shared with you, so that we can proceed with the next stage without delay.
 
 Regards,
 Alpha Elevators Team`,
@@ -1619,9 +1619,11 @@ export async function handleDrawingAndCabinApprovedWorkflow(
     }
 
     // Day 1 has now been sent!
-    // Cadence: Only odd days (Day 1 sent immediately, neglect Day 2, send Day 3, neglect Day 4, send Day 5...)
+    // Stop any Drawing & Cabin Approval reminders since drawing is now approved
     const now = new Date();
     const nextOddDayDue = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000);
+    project.drawingApprovalReminderStopped = true;
+    project.drawingApprovalReminderNextDueAt = undefined;
     project.productionTimelineDays = days;
     project.productionPaymentReminderCount = 1; // Day 1 completed
     project.productionPaymentReminderLastSentAt = now;
@@ -1640,15 +1642,176 @@ export async function handleDrawingAndCabinApprovedWorkflow(
 }
 
 /**
+ * Sends odd-day follow-up reminder for Drawing & Cabin Design Approval to the project WhatsApp group
+ * (Day 1 drawing shared, Day 2 neglected, Day 3 reminder sent, Day 4 neglected, Day 5 reminder sent...)
+ */
+export async function sendDrawingApprovalOddDayReminder(projectId: any): Promise<boolean> {
+  try {
+    const project = await Project.findById(projectId).populate('customerId', 'fullName whatsappOptIn');
+    if (!project) return false;
+
+    if (project.drawingApprovalReminderStopped) {
+      return false;
+    }
+
+    const now = new Date();
+    if (project.postponedUntil && project.postponedUntil > now) {
+      return false;
+    }
+    if (project.whatsapp?.paused || project.pauseReason) {
+      return false;
+    }
+
+    const stageDatesAny = project.stageDates as any;
+    const isApprovalExecuted = stageDatesAny?.get
+      ? stageDatesAny.get('CUSTOMER_APPROVAL')?.executedDate
+      : stageDatesAny?.['CUSTOMER_APPROVAL']?.executedDate;
+
+    // Stop automatically once project is no longer in CUSTOMER_APPROVAL or approval is already executed
+    if (project.projectStatus !== 'CUSTOMER_APPROVAL' || isApprovalExecuted) {
+      project.drawingApprovalReminderStopped = true;
+      project.drawingApprovalReminderNextDueAt = undefined;
+      await project.save();
+      return true;
+    }
+
+    const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
+    if (!inviteTarget) return false;
+
+    // Never advance the schedule when the WhatsApp Web Bot is disconnected
+    const botStatus = whatsAppWebBot.getStatus();
+    if (!botStatus.isConnected) {
+      return false;
+    }
+
+    const reminderText = APPROVED_MILESTONE_TEMPLATES.DRAWING_CABIN_APPROVAL_REMINDER;
+    const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
+    if (!res.success) {
+      console.warn(`[DrawingApprovalReminder] Failed to send for ${project.projectId}: ${res.error}`);
+      return false;
+    }
+
+    const sentTime = new Date();
+    const currentCount = (project.drawingApprovalReminderCount || 1) + 1;
+    const oddDayNumber = currentCount * 2 - 1;
+    const customer = project.customerId as any;
+
+    await WhatsAppMessageLog.create({
+      projectId: project._id,
+      groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
+      messageText: reminderText,
+      messageType: 'text',
+      scheduledAt: sentTime,
+      attemptedAt: sentTime,
+      sentAt: sentTime,
+      providerMessageId: res.messageId,
+      status: 'SENT',
+      attemptCount: 1,
+      isDryRun: false,
+    });
+
+    await WhatsAppMessage.create({
+      projectId: project._id,
+      projectCode: project.projectId,
+      customerId: customer?._id || project.customerId,
+      customerName: customer?.fullName || project.projectName || 'Customer',
+      groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
+      templateName: 'DRAWING_CABIN_APPROVAL_REMINDER',
+      messageType: 'template',
+      recipientType: 'group',
+      direction: 'OUTGOING',
+      messageContent: reminderText,
+      status: 'SENT',
+      metaMessageId: res.messageId,
+      sentAt: sentTime,
+      isAutomated: true,
+    }).catch(() => {});
+
+    await logProjectActivity({
+      projectId: project._id,
+      projectCode: project.projectId,
+      type: 'WHATSAPP_SENT',
+      description: `Day ${oddDayNumber} Drawing & Cabin Approval reminder dispatched automatically to WhatsApp group`,
+    });
+
+    // Advance count and schedule next odd day (2 days / 48 hours later) ONLY after verified send
+    const nextOddDayDue = new Date(sentTime.getTime() + 2 * 24 * 60 * 60 * 1000);
+    project.drawingApprovalReminderCount = currentCount;
+    project.drawingApprovalReminderLastSentAt = sentTime;
+    project.drawingApprovalReminderNextDueAt = nextOddDayDue;
+    project.postponedUntil = undefined;
+    await project.save();
+
+    console.log(`[DrawingApprovalReminder] Sent Day ${oddDayNumber} reminder for ${project.projectId}. Next due: ${nextOddDayDue.toISOString()}`);
+    return true;
+  } catch (err: any) {
+    console.error('[DrawingApprovalReminder] Error sending odd-day reminder:', err);
+    return false;
+  }
+}
+
+/**
+ * Background processor for odd-day Drawing & Cabin Approval reminders
+ */
+export async function processDueDrawingApprovalReminders(): Promise<void> {
+  try {
+    if (!whatsAppWebBot.getStatus().isConnected) return;
+
+    const now = new Date();
+    const dueProjects = await Project.find({
+      projectStatus: 'CUSTOMER_APPROVAL',
+      drawingApprovalReminderStopped: { $ne: true },
+      drawingApprovalReminderNextDueAt: { $lte: now },
+      $and: [
+        {
+          $or: [
+            { 'whatsapp.inviteLink': { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+            { whatsappGroupId: { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+            { 'whatsapp.groupId': { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+          ],
+        },
+        {
+          $or: [
+            { 'whatsapp.paused': false },
+            { 'whatsapp.paused': { $exists: false } },
+          ],
+        },
+        {
+          $or: [
+            { postponedUntil: { $exists: false } },
+            { postponedUntil: null },
+            { postponedUntil: { $lte: now } },
+          ],
+        },
+      ],
+    });
+
+    for (const p of dueProjects) {
+      await sendDrawingApprovalOddDayReminder(p._id);
+    }
+  } catch (err: any) {
+    console.error('[DrawingApprovalReminder] Error in processDueDrawingApprovalReminders:', err);
+  }
+}
+
+/**
  * Sends odd-day follow-up reminder for production payment to the project WhatsApp group
  * (Day 1 sent at approval, Day 2 neglected, Day 3 sent, Day 4 neglected, Day 5 sent...)
  */
 export async function sendProductionPaymentOddDayReminder(projectId: any): Promise<boolean> {
   try {
-    const project = await Project.findById(projectId);
+    const project = await Project.findById(projectId).populate('customerId', 'fullName');
     if (!project) return false;
 
     if (project.productionPaymentReminderStopped) {
+      return false;
+    }
+
+    const now = new Date();
+    if (project.postponedUntil && project.postponedUntil > now) {
+      return false;
+    }
+    if (project.whatsapp?.paused || project.pauseReason) {
       return false;
     }
 
@@ -1693,52 +1856,75 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
       `Regards,\nAlpha Elevators Team`;
 
     const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
-    let sent = false;
+    if (!inviteTarget) return false;
 
-    if (inviteTarget) {
-      const botStatus = whatsAppWebBot.getStatus();
-      if (botStatus.isConnected) {
-        const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
-        if (res.success) {
-          sent = true;
-          await WhatsAppMessageLog.create({
-            projectId: project._id,
-            groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-            messageText: reminderText,
-            messageType: 'text',
-            scheduledAt: new Date(),
-            attemptedAt: new Date(),
-            sentAt: new Date(),
-            providerMessageId: res.messageId,
-            status: 'SENT',
-            attemptCount: 1,
-            isDryRun: false,
-          });
-
-          const currentCount = (project.productionPaymentReminderCount || 1) + 1;
-          const oddDayNumber = currentCount * 2 - 1; // 1->1, 2->3, 3->5, 4->7...
-          await logProjectActivity({
-            projectId: project._id,
-            projectCode: project.projectId,
-            type: 'WHATSAPP_SENT',
-            description: `Day ${oddDayNumber} Production Payment reminder (${days} days delivery timeline) dispatched to WhatsApp group`,
-          });
-
-          console.log(`[ProductionReminder] Sent Day ${oddDayNumber} reminder for project ${project.projectId}`);
-        }
-      }
+    // Never advance schedule when WhatsApp Web Bot is disconnected
+    const botStatus = whatsAppWebBot.getStatus();
+    if (!botStatus.isConnected) {
+      return false;
     }
 
-    // Advance count and schedule next odd day (2 days / 48 hours later)
+    const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
+    if (!res.success) {
+      console.warn(`[ProductionReminder] Failed to send for ${project.projectId}: ${res.error}`);
+      return false;
+    }
+
+    const sentTime = new Date();
+    const customer = project.customerId as any;
     const newCount = (project.productionPaymentReminderCount || 1) + 1;
-    const nextOddDayDue = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const oddDayNumber = newCount * 2 - 1; // 1->1, 2->3, 3->5, 4->7...
+
+    await WhatsAppMessageLog.create({
+      projectId: project._id,
+      groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
+      messageText: reminderText,
+      messageType: 'text',
+      scheduledAt: sentTime,
+      attemptedAt: sentTime,
+      sentAt: sentTime,
+      providerMessageId: res.messageId,
+      status: 'SENT',
+      attemptCount: 1,
+      isDryRun: false,
+    });
+
+    await WhatsAppMessage.create({
+      projectId: project._id,
+      projectCode: project.projectId,
+      customerId: customer?._id || project.customerId,
+      customerName: customer?.fullName || project.projectName || 'Customer',
+      groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
+      templateName: 'PRODUCTION_PAYMENT_REMINDER',
+      messageType: 'template',
+      recipientType: 'group',
+      direction: 'OUTGOING',
+      messageContent: reminderText,
+      status: 'SENT',
+      metaMessageId: res.messageId,
+      sentAt: sentTime,
+      isAutomated: true,
+    }).catch(() => {});
+
+    await logProjectActivity({
+      projectId: project._id,
+      projectCode: project.projectId,
+      type: 'WHATSAPP_SENT',
+      description: `Day ${oddDayNumber} Production Payment reminder (${days} days delivery timeline) dispatched to WhatsApp group`,
+    });
+
+    console.log(`[ProductionReminder] Sent Day ${oddDayNumber} reminder for project ${project.projectId}`);
+
+    // Advance count and schedule next odd day (2 days / 48 hours later) ONLY after verified send
+    const nextOddDayDue = new Date(sentTime.getTime() + 2 * 24 * 60 * 60 * 1000);
     project.productionPaymentReminderCount = newCount;
-    project.productionPaymentReminderLastSentAt = new Date();
+    project.productionPaymentReminderLastSentAt = sentTime;
     project.productionPaymentReminderNextDueAt = nextOddDayDue;
     project.productionPaymentReminderScheduledAt = nextOddDayDue;
+    project.postponedUntil = undefined;
     await project.save();
 
-    return sent;
+    return true;
   } catch (err: any) {
     console.error('[ProductionReminder] Error sending odd-day reminder:', err);
     return false;
@@ -1888,10 +2074,18 @@ export async function handleSixStageProductionCompletedWorkflow(
  */
 export async function sendReadinessPaymentOddDayReminder(projectId: any): Promise<boolean> {
   try {
-    const project = await Project.findById(projectId);
+    const project = await Project.findById(projectId).populate('customerId', 'fullName');
     if (!project) return false;
 
     if (project.readinessPaymentReminderStopped) return false;
+
+    const now = new Date();
+    if (project.postponedUntil && project.postponedUntil > now) {
+      return false;
+    }
+    if (project.whatsapp?.paused || project.pauseReason) {
+      return false;
+    }
 
     // Check if project completed or cancelled
     if (project.projectStatus === 'COMPLETED' || project.projectStatus === 'CANCELLED') {
@@ -1940,51 +2134,74 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
       `Regards,\nAlpha Elevators Team`;
 
     const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
-    let sent = false;
+    if (!inviteTarget) return false;
 
-    if (inviteTarget) {
-      const botStatus = whatsAppWebBot.getStatus();
-      if (botStatus.isConnected) {
-        const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
-        if (res.success) {
-          sent = true;
-          await WhatsAppMessageLog.create({
-            projectId: project._id,
-            groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-            messageText: reminderText,
-            messageType: 'text',
-            scheduledAt: new Date(),
-            attemptedAt: new Date(),
-            sentAt: new Date(),
-            providerMessageId: res.messageId,
-            status: 'SENT',
-            attemptCount: 1,
-            isDryRun: false,
-          });
-
-          const currentCount = (project.readinessPaymentReminderCount || 1) + 1;
-          const oddDayNumber = currentCount * 2 - 1; // 1->1, 2->3, 3->5, 4->7...
-          await logProjectActivity({
-            projectId: project._id,
-            projectCode: project.projectId,
-            type: 'WHATSAPP_SENT',
-            description: `Day ${oddDayNumber} Readiness Payment reminder dispatched to WhatsApp group`,
-          });
-
-          console.log(`[ReadinessReminder] Sent Day ${oddDayNumber} reminder for project ${project.projectId}`);
-        }
-      }
+    // Never advance schedule when WhatsApp Web Bot is disconnected
+    const botStatus = whatsAppWebBot.getStatus();
+    if (!botStatus.isConnected) {
+      return false;
     }
 
-    // Advance count and schedule next odd day (2 days / 48 hours later)
+    const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
+    if (!res.success) {
+      console.warn(`[ReadinessReminder] Failed to send for ${project.projectId}: ${res.error}`);
+      return false;
+    }
+
+    const sentTime = new Date();
+    const customer = project.customerId as any;
     const newCount = (project.readinessPaymentReminderCount || 1) + 1;
-    const nextOddDayDue = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const oddDayNumber = newCount * 2 - 1; // 1->1, 2->3, 3->5, 4->7...
+
+    await WhatsAppMessageLog.create({
+      projectId: project._id,
+      groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
+      messageText: reminderText,
+      messageType: 'text',
+      scheduledAt: sentTime,
+      attemptedAt: sentTime,
+      sentAt: sentTime,
+      providerMessageId: res.messageId,
+      status: 'SENT',
+      attemptCount: 1,
+      isDryRun: false,
+    });
+
+    await WhatsAppMessage.create({
+      projectId: project._id,
+      projectCode: project.projectId,
+      customerId: customer?._id || project.customerId,
+      customerName: customer?.fullName || project.projectName || 'Customer',
+      groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
+      templateName: 'READINESS_PAYMENT_REMINDER',
+      messageType: 'template',
+      recipientType: 'group',
+      direction: 'OUTGOING',
+      messageContent: reminderText,
+      status: 'SENT',
+      metaMessageId: res.messageId,
+      sentAt: sentTime,
+      isAutomated: true,
+    }).catch(() => {});
+
+    await logProjectActivity({
+      projectId: project._id,
+      projectCode: project.projectId,
+      type: 'WHATSAPP_SENT',
+      description: `Day ${oddDayNumber} Readiness Payment reminder dispatched to WhatsApp group`,
+    });
+
+    console.log(`[ReadinessReminder] Sent Day ${oddDayNumber} reminder for project ${project.projectId}`);
+
+    // Advance count and schedule next odd day (2 days / 48 hours later) ONLY after verified send
+    const nextOddDayDue = new Date(sentTime.getTime() + 2 * 24 * 60 * 60 * 1000);
     project.readinessPaymentReminderCount = newCount;
-    project.readinessPaymentReminderLastSentAt = new Date();
+    project.readinessPaymentReminderLastSentAt = sentTime;
     project.readinessPaymentReminderNextDueAt = nextOddDayDue;
+    project.postponedUntil = undefined;
     await project.save();
 
-    return sent;
+    return true;
   } catch (err: any) {
     console.error('[ReadinessReminder] Error sending odd-day reminder:', err);
     return false;
@@ -2175,6 +2392,214 @@ export async function processDueReminders(): Promise<void> {
 }
 
 /**
+ * Evaluates a list of active projects and collects ALL automated WhatsApp scheduled items
+ * matching the 6 auto-send reminder types:
+ * 1. Production Stage 1-6 Updates (MANUFACTURING / PRODUCTION_IN_PROGRESS)
+ * 2. Drawing & Cabin Approval Reminder (CUSTOMER_APPROVAL)
+ * 3. Production Payment Reminder (odd-day)
+ * 4. Readiness Payment Reminder (odd-day)
+ * 5. Escalation Matrix & Project Journey
+ * 6. Schedule Site Visit Reminder (Self-Chat)
+ */
+export interface ScheduledWhatsAppActionItem {
+  project: any;
+  reminderType:
+    | 'PRODUCTION_STAGE'
+    | 'DRAWING_APPROVAL_REMINDER'
+    | 'PRODUCTION_PAYMENT_REMINDER'
+    | 'READINESS_PAYMENT_REMINDER'
+    | 'ESCALATION_MATRIX'
+    | 'SITE_VISIT_SCHEDULE_REMINDER';
+  reminderLabel: string;
+  templateName: string;
+  recipientLabel: string;
+  scheduledAt: Date;
+}
+
+export function collectScheduledWhatsAppActions(
+  projects: any[],
+  ranges: {
+    startOfTodayIST: Date;
+    endOfTodayIST: Date;
+    startOfTomorrowIST: Date;
+    endOfTomorrowIST: Date;
+    in7DaysIST: Date;
+  }
+): {
+  today: ScheduledWhatsAppActionItem[];
+  tomorrow: ScheduledWhatsAppActionItem[];
+  next7Days: ScheduledWhatsAppActionItem[];
+} {
+  const today: ScheduledWhatsAppActionItem[] = [];
+  const tomorrow: ScheduledWhatsAppActionItem[] = [];
+  const next7Days: ScheduledWhatsAppActionItem[] = [];
+  const { endOfTodayIST, startOfTomorrowIST, endOfTomorrowIST, in7DaysIST } = ranges;
+
+  const isValidWhatsAppGroup = (p: any): boolean => {
+    const target = String(p?.whatsapp?.inviteLink || p?.whatsapp?.groupId || p?.whatsappGroupId || '').trim();
+    if (!target) return false;
+    return /chat\.whatsapp\.com|@g\.us|^wati_grp_/i.test(target);
+  };
+
+  const getStageExec = (p: any, key: string) => {
+    const sd = p?.stageDates;
+    if (!sd) return null;
+    return typeof sd.get === 'function' ? sd.get(key)?.executedDate : sd[key]?.executedDate;
+  };
+  const getStageSched = (p: any, key: string) => {
+    const sd = p?.stageDates;
+    if (!sd) return null;
+    return typeof sd.get === 'function' ? sd.get(key)?.scheduleDate : sd[key]?.scheduleDate;
+  };
+
+  const pushBucket = (
+    p: any,
+    rawDate: Date | null | undefined,
+    item: Omit<ScheduledWhatsAppActionItem, 'project' | 'scheduledAt'>
+  ) => {
+    const baseDt = rawDate ? new Date(rawDate) : new Date(endOfTodayIST);
+    const postponedDt = p.postponedUntil ? new Date(p.postponedUntil) : null;
+    const effectiveDt = postponedDt && postponedDt > baseDt ? postponedDt : baseDt;
+
+    const record: ScheduledWhatsAppActionItem = {
+      project: p,
+      ...item,
+      scheduledAt: effectiveDt,
+    };
+
+    if (effectiveDt <= endOfTodayIST) {
+      today.push(record);
+    } else if (effectiveDt >= startOfTomorrowIST && effectiveDt <= endOfTomorrowIST) {
+      tomorrow.push(record);
+    } else if (effectiveDt > endOfTomorrowIST && effectiveDt <= in7DaysIST) {
+      next7Days.push(record);
+    }
+  };
+
+  for (const p of projects) {
+    if (!p || p.projectStatus === 'COMPLETED' || p.projectStatus === 'CANCELLED' || p.projectStatus === 'ON_HOLD') {
+      continue;
+    }
+    const isPaused = Boolean(p.whatsapp?.paused || p.isPaused || p.pauseReason);
+    const hasGroup = isValidWhatsAppGroup(p);
+    const automationOn = p.whatsapp?.updatesEnabled === true || p.automationEnabled === true;
+
+    // 1. Production Stage 1-6 Updates (MANUFACTURING / PRODUCTION_IN_PROGRESS)
+    if (
+      !isPaused &&
+      hasGroup &&
+      automationOn &&
+      POST_PRODUCTION_PAYMENT_STAGES.includes(p.projectStatus) &&
+      (!p.productionStage || p.productionStage <= 6) &&
+      !getStageExec(p, 'MANUFACTURING') &&
+      !getStageExec(p, 'QUALITY_CHECK')
+    ) {
+      const stg = p.productionStage || 1;
+      const nextDt = p.nextUpdateAt || p.whatsapp?.nextUpdateAt || null;
+      pushBucket(p, nextDt ? new Date(nextDt) : null, {
+        reminderType: 'PRODUCTION_STAGE',
+        reminderLabel: `Production Stage ${stg} Update`,
+        templateName: `PRODUCTION_UPDATE_STAGE_${stg}`,
+        recipientLabel: 'Customer Group',
+      });
+    }
+
+    // 2. Drawing & Cabin Approval Reminder (CUSTOMER_APPROVAL)
+    if (
+      !isPaused &&
+      hasGroup &&
+      p.projectStatus === 'CUSTOMER_APPROVAL' &&
+      !p.drawingApprovalReminderStopped &&
+      !getStageExec(p, 'CUSTOMER_APPROVAL') &&
+      p.drawingApprovalReminderNextDueAt
+    ) {
+      pushBucket(p, new Date(p.drawingApprovalReminderNextDueAt), {
+        reminderType: 'DRAWING_APPROVAL_REMINDER',
+        reminderLabel: 'Drawing & Cabin Approval Reminder',
+        templateName: 'DRAWING_CABIN_APPROVAL_REMINDER',
+        recipientLabel: 'Customer Group',
+      });
+    }
+
+    // 3. Production Payment Reminder (Odd-Day)
+    const prodPayDue = p.productionPaymentReminderNextDueAt || p.productionPaymentReminderScheduledAt;
+    if (
+      !isPaused &&
+      hasGroup &&
+      !p.productionPaymentReminderStopped &&
+      prodPayDue &&
+      !POST_PRODUCTION_PAYMENT_STAGES.includes(p.projectStatus) &&
+      !READINESS_AND_LATER_STAGES.includes(p.projectStatus) &&
+      !getStageExec(p, 'ENGINEERING') &&
+      p.paymentStatus !== 'FULLY_PAID'
+    ) {
+      pushBucket(p, new Date(prodPayDue), {
+        reminderType: 'PRODUCTION_PAYMENT_REMINDER',
+        reminderLabel: 'Production Payment Reminder',
+        templateName: 'PRODUCTION_PAYMENT_REMINDER',
+        recipientLabel: 'Customer Group',
+      });
+    }
+
+    // 4. Readiness Payment Reminder (Odd-Day)
+    if (
+      !isPaused &&
+      hasGroup &&
+      p.projectStatus === 'QUALITY_CHECK' &&
+      !p.readinessPaymentReminderStopped &&
+      !getStageExec(p, 'QUALITY_CHECK') &&
+      p.paymentStatus !== 'FULLY_PAID' &&
+      p.readinessPaymentReminderNextDueAt
+    ) {
+      pushBucket(p, new Date(p.readinessPaymentReminderNextDueAt), {
+        reminderType: 'READINESS_PAYMENT_REMINDER',
+        reminderLabel: 'Readiness Payment Reminder',
+        templateName: 'READINESS_PAYMENT_REMINDER',
+        recipientLabel: 'Customer Group',
+      });
+    }
+
+    // 5. Escalation Matrix & Customer Project Journey (2 days after Advance Payment)
+    if (
+      !isPaused &&
+      hasGroup &&
+      !p.escalationMatrixSent &&
+      p.escalationMatrixScheduledAt
+    ) {
+      pushBucket(p, new Date(p.escalationMatrixScheduledAt), {
+        reminderType: 'ESCALATION_MATRIX',
+        reminderLabel: 'Escalation Matrix & Project Journey',
+        templateName: 'ESCALATION_MATRIX',
+        recipientLabel: 'Customer Group',
+      });
+    }
+
+    // 6. Schedule Site Visit Reminder (Every 3 hours to Yourself via Bot Self-Chat)
+    if (
+      (p.projectStatus === 'PAYMENT_RECEIVED' || p.projectStatus === 'SITE_MEASUREMENT') &&
+      Boolean(getStageExec(p, 'PAYMENT_RECEIVED')) &&
+      !getStageSched(p, 'SITE_MEASUREMENT') &&
+      !getStageExec(p, 'SITE_MEASUREMENT')
+    ) {
+      pushBucket(p, new Date(endOfTodayIST), {
+        reminderType: 'SITE_VISIT_SCHEDULE_REMINDER',
+        reminderLabel: 'Schedule Site Visit Reminder (3-hr Self)',
+        templateName: 'SITE_VISIT_SCHEDULE_PM',
+        recipientLabel: 'Self (Bot Chat)',
+      });
+    }
+  }
+
+  const sortByDate = (a: ScheduledWhatsAppActionItem, b: ScheduledWhatsAppActionItem) =>
+    a.scheduledAt.getTime() - b.scheduledAt.getTime();
+  today.sort(sortByDate);
+  tomorrow.sort(sortByDate);
+  next7Days.sort(sortByDate);
+
+  return { today, tomorrow, next7Days };
+}
+
+/**
  * Initializes server-side scheduler (runs every morning at 09:00, with a periodic 15-minute check)
  */
 export function initScheduler(): void {
@@ -2186,27 +2611,95 @@ export function initScheduler(): void {
     async () => {
       console.log('[Scheduler] Running daily 09:00 AM WhatsApp automation cycle...');
       await processDueWhatsAppUpdates();
+      await processDueDrawingApprovalReminders();
+      await processDueProductionPaymentReminders();
+      await processDueReadinessPaymentReminders();
     },
     {
       timezone: 'Asia/Kolkata',
     }
   );
 
-  // Periodic check: Checks every 1 minute for due WhatsApp milestone updates & odd-day payment reminders
+  // Periodic check: Checks every 1 minute for due WhatsApp milestone updates & odd-day reminders
   cron.schedule('* * * * *', async () => {
     await processDueWhatsAppUpdates();
+    await processDueDrawingApprovalReminders();
     await processDueProductionPaymentReminders();
     await processDueReadinessPaymentReminders();
   });
 
-  // Periodic heartbeat: Checks every 15 minutes for 3-hour CRM reminders, due escalation matrices, and payment reminders
+  // Periodic heartbeat: Checks every 15 minutes for 3-hour CRM reminders, due escalation matrices, and reminders
   cron.schedule('*/15 * * * *', async () => {
     await checkScheduleDateReminders();
     await processDueReminders();
     await processDueEscalationMatrixUpdates();
+    await processDueDrawingApprovalReminders();
     await processDueProductionPaymentReminders();
     await processDueReadinessPaymentReminders();
   });
+
+  // Enroll existing CUSTOMER_APPROVAL projects (with valid WhatsApp group links) into automatic Drawing Approval Reminders
+  (async () => {
+    try {
+      const now = new Date();
+      const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+      const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+      // Next 09:00 AM IST (today 9 AM if before 9 AM IST, else tomorrow 9 AM IST)
+      let next9AmIstUtc = new Date(
+        Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate(), 9, 0, 0) - IST_OFFSET_MS
+      );
+      if (next9AmIstUtc <= now) {
+        next9AmIstUtc = new Date(next9AmIstUtc.getTime() + 24 * 60 * 60 * 1000);
+      }
+
+      const pendingApprovalProjects = await Project.find({
+        projectStatus: 'CUSTOMER_APPROVAL',
+        drawingApprovalReminderStopped: { $ne: true },
+        $or: [
+          { drawingApprovalReminderNextDueAt: { $exists: false } },
+          { drawingApprovalReminderNextDueAt: null },
+        ],
+        $and: [
+          {
+            $or: [
+              { 'whatsapp.inviteLink': { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+              { whatsappGroupId: { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+              { 'whatsapp.groupId': { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+            ],
+          },
+          {
+            $or: [
+              { 'whatsapp.paused': false },
+              { 'whatsapp.paused': { $exists: false } },
+            ],
+          },
+        ],
+      });
+
+      let enrolledCount = 0;
+      for (const proj of pendingApprovalProjects) {
+        const sd: any = proj.stageDates;
+        const designExec = sd?.get ? sd.get('DESIGN')?.executedDate : sd?.['DESIGN']?.executedDate;
+        let nextDue = next9AmIstUtc;
+        if (designExec) {
+          const twoDaysAfterDesign = new Date(new Date(designExec).getTime() + 2 * 24 * 60 * 60 * 1000);
+          if (twoDaysAfterDesign > now) {
+            nextDue = twoDaysAfterDesign;
+          }
+        }
+        proj.drawingApprovalReminderCount = proj.drawingApprovalReminderCount || 1;
+        proj.drawingApprovalReminderNextDueAt = nextDue;
+        proj.drawingApprovalReminderStopped = false;
+        await proj.save();
+        enrolledCount++;
+      }
+      if (enrolledCount > 0) {
+        console.log(`[Scheduler] Enrolled ${enrolledCount} CUSTOMER_APPROVAL project(s) into automatic Drawing & Cabin Approval Reminders.`);
+      }
+    } catch (enrollErr: any) {
+      console.error('[Scheduler] Drawing approval reminder enrollment notice:', enrollErr.message);
+    }
+  })();
 
   // Clear any stale Production stage nextUpdateAt on projects already in Readiness Payment or later stages
   Project.updateMany(
@@ -2246,6 +2739,7 @@ export function initScheduler(): void {
   checkScheduleDateReminders().catch((err) => console.error('[Scheduler] Initial checkScheduleDateReminders error:', err));
   processDueReminders().catch((err) => console.error('[Scheduler] Initial processDueReminders error:', err));
   processDueEscalationMatrixUpdates().catch((err) => console.error('[Scheduler] Initial processDueEscalationMatrixUpdates error:', err));
+  processDueDrawingApprovalReminders().catch((err) => console.error('[Scheduler] Initial processDueDrawingApprovalReminders error:', err));
   processDueProductionPaymentReminders().catch((err) => console.error('[Scheduler] Initial processDueProductionPaymentReminders error:', err));
   processDueReadinessPaymentReminders().catch((err) => console.error('[Scheduler] Initial processDueReadinessPaymentReminders error:', err));
 
