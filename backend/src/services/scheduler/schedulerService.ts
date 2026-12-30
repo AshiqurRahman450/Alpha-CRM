@@ -17,6 +17,182 @@ import { logProjectActivity } from '../activity/activityService';
 import { config } from '../../config';
 
 let isJobRunning = false;
+let isDrawingApprovalJobRunning = false;
+let isProductionPaymentJobRunning = false;
+let isReadinessPaymentJobRunning = false;
+let isEscalationMatrixJobRunning = false;
+let isScheduleDateJobRunning = false;
+let isDueRemindersJobRunning = false;
+let isAutoDispatchCycleRunning = false;
+let isHeartbeatRunning = false;
+let schedulerInitialized = false;
+
+/**
+ * Formats a date as YYYY-MM-DD in Asia/Kolkata (IST) timezone for daily idempotency keys.
+ */
+export function getISTDateKey(date: Date = new Date()): string {
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(ist.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Atomically claims a single-send slot in MongoDB (via WhatsAppMessageLog's unique idempotencyKey index)
+ * BEFORE calling WhatsApp Bot. Guarantees that even across concurrent cron ticks, slow retries, or
+ * multiple backend instances, an automated customer group message can NEVER be sent 2-3 times on the same day.
+ */
+async function claimDailyAutomatedGroupSend(params: {
+  projectId: any;
+  projectCode: string;
+  groupId: string;
+  inviteTarget: string;
+  templateName: string;
+  messageText: string;
+  messageType?: 'text' | 'image' | 'template' | 'document';
+  now?: Date;
+  customIdempotencyKey?: string;
+}): Promise<{ claimed: boolean; logDoc?: any; idempotencyKey: string; reason?: string }> {
+  const now = params.now || new Date();
+  const istDateKey = getISTDateKey(now);
+  const { startOfTodayIST } = getISTDayRanges(now);
+  const idempotencyKey =
+    params.customIdempotencyKey || `${params.projectCode}_${params.templateName}_${istDateKey}`;
+
+  // 1. Guard: Has this exact project + template already been SENT today (IST)?
+  const existingSentMessage = await WhatsAppMessage.findOne({
+    projectId: params.projectId,
+    templateName: params.templateName,
+    direction: 'OUTGOING',
+    status: { $in: ['SENT', 'DELIVERED', 'READ'] },
+    createdAt: { $gte: startOfTodayIST },
+  }).lean();
+
+  if (existingSentMessage) {
+    return {
+      claimed: false,
+      idempotencyKey,
+      reason: `${params.templateName} already delivered today for ${params.projectCode}`,
+    };
+  }
+
+  // 2. Guard: Has the exact same message already been sent or is currently SENDING to this WhatsApp group today?
+  // Protects even when multiple projects share the same WhatsApp group invite link or groupId.
+  const groupCandidates = Array.from(
+    new Set([params.groupId, params.inviteTarget].filter((v): v is string => Boolean(v && v.trim())))
+  );
+  if (groupCandidates.length > 0) {
+    const groupOrFilters: any[] = [{ groupId: { $in: groupCandidates } }];
+    if (params.inviteTarget && params.inviteTarget.trim()) {
+      groupOrFilters.push({ 'metadata.inviteTarget': params.inviteTarget.trim() });
+    }
+    const existingGroupLog = await WhatsAppMessageLog.findOne({
+      $or: groupOrFilters,
+      messageText: params.messageText,
+      status: { $in: ['SENT', 'DELIVERED', 'READ', 'SENDING'] },
+      createdAt: { $gte: startOfTodayIST },
+    }).lean();
+
+    if (existingGroupLog) {
+      return {
+        claimed: false,
+        idempotencyKey,
+        reason: `Identical message already sent/in-flight to group today (${groupCandidates[0]})`,
+      };
+    }
+  }
+
+  // 3. Atomic MongoDB Claim via unique sparse index on WhatsAppMessageLog.idempotencyKey
+  const STALE_SENDING_MS = 5 * 60 * 1000; // 5 minutes
+  const FAILED_RETRY_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown before retrying a failed send
+  const MAX_DAILY_ATTEMPTS = 3;
+
+  try {
+    const logDoc = await WhatsAppMessageLog.create({
+      projectId: params.projectId,
+      groupId: params.groupId || params.inviteTarget || 'GROUP',
+      messageText: params.messageText,
+      messageType: params.messageType || 'text',
+      scheduledAt: now,
+      attemptedAt: now,
+      status: 'SENDING',
+      attemptCount: 1,
+      idempotencyKey,
+      isDryRun: config.wati.dryRun,
+      metadata: {
+        inviteTarget: params.inviteTarget ? params.inviteTarget.trim() : undefined,
+        templateName: params.templateName,
+      },
+    });
+    return { claimed: true, logDoc, idempotencyKey };
+  } catch (err: any) {
+    if (err?.code !== 11000) {
+      throw err;
+    }
+
+    // Another concurrent run or earlier attempt already created this idempotencyKey
+    const existingLog = await WhatsAppMessageLog.findOne({ idempotencyKey });
+    if (!existingLog) {
+      return { claimed: false, idempotencyKey, reason: 'Concurrent idempotency collision' };
+    }
+
+    if (['SENT', 'DELIVERED', 'READ'].includes(existingLog.status)) {
+      return { claimed: false, idempotencyKey, reason: `Already sent (${idempotencyKey})` };
+    }
+
+    const lastAttemptMs = existingLog.attemptedAt ? new Date(existingLog.attemptedAt).getTime() : 0;
+    const elapsedMs = now.getTime() - lastAttemptMs;
+
+    if (existingLog.status === 'FAILED' && (existingLog.attemptCount || 0) >= MAX_DAILY_ATTEMPTS) {
+      return {
+        claimed: false,
+        idempotencyKey,
+        reason: `Max daily retry attempts (${MAX_DAILY_ATTEMPTS}) reached for ${idempotencyKey}`,
+      };
+    }
+
+    const canReclaim =
+      existingLog.status === 'AWAITING_PROVIDER_CAPABILITY' ||
+      (existingLog.status === 'FAILED' && elapsedMs >= FAILED_RETRY_COOLDOWN_MS) ||
+      (existingLog.status === 'SENDING' && elapsedMs >= STALE_SENDING_MS);
+
+    if (!canReclaim) {
+      return {
+        claimed: false,
+        idempotencyKey,
+        reason: `Active lock or cooldown (${existingLog.status}) for ${idempotencyKey}`,
+      };
+    }
+
+    const reclaimed = await WhatsAppMessageLog.findOneAndUpdate(
+      {
+        _id: existingLog._id,
+        status: existingLog.status,
+        attemptedAt: existingLog.attemptedAt,
+      },
+      {
+        $set: {
+          groupId: params.groupId || params.inviteTarget || 'GROUP',
+          messageText: params.messageText,
+          attemptedAt: now,
+          status: 'SENDING',
+          lastError: undefined,
+          isDryRun: config.wati.dryRun,
+        },
+        $inc: { attemptCount: 1 },
+      },
+      { new: true }
+    );
+
+    if (!reclaimed) {
+      return { claimed: false, idempotencyKey, reason: 'Lost atomic reclaim race' };
+    }
+
+    return { claimed: true, logDoc: reclaimed, idempotencyKey };
+  }
+}
 
 // Project Status to friendly timeline stage names (matching Project Execution Timeline)
 export const PROJECT_STATUS_LABELS: Record<string, string> = {
@@ -814,8 +990,29 @@ export async function processDueWhatsAppUpdates(): Promise<{
       }
 
       // 4. Atomic Job Claiming via WhatsAppMessageLog (reclaims previous AWAITING_PROVIDER_CAPABILITY / FAILED / stale SENDING logs)
+      const { startOfTodayIST } = getISTDayRanges(now);
+      const inviteTargetPreCheck = project.whatsapp?.inviteLink || groupId!;
+      const groupCandidates = Array.from(
+        new Set([groupId, inviteTargetPreCheck].filter((v): v is string => Boolean(v && String(v).trim())))
+      );
+      if (groupCandidates.length > 0) {
+        const alreadySentSameGroupToday = await WhatsAppMessageLog.findOne({
+          groupId: { $in: groupCandidates },
+          messageText: messageContent,
+          status: { $in: ['SENT', 'DELIVERED', 'READ', 'SENDING'] },
+          createdAt: { $gte: startOfTodayIST },
+        }).lean();
+
+        if (alreadySentSameGroupToday) {
+          console.log(`[Scheduler] Same-group daily dedupe skipped ${project.projectId} (${templateKey})`);
+          skippedCount++;
+          continue;
+        }
+      }
+
       const STALE_SENDING_MS = 5 * 60 * 1000; // 5 minutes
-      const FAILED_RETRY_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes cooldown before retrying a failed send
+      const FAILED_RETRY_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes cooldown before retrying a failed send
+      const MAX_FAILED_ATTEMPTS = 3;
       let messageLog: any = null;
       try {
         messageLog = await WhatsAppMessageLog.create({
@@ -843,12 +1040,18 @@ export async function processDueWhatsAppUpdates(): Promise<{
             const elapsedMs = now.getTime() - lastAttemptMs;
             const canReclaim =
               existingLog.status === 'AWAITING_PROVIDER_CAPABILITY' ||
-              (existingLog.status === 'FAILED' && elapsedMs >= FAILED_RETRY_COOLDOWN_MS) ||
+              (existingLog.status === 'FAILED' &&
+                elapsedMs >= FAILED_RETRY_COOLDOWN_MS &&
+                (existingLog.attemptCount || 0) < MAX_FAILED_ATTEMPTS) ||
               (existingLog.status === 'SENDING' && elapsedMs >= STALE_SENDING_MS);
 
             if (canReclaim) {
               messageLog = await WhatsAppMessageLog.findOneAndUpdate(
-                { _id: existingLog._id, status: existingLog.status },
+                {
+                  _id: existingLog._id,
+                  status: existingLog.status,
+                  attemptedAt: existingLog.attemptedAt,
+                },
                 {
                   $set: {
                     groupId: groupId!,
@@ -1279,8 +1482,29 @@ export async function sendEscalationMatrixToProjectGroup(projectId: any): Promis
       `Regards,\nAlpha Elevators Team`;
 
     const botStatus = whatsAppWebBot.getStatus();
+    const matrixLogText = `[CUSTOMER CONCERN ESCALATION MATRIX DISPATCHED]:\n${matrixCaption}`;
+    const groupIdForLog = project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget;
+
+    // Atomically claim one-time Escalation Matrix dispatch slot BEFORE sending
+    const claim = await claimDailyAutomatedGroupSend({
+      projectId: project._id,
+      projectCode: project.projectId,
+      groupId: groupIdForLog,
+      inviteTarget,
+      templateName: 'ESCALATION_MATRIX',
+      messageText: matrixLogText,
+      messageType: 'image',
+      customIdempotencyKey: `${project.projectId}_ESCALATION_MATRIX_ONCE`,
+    });
+
+    if (!claim.claimed) {
+      console.log(`[EscalationMatrix] Skipping ${project.projectId}: ${claim.reason}`);
+      return false;
+    }
+
     let sentSuccess = false;
     let messageId: string | undefined;
+    let lastError: string | undefined;
 
     if (botStatus.isConnected) {
       console.log(`[EscalationMatrix] Dispatching Escalation Matrix image to group ${inviteTarget} via WhatsApp Web Bot...`);
@@ -1294,6 +1518,7 @@ export async function sendEscalationMatrixToProjectGroup(projectId: any): Promis
         sentSuccess = true;
         messageId = botRes.messageId;
       } else {
+        lastError = botRes.error;
         console.warn('[EscalationMatrix] Bot dispatch notice:', botRes.error);
       }
     }
@@ -1310,8 +1535,11 @@ export async function sendEscalationMatrixToProjectGroup(projectId: any): Promis
         if (watiRes.success) {
           sentSuccess = true;
           messageId = watiRes.messageId;
+        } else {
+          lastError = watiRes.error || lastError;
         }
       } catch (wErr: any) {
+        lastError = wErr.message;
         console.error('[EscalationMatrix] WATI group dispatch error:', wErr.message);
       }
     }
@@ -1321,19 +1549,13 @@ export async function sendEscalationMatrixToProjectGroup(projectId: any): Promis
       project.escalationMatrixSentAt = new Date();
       await project.save();
 
-      await WhatsAppMessageLog.create({
-        projectId: project._id,
-        groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-        messageText: `[CUSTOMER CONCERN ESCALATION MATRIX DISPATCHED]:\n${matrixCaption}`,
-        messageType: 'image',
-        scheduledAt: new Date(),
-        attemptedAt: new Date(),
-        sentAt: new Date(),
-        providerMessageId: messageId,
-        status: 'SENT',
-        attemptCount: 1,
-        isDryRun: false,
-      });
+      if (claim.logDoc) {
+        claim.logDoc.status = 'SENT';
+        claim.logDoc.sentAt = new Date();
+        claim.logDoc.providerMessageId = messageId;
+        claim.logDoc.lastError = undefined;
+        await claim.logDoc.save();
+      }
 
       await logProjectActivity({
         projectId: project._id,
@@ -1472,6 +1694,12 @@ export async function sendEscalationMatrixToProjectGroup(projectId: any): Promis
       return true;
     }
 
+    if (claim.logDoc) {
+      claim.logDoc.status = 'FAILED';
+      claim.logDoc.lastError = lastError || 'Failed to dispatch Escalation Matrix';
+      await claim.logDoc.save().catch(() => {});
+    }
+
     return false;
   } catch (err: any) {
     console.error('[EscalationMatrix] Error sending escalation matrix:', err);
@@ -1508,9 +1736,13 @@ export async function scheduleEscalationMatrixDispatch(project: any): Promise<vo
  * Background processor that sends any due escalation matrices (checked every 15 minutes)
  */
 export async function processDueEscalationMatrixUpdates(): Promise<void> {
-  try {
-    if (!whatsAppWebBot.getStatus().isConnected) return;
+  if (isEscalationMatrixJobRunning) {
+    return;
+  }
+  if (!whatsAppWebBot.getStatus().isConnected) return;
 
+  isEscalationMatrixJobRunning = true;
+  try {
     const now = new Date();
     const dueProjects = await Project.find({
       escalationMatrixScheduledAt: { $lte: now },
@@ -1526,6 +1758,8 @@ export async function processDueEscalationMatrixUpdates(): Promise<void> {
     }
   } catch (err: any) {
     console.error('[EscalationMatrix] Error in processDueEscalationMatrixUpdates:', err);
+  } finally {
+    isEscalationMatrixJobRunning = false;
   }
 }
 
@@ -1672,10 +1906,17 @@ export async function sendDrawingApprovalOddDayReminder(projectId: any): Promise
     }
 
     const now = new Date();
+    const { startOfTodayIST } = getISTDayRanges(now);
     if (project.postponedUntil && project.postponedUntil > now) {
       return false;
     }
     if (project.whatsapp?.paused || project.pauseReason) {
+      return false;
+    }
+    if (project.drawingApprovalReminderNextDueAt && new Date(project.drawingApprovalReminderNextDueAt) > now) {
+      return false;
+    }
+    if (project.drawingApprovalReminderLastSentAt && new Date(project.drawingApprovalReminderLastSentAt) >= startOfTodayIST) {
       return false;
     }
 
@@ -1702,9 +1943,33 @@ export async function sendDrawingApprovalOddDayReminder(projectId: any): Promise
     }
 
     const reminderText = APPROVED_MILESTONE_TEMPLATES.DRAWING_CABIN_APPROVAL_REMINDER;
+    const groupIdForLog = project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget;
+
+    // Atomically claim today's single-send slot BEFORE dispatching to WhatsApp
+    const claim = await claimDailyAutomatedGroupSend({
+      projectId: project._id,
+      projectCode: project.projectId,
+      groupId: groupIdForLog,
+      inviteTarget,
+      templateName: 'DRAWING_CABIN_APPROVAL_REMINDER',
+      messageText: reminderText,
+      messageType: 'text',
+      now,
+    });
+
+    if (!claim.claimed) {
+      console.log(`[DrawingApprovalReminder] Skipping ${project.projectId}: ${claim.reason}`);
+      return false;
+    }
+
     const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
     if (!res.success) {
       console.warn(`[DrawingApprovalReminder] Failed to send for ${project.projectId}: ${res.error}`);
+      if (claim.logDoc) {
+        claim.logDoc.status = 'FAILED';
+        claim.logDoc.lastError = res.error || 'Failed to send Drawing & Cabin Approval reminder';
+        await claim.logDoc.save().catch(() => {});
+      }
       return false;
     }
 
@@ -1713,26 +1978,20 @@ export async function sendDrawingApprovalOddDayReminder(projectId: any): Promise
     const oddDayNumber = currentCount * 2 - 1;
     const customer = project.customerId as any;
 
-    await WhatsAppMessageLog.create({
-      projectId: project._id,
-      groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-      messageText: reminderText,
-      messageType: 'text',
-      scheduledAt: sentTime,
-      attemptedAt: sentTime,
-      sentAt: sentTime,
-      providerMessageId: res.messageId,
-      status: 'SENT',
-      attemptCount: 1,
-      isDryRun: false,
-    });
+    if (claim.logDoc) {
+      claim.logDoc.status = 'SENT';
+      claim.logDoc.sentAt = sentTime;
+      claim.logDoc.providerMessageId = res.messageId;
+      claim.logDoc.lastError = undefined;
+      await claim.logDoc.save();
+    }
 
     await WhatsAppMessage.create({
       projectId: project._id,
       projectCode: project.projectId,
       customerId: customer?._id || project.customerId,
       customerName: customer?.fullName || project.projectName || 'Customer',
-      groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
+      groupId: groupIdForLog,
       templateName: 'DRAWING_CABIN_APPROVAL_REMINDER',
       messageType: 'template',
       recipientType: 'group',
@@ -1741,6 +2000,7 @@ export async function sendDrawingApprovalOddDayReminder(projectId: any): Promise
       status: 'SENT',
       metaMessageId: res.messageId,
       sentAt: sentTime,
+      idempotencyKey: claim.idempotencyKey,
       isAutomated: true,
     }).catch(() => {});
 
@@ -1771,9 +2031,14 @@ export async function sendDrawingApprovalOddDayReminder(projectId: any): Promise
  * Background processor for odd-day Drawing & Cabin Approval reminders
  */
 export async function processDueDrawingApprovalReminders(): Promise<void> {
-  try {
-    if (!whatsAppWebBot.getStatus().isConnected) return;
+  if (isDrawingApprovalJobRunning) {
+    console.log('[DrawingApprovalReminder] Previous cycle still active. Skipping concurrent run.');
+    return;
+  }
+  if (!whatsAppWebBot.getStatus().isConnected) return;
 
+  isDrawingApprovalJobRunning = true;
+  try {
     const now = new Date();
     const dueProjects = await Project.find({
       projectStatus: 'CUSTOMER_APPROVAL',
@@ -1811,6 +2076,8 @@ export async function processDueDrawingApprovalReminders(): Promise<void> {
     }
   } catch (err: any) {
     console.error('[DrawingApprovalReminder] Error in processDueDrawingApprovalReminders:', err);
+  } finally {
+    isDrawingApprovalJobRunning = false;
   }
 }
 
@@ -1828,10 +2095,18 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
     }
 
     const now = new Date();
+    const { startOfTodayIST } = getISTDayRanges(now);
     if (project.postponedUntil && project.postponedUntil > now) {
       return false;
     }
     if (project.whatsapp?.paused || project.pauseReason) {
+      return false;
+    }
+    const nextProdPayDue = project.productionPaymentReminderNextDueAt || project.productionPaymentReminderScheduledAt;
+    if (nextProdPayDue && new Date(nextProdPayDue) > now) {
+      return false;
+    }
+    if (project.productionPaymentReminderLastSentAt && new Date(project.productionPaymentReminderLastSentAt) >= startOfTodayIST) {
       return false;
     }
 
@@ -1890,9 +2165,33 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
       return false;
     }
 
+    const groupIdForLog = project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget;
+
+    // Atomically claim today's single-send slot BEFORE dispatching to WhatsApp
+    const claim = await claimDailyAutomatedGroupSend({
+      projectId: project._id,
+      projectCode: project.projectId,
+      groupId: groupIdForLog,
+      inviteTarget,
+      templateName: 'PRODUCTION_PAYMENT_REMINDER',
+      messageText: reminderText,
+      messageType: 'text',
+      now,
+    });
+
+    if (!claim.claimed) {
+      console.log(`[ProductionReminder] Skipping ${project.projectId}: ${claim.reason}`);
+      return false;
+    }
+
     const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
     if (!res.success) {
       console.warn(`[ProductionReminder] Failed to send for ${project.projectId}: ${res.error}`);
+      if (claim.logDoc) {
+        claim.logDoc.status = 'FAILED';
+        claim.logDoc.lastError = res.error || 'Failed to send Production Payment reminder';
+        await claim.logDoc.save().catch(() => {});
+      }
       return false;
     }
 
@@ -1901,26 +2200,20 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
     const newCount = (project.productionPaymentReminderCount || 1) + 1;
     const oddDayNumber = newCount * 2 - 1; // 1->1, 2->3, 3->5, 4->7...
 
-    await WhatsAppMessageLog.create({
-      projectId: project._id,
-      groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-      messageText: reminderText,
-      messageType: 'text',
-      scheduledAt: sentTime,
-      attemptedAt: sentTime,
-      sentAt: sentTime,
-      providerMessageId: res.messageId,
-      status: 'SENT',
-      attemptCount: 1,
-      isDryRun: false,
-    });
+    if (claim.logDoc) {
+      claim.logDoc.status = 'SENT';
+      claim.logDoc.sentAt = sentTime;
+      claim.logDoc.providerMessageId = res.messageId;
+      claim.logDoc.lastError = undefined;
+      await claim.logDoc.save();
+    }
 
     await WhatsAppMessage.create({
       projectId: project._id,
       projectCode: project.projectId,
       customerId: customer?._id || project.customerId,
       customerName: customer?.fullName || project.projectName || 'Customer',
-      groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
+      groupId: groupIdForLog,
       templateName: 'PRODUCTION_PAYMENT_REMINDER',
       messageType: 'template',
       recipientType: 'group',
@@ -1929,6 +2222,7 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
       status: 'SENT',
       metaMessageId: res.messageId,
       sentAt: sentTime,
+      idempotencyKey: claim.idempotencyKey,
       isAutomated: true,
     }).catch(() => {});
 
@@ -1961,9 +2255,14 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
  * Background processor for odd-day production payment reminders (checked periodically)
  */
 export async function processDueProductionPaymentReminders(): Promise<void> {
-  try {
-    if (!whatsAppWebBot.getStatus().isConnected) return;
+  if (isProductionPaymentJobRunning) {
+    console.log('[ProductionReminder] Previous cycle still active. Skipping concurrent run.');
+    return;
+  }
+  if (!whatsAppWebBot.getStatus().isConnected) return;
 
+  isProductionPaymentJobRunning = true;
+  try {
     const now = new Date();
     // Strictly only projects currently in Production Payment (ENGINEERING) after Drawing & Cabin Approval is Done
     const dueProjects = await Project.find({
@@ -1983,6 +2282,8 @@ export async function processDueProductionPaymentReminders(): Promise<void> {
     }
   } catch (err: any) {
     console.error('[ProductionReminder] Error in processDueProductionPaymentReminders:', err);
+  } finally {
+    isProductionPaymentJobRunning = false;
   }
 }
 
@@ -2096,10 +2397,17 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
     if (project.readinessPaymentReminderStopped) return false;
 
     const now = new Date();
+    const { startOfTodayIST } = getISTDayRanges(now);
     if (project.postponedUntil && project.postponedUntil > now) {
       return false;
     }
     if (project.whatsapp?.paused || project.pauseReason) {
+      return false;
+    }
+    if (project.readinessPaymentReminderNextDueAt && new Date(project.readinessPaymentReminderNextDueAt) > now) {
+      return false;
+    }
+    if (project.readinessPaymentReminderLastSentAt && new Date(project.readinessPaymentReminderLastSentAt) >= startOfTodayIST) {
       return false;
     }
 
@@ -2158,9 +2466,33 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
       return false;
     }
 
+    const groupIdForLog = project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget;
+
+    // Atomically claim today's single-send slot BEFORE dispatching to WhatsApp
+    const claim = await claimDailyAutomatedGroupSend({
+      projectId: project._id,
+      projectCode: project.projectId,
+      groupId: groupIdForLog,
+      inviteTarget,
+      templateName: 'READINESS_PAYMENT_REMINDER',
+      messageText: reminderText,
+      messageType: 'text',
+      now,
+    });
+
+    if (!claim.claimed) {
+      console.log(`[ReadinessReminder] Skipping ${project.projectId}: ${claim.reason}`);
+      return false;
+    }
+
     const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
     if (!res.success) {
       console.warn(`[ReadinessReminder] Failed to send for ${project.projectId}: ${res.error}`);
+      if (claim.logDoc) {
+        claim.logDoc.status = 'FAILED';
+        claim.logDoc.lastError = res.error || 'Failed to send Readiness Payment reminder';
+        await claim.logDoc.save().catch(() => {});
+      }
       return false;
     }
 
@@ -2169,26 +2501,20 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
     const newCount = (project.readinessPaymentReminderCount || 1) + 1;
     const oddDayNumber = newCount * 2 - 1; // 1->1, 2->3, 3->5, 4->7...
 
-    await WhatsAppMessageLog.create({
-      projectId: project._id,
-      groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-      messageText: reminderText,
-      messageType: 'text',
-      scheduledAt: sentTime,
-      attemptedAt: sentTime,
-      sentAt: sentTime,
-      providerMessageId: res.messageId,
-      status: 'SENT',
-      attemptCount: 1,
-      isDryRun: false,
-    });
+    if (claim.logDoc) {
+      claim.logDoc.status = 'SENT';
+      claim.logDoc.sentAt = sentTime;
+      claim.logDoc.providerMessageId = res.messageId;
+      claim.logDoc.lastError = undefined;
+      await claim.logDoc.save();
+    }
 
     await WhatsAppMessage.create({
       projectId: project._id,
       projectCode: project.projectId,
       customerId: customer?._id || project.customerId,
       customerName: customer?.fullName || project.projectName || 'Customer',
-      groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
+      groupId: groupIdForLog,
       templateName: 'READINESS_PAYMENT_REMINDER',
       messageType: 'template',
       recipientType: 'group',
@@ -2197,6 +2523,7 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
       status: 'SENT',
       metaMessageId: res.messageId,
       sentAt: sentTime,
+      idempotencyKey: claim.idempotencyKey,
       isAutomated: true,
     }).catch(() => {});
 
@@ -2228,9 +2555,14 @@ export async function sendReadinessPaymentOddDayReminder(projectId: any): Promis
  * Background processor for odd-day Readiness Payment reminders (checked periodically)
  */
 export async function processDueReadinessPaymentReminders(): Promise<void> {
-  try {
-    if (!whatsAppWebBot.getStatus().isConnected) return;
+  if (isReadinessPaymentJobRunning) {
+    console.log('[ReadinessReminder] Previous cycle still active. Skipping concurrent run.');
+    return;
+  }
+  if (!whatsAppWebBot.getStatus().isConnected) return;
 
+  isReadinessPaymentJobRunning = true;
+  try {
     const now = new Date();
     const dueProjects = await Project.find({
       readinessPaymentReminderNextDueAt: { $lte: now },
@@ -2246,6 +2578,8 @@ export async function processDueReadinessPaymentReminders(): Promise<void> {
     }
   } catch (err: any) {
     console.error('[ReadinessReminder] Error in processDueReadinessPaymentReminders:', err);
+  } finally {
+    isReadinessPaymentJobRunning = false;
   }
 }
 
@@ -2275,6 +2609,10 @@ export async function dismissScheduleDateRemindersForProject(projectId: any): Pr
  * are dispatched if not already delivered in the last 3 hours or if force=true.
  */
 export async function checkScheduleDateReminders(force: boolean = false): Promise<void> {
+  if (isScheduleDateJobRunning && !force) {
+    return;
+  }
+  isScheduleDateJobRunning = true;
   try {
     const now = new Date();
     const projects = await Project.find({
@@ -2344,6 +2682,8 @@ export async function checkScheduleDateReminders(force: boolean = false): Promis
     }
   } catch (err: any) {
     console.error('[Scheduler] Error checking schedule date reminders:', err);
+  } finally {
+    isScheduleDateJobRunning = false;
   }
 }
 
@@ -2352,6 +2692,10 @@ export async function checkScheduleDateReminders(force: boolean = false): Promis
  * and guarantees that a WhatsApp reminder is sent directly to yourself using the WhatsApp bot number.
  */
 export async function processDueReminders(): Promise<void> {
+  if (isDueRemindersJobRunning) {
+    return;
+  }
+  isDueRemindersJobRunning = true;
   try {
     const now = new Date();
     const dueReminders = await Reminder.find({
@@ -2396,6 +2740,8 @@ export async function processDueReminders(): Promise<void> {
     }
   } catch (err: any) {
     console.error('[Scheduler] Error processing due reminders:', err);
+  } finally {
+    isDueRemindersJobRunning = false;
   }
 }
 
@@ -2654,42 +3000,64 @@ export function collectScheduledWhatsAppActions(
 }
 
 /**
- * Initializes server-side scheduler (runs every morning at 09:00, with a periodic 15-minute check)
+ * Single non-overlapping runner for all automated customer-group WhatsApp updates & odd-day reminders.
  */
-export function initScheduler(): void {
-  console.log('[Scheduler] Initializing Alpha Elevators WhatsApp automation scheduler...');
-
-  // Standard production schedule: Runs every day at 09:00 AM Asia/Kolkata
-  cron.schedule(
-    '0 9 * * *',
-    async () => {
-      console.log('[Scheduler] Running daily 09:00 AM WhatsApp automation cycle...');
-      await processDueWhatsAppUpdates();
-      await processDueDrawingApprovalReminders();
-      await processDueProductionPaymentReminders();
-      await processDueReadinessPaymentReminders();
-    },
-    {
-      timezone: 'Asia/Kolkata',
-    }
-  );
-
-  // Periodic check: Checks every 1 minute for due WhatsApp milestone updates & odd-day reminders
-  cron.schedule('* * * * *', async () => {
+async function runAutomatedGroupDispatchCycle(): Promise<void> {
+  if (isAutoDispatchCycleRunning) {
+    return;
+  }
+  isAutoDispatchCycleRunning = true;
+  try {
     await processDueWhatsAppUpdates();
     await processDueDrawingApprovalReminders();
     await processDueProductionPaymentReminders();
     await processDueReadinessPaymentReminders();
-  });
+  } catch (err: any) {
+    console.error('[Scheduler] Error in runAutomatedGroupDispatchCycle:', err);
+  } finally {
+    isAutoDispatchCycleRunning = false;
+  }
+}
 
-  // Periodic heartbeat: Checks every 15 minutes for 3-hour CRM reminders, due escalation matrices, and reminders
-  cron.schedule('*/15 * * * *', async () => {
+/**
+ * Single non-overlapping runner for 15-minute heartbeat tasks (3-hr self site-visit reminders, CRM reminders, escalation matrix).
+ */
+async function runHeartbeatMaintenanceCycle(): Promise<void> {
+  if (isHeartbeatRunning) {
+    return;
+  }
+  isHeartbeatRunning = true;
+  try {
     await checkScheduleDateReminders();
     await processDueReminders();
     await processDueEscalationMatrixUpdates();
-    await processDueDrawingApprovalReminders();
-    await processDueProductionPaymentReminders();
-    await processDueReadinessPaymentReminders();
+  } catch (err: any) {
+    console.error('[Scheduler] Error in runHeartbeatMaintenanceCycle:', err);
+  } finally {
+    isHeartbeatRunning = false;
+  }
+}
+
+/**
+ * Initializes server-side scheduler with non-overlapping mutex-guarded schedules
+ * (single 1-minute automation loop + separate 15-minute heartbeat — never collides at 09:00 AM IST).
+ */
+export function initScheduler(): void {
+  if (schedulerInitialized) {
+    console.log('[Scheduler] Already initialized — skipping duplicate initScheduler() call.');
+    return;
+  }
+  schedulerInitialized = true;
+  console.log('[Scheduler] Initializing Alpha Elevators WhatsApp automation scheduler...');
+
+  // Single unified 1-minute automation loop (naturally fires at 09:00 AM IST and every minute without overlap)
+  cron.schedule('* * * * *', async () => {
+    await runAutomatedGroupDispatchCycle();
+  });
+
+  // Separate 15-minute heartbeat for self site-visit reminders, CRM due reminders, and escalation matrix
+  cron.schedule('*/15 * * * *', async () => {
+    await runHeartbeatMaintenanceCycle();
   });
 
   // Enroll existing CUSTOMER_APPROVAL projects (with valid WhatsApp group links) into automatic Drawing Approval Reminders
@@ -2814,13 +3182,9 @@ export function initScheduler(): void {
     })
     .catch((err) => console.error('[Scheduler] Release stale prod_stage locks notice:', err.message));
 
-  // Initial check on server start
-  checkScheduleDateReminders().catch((err) => console.error('[Scheduler] Initial checkScheduleDateReminders error:', err));
-  processDueReminders().catch((err) => console.error('[Scheduler] Initial processDueReminders error:', err));
-  processDueEscalationMatrixUpdates().catch((err) => console.error('[Scheduler] Initial processDueEscalationMatrixUpdates error:', err));
-  processDueDrawingApprovalReminders().catch((err) => console.error('[Scheduler] Initial processDueDrawingApprovalReminders error:', err));
-  processDueProductionPaymentReminders().catch((err) => console.error('[Scheduler] Initial processDueProductionPaymentReminders error:', err));
-  processDueReadinessPaymentReminders().catch((err) => console.error('[Scheduler] Initial processDueReadinessPaymentReminders error:', err));
+  // Initial check on server start (non-overlapping mutex-guarded)
+  runHeartbeatMaintenanceCycle().catch((err) => console.error('[Scheduler] Initial heartbeat error:', err));
+  runAutomatedGroupDispatchCycle().catch((err) => console.error('[Scheduler] Initial dispatch cycle error:', err));
 
-  console.log('[Scheduler] Daily 09:00 AM IST & 15-minute heartbeat scheduler active.');
+  console.log('[Scheduler] Unified 1-minute automation loop & 15-minute heartbeat scheduler active (single-send mutex + atomic idempotency enabled).');
 }

@@ -501,9 +501,27 @@ class WhatsAppWebBotService {
       throw new Error('WhatsApp Web Bot is not connected. Please scan the QR code first.');
     }
 
+    const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms / 1000}s`)), ms);
+        promise
+          .then((val) => {
+            clearTimeout(timer);
+            resolve(val);
+          })
+          .catch((err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+      });
+
     try {
       console.log(`[WhatsAppWebBot] Joining group via invite code: ${inviteCode}`);
-      const groupJid = await this.sock.groupAcceptInvite(inviteCode);
+      const groupJid = await withTimeout<string | undefined>(
+        this.sock.groupAcceptInvite(inviteCode),
+        20000,
+        'groupAcceptInvite'
+      );
       const resolvedJid = groupJid ? (groupJid.endsWith('@g.us') ? groupJid : `${groupJid}@g.us`) : '';
       if (resolvedJid) {
         this.groupJidCache.set(inviteCode, resolvedJid);
@@ -515,7 +533,11 @@ class WhatsAppWebBotService {
       console.log(`[WhatsAppWebBot] groupAcceptInvite notice: ${msg}`);
       // If already in group, get group metadata by invite info
       try {
-        const inviteInfo = await this.sock.groupGetInviteInfo(inviteCode);
+        const inviteInfo: any = await withTimeout(
+          this.sock.groupGetInviteInfo(inviteCode),
+          20000,
+          'groupGetInviteInfo'
+        );
         if (inviteInfo?.id) {
           const groupJid = `${inviteInfo.id}@g.us`;
           this.groupJidCache.set(inviteCode, groupJid);
@@ -525,18 +547,6 @@ class WhatsAppWebBotService {
       } catch (infoErr: any) {
         console.error('[WhatsAppWebBot] Could not fetch invite info:', infoErr.message);
       }
-    }
-
-    // Fallback: list all participating groups to find matching group
-    try {
-      const groups: Record<string, any> = (await this.sock.groupFetchAllParticipating()) || {};
-      for (const [jid, metadata] of Object.entries(groups)) {
-        if (metadata?.subject) {
-          this.groupJidCache.set(metadata.subject, jid);
-        }
-      }
-    } catch {
-      // ignore
     }
 
     throw new Error('Could not resolve WhatsApp group from invite link. Make sure the bot is an accepted participant.');
