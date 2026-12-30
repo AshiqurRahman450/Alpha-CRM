@@ -1618,6 +1618,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       base['Shaft Model'] = '';
       base['Drawing URL'] = '';
       base['Order Value'] = 0;
+      base['Discount Amount'] = 0;
       base['Lift Amount'] = 0;
       base['Lift Base Amount'] = 0;
       base['Lift Discount Amount'] = 0;
@@ -1728,6 +1729,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       const shaftAmount = p.shaftAmount !== undefined && p.shaftAmount !== null ? p.shaftAmount : 0;
       const shaftBaseAmount = p.shaftBaseAmount !== undefined && p.shaftBaseAmount !== null ? p.shaftBaseAmount : 0;
       const shaftDiscountAmount = p.shaftDiscountAmount !== undefined && p.shaftDiscountAmount !== null ? p.shaftDiscountAmount : 0;
+      const discountAmount = Math.max(0, Number(liftDiscountAmount || 0) + Number(shaftDiscountAmount || 0));
       const productionPaymentPercent = p.productionPaymentPercent !== undefined && p.productionPaymentPercent !== null ? p.productionPaymentPercent : 0;
       const readinessNotificationPercent = p.readinessNotificationPercent !== undefined && p.readinessNotificationPercent !== null ? p.readinessNotificationPercent : 0;
       const dispatchMaterialsPercent = p.dispatchMaterialsPercent !== undefined && p.dispatchMaterialsPercent !== null ? p.dispatchMaterialsPercent : 0;
@@ -1797,6 +1799,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
           'Shaft Model': shaftModel,
           'Drawing URL': drawingUrl,
           'Order Value': orderValue,
+          'Discount Amount': discountAmount,
           'Lift Amount': liftAmount,
           'Lift Base Amount': liftBaseAmount,
           'Lift Discount Amount': liftDiscountAmount,
@@ -1893,6 +1896,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
         'Shaft Model': shaftModel,
         'Drawing URL': drawingUrl,
         'Order Value': orderValue,
+        'Discount Amount': discountAmount,
         'Lift Amount': liftAmount,
         'Lift Base Amount': liftBaseAmount,
         'Lift Discount Amount': liftDiscountAmount,

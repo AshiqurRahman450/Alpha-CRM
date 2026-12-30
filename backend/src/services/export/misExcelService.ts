@@ -683,6 +683,13 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     hAlign: 'right',
     numFmtId: NUM_FMT.INR,
   });
+  const S_TOTAL_INR_AMBER = styles.register({
+    font: { size: 10.5, bold: true, color: 'FF92400E' },
+    fill: 'FFE0E7FF',
+    border: 'total',
+    hAlign: 'right',
+    numFmtId: NUM_FMT.INR,
+  });
   const S_TOTAL_INR_ROSE = styles.register({
     font: { size: 10.5, bold: true, color: 'FF9F1239' },
     fill: 'FFE0E7FF',
@@ -703,6 +710,9 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     const customer = (p.customerId && typeof p.customerId === 'object' ? p.customerId : {}) as any;
     const effectiveOrderDate = p.orderDate || p.createdAt;
     const orderValue = Number(p.orderValue || 0);
+    const liftDiscountAmount = Number(p.liftDiscountAmount || 0);
+    const shaftDiscountAmount = Number(p.shaftDiscountAmount || 0);
+    const discountAmount = Math.max(0, liftDiscountAmount + shaftDiscountAmount);
     const totalPaid = Number(p.totalPaid || 0);
     const balanceAmount = Math.max(
       0,
@@ -739,6 +749,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
       stageLabel,
       paymentLabel,
       orderValue,
+      discountAmount,
       totalPaid,
       balanceAmount,
       collectionRatio,
@@ -756,6 +767,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
   });
 
   const grandOrderValue = misRecords.reduce((s, r) => s + r.orderValue, 0);
+  const grandDiscountAmount = misRecords.reduce((s, r) => s + r.discountAmount, 0);
   const grandTotalPaid = misRecords.reduce((s, r) => s + r.totalPaid, 0);
   const grandBalance = misRecords.reduce((s, r) => s + r.balanceAmount, 0);
   const grandCollectionRatio = grandOrderValue > 0 ? grandTotalPaid / grandOrderValue : 0;
@@ -791,18 +803,19 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     26, // M: Current Stage
     15, // N: Payment Status
     17, // O: Order Value (₹)
-    17, // P: Amount Paid (₹)
-    17, // Q: Pending Balance (₹)
-    13, // R: Collection %
-    18, // S: Assigned TL
-    18, // T: BDM / Sales Staff
-    18, // U: Project Executive
-    15, // V: Expected Delivery
-    15, // W: Next Update Date
-    14, // X: WhatsApp Group
-    18, // Y: Quotation No
-    22, // Z: Transport / Tracking
-    34, // AA: Remarks / Notes
+    17, // P: Discount Amount (₹)
+    17, // Q: Amount Paid (₹)
+    17, // R: Pending Balance (₹)
+    13, // S: Collection %
+    18, // T: Assigned TL
+    18, // U: BDM / Sales Staff
+    18, // V: Project Executive
+    15, // W: Expected Delivery
+    15, // X: Next Update Date
+    14, // Y: WhatsApp Group
+    18, // Z: Quotation No
+    22, // AA: Transport / Tracking
+    34, // AB: Remarks / Notes
   ];
   const MIS_COL_COUNT = wsMis.colWidths.length;
 
@@ -885,34 +898,47 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     11,
     12,
     13,
-    'COLLECTED',
+    'DISCOUNT',
     misRecords.length > 0
-      ? { formula: `SUBTOTAL(9,P${firstDataRow}:P${lastDataRow})`, result: grandTotalPaid }
+      ? { formula: `SUBTOTAL(9,P${firstDataRow}:P${lastDataRow})`, result: grandDiscountAmount }
       : 0,
     NUM_FMT.INR,
-    'FFD1FAE5',
-    'FF065F46'
+    'FFFEF3C7',
+    'FF92400E'
   );
   addKpiBlock(
     15,
     16,
     17,
     18,
+    'COLLECTED',
+    misRecords.length > 0
+      ? { formula: `SUBTOTAL(9,Q${firstDataRow}:Q${lastDataRow})`, result: grandTotalPaid }
+      : 0,
+    NUM_FMT.INR,
+    'FFD1FAE5',
+    'FF065F46'
+  );
+  addKpiBlock(
+    20,
+    21,
+    22,
+    23,
     'PENDING BALANCE',
     misRecords.length > 0
-      ? { formula: `SUBTOTAL(9,Q${firstDataRow}:Q${lastDataRow})`, result: grandBalance }
+      ? { formula: `SUBTOTAL(9,R${firstDataRow}:R${lastDataRow})`, result: grandBalance }
       : 0,
     NUM_FMT.INR,
     'FFFFE4E6',
     'FF9F1239'
   );
   addKpiBlock(
-    20,
-    21,
-    22,
-    22,
+    25,
+    26,
+    27,
+    28,
     'COLLECTION %',
-    misRecords.length > 0 ? { formula: 'IF(G4>0,L4/G4,0)', result: grandCollectionRatio } : 0,
+    misRecords.length > 0 ? { formula: 'IF(G4>0,Q4/G4,0)', result: grandCollectionRatio } : 0,
     NUM_FMT.PCT,
     'FFCCFBF1',
     'FF115E59'
@@ -937,6 +963,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     'Current Stage',
     'Payment Status',
     'Order Value (₹)',
+    'Discount Amount (₹)',
     'Amount Paid (₹)',
     'Pending Balance (₹)',
     'Collection %',
@@ -994,6 +1021,13 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
       hAlign: 'right',
       numFmtId: NUM_FMT.INR,
     });
+    const sDiscount = styles.register({
+      font: { size: 10, bold: rec.discountAmount > 0, color: rec.discountAmount > 0 ? 'FF92400E' : 'FF64748B' },
+      fill: bg,
+      border: 'thin',
+      hAlign: 'right',
+      numFmtId: NUM_FMT.INR,
+    });
     const sPaid = styles.register({
       font: { size: 10, bold: true, color: 'FF047857' },
       fill: bg,
@@ -1038,23 +1072,24 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     wsMis.setCell(rowNum, 13, rec.stageLabel, sStage);
     wsMis.setCell(rowNum, 14, rec.paymentLabel, sPay);
     wsMis.setCell(rowNum, 15, rec.orderValue, sOrderVal);
-    wsMis.setCell(rowNum, 16, rec.totalPaid, sPaid);
-    wsMis.setCell(rowNum, 17, rec.balanceAmount, sBal);
+    wsMis.setCell(rowNum, 16, rec.discountAmount, sDiscount);
+    wsMis.setCell(rowNum, 17, rec.totalPaid, sPaid);
+    wsMis.setCell(rowNum, 18, rec.balanceAmount, sBal);
     wsMis.setCell(
       rowNum,
-      18,
-      { formula: `IF(O${rowNum}>0,P${rowNum}/O${rowNum},0)`, result: rec.collectionRatio },
+      19,
+      { formula: `IF(O${rowNum}>0,Q${rowNum}/O${rowNum},0)`, result: rec.collectionRatio },
       sPct
     );
-    wsMis.setCell(rowNum, 19, rec.assignedTl, sCenter);
-    wsMis.setCell(rowNum, 20, rec.bdmOrStaff, sLeft);
-    wsMis.setCell(rowNum, 21, rec.projectExecutive, sLeft);
-    wsMis.setCell(rowNum, 22, rec.expectedDeliveryStr, sCenter);
-    wsMis.setCell(rowNum, 23, rec.nextUpdateStr, sCenter);
-    wsMis.setCell(rowNum, 24, rec.waStatus, sWa);
-    wsMis.setCell(rowNum, 25, rec.quotationOfferNo, sCenter);
-    wsMis.setCell(rowNum, 26, rec.transportSummary, sLeft);
-    wsMis.setCell(rowNum, 27, rec.remarks, sWrap);
+    wsMis.setCell(rowNum, 20, rec.assignedTl, sCenter);
+    wsMis.setCell(rowNum, 21, rec.bdmOrStaff, sLeft);
+    wsMis.setCell(rowNum, 22, rec.projectExecutive, sLeft);
+    wsMis.setCell(rowNum, 23, rec.expectedDeliveryStr, sCenter);
+    wsMis.setCell(rowNum, 24, rec.nextUpdateStr, sCenter);
+    wsMis.setCell(rowNum, 25, rec.waStatus, sWa);
+    wsMis.setCell(rowNum, 26, rec.quotationOfferNo, sCenter);
+    wsMis.setCell(rowNum, 27, rec.transportSummary, sLeft);
+    wsMis.setCell(rowNum, 28, rec.remarks, sWrap);
   });
 
   // Grand Total Row (placed directly below data & OUTSIDE AutoFilter range)
@@ -1084,23 +1119,31 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     totalRowNum,
     16,
     misRecords.length > 0
-      ? { formula: `SUBTOTAL(9,P${firstDataRow}:P${lastDataRow})`, result: grandTotalPaid }
+      ? { formula: `SUBTOTAL(9,P${firstDataRow}:P${lastDataRow})`, result: grandDiscountAmount }
       : 0,
-    S_TOTAL_INR_GREEN
+    S_TOTAL_INR_AMBER
   );
   wsMis.setCell(
     totalRowNum,
     17,
     misRecords.length > 0
-      ? { formula: `SUBTOTAL(9,Q${firstDataRow}:Q${lastDataRow})`, result: grandBalance }
+      ? { formula: `SUBTOTAL(9,Q${firstDataRow}:Q${lastDataRow})`, result: grandTotalPaid }
       : 0,
-    S_TOTAL_INR_ROSE
+    S_TOTAL_INR_GREEN
   );
   wsMis.setCell(
     totalRowNum,
     18,
     misRecords.length > 0
-      ? { formula: `IF(O${totalRowNum}>0,P${totalRowNum}/O${totalRowNum},0)`, result: grandCollectionRatio }
+      ? { formula: `SUBTOTAL(9,R${firstDataRow}:R${lastDataRow})`, result: grandBalance }
+      : 0,
+    S_TOTAL_INR_ROSE
+  );
+  wsMis.setCell(
+    totalRowNum,
+    19,
+    misRecords.length > 0
+      ? { formula: `IF(O${totalRowNum}>0,Q${totalRowNum}/O${totalRowNum},0)`, result: grandCollectionRatio }
       : 0,
     S_TOTAL_PCT
   );
@@ -1113,18 +1156,18 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
   // SHEET 2: MIS Summary (Month, Stage, TL, Staff, Payment Breakdowns)
   // =========================================================================
   const wsSummary = new SheetBuilder('MIS Summary', 'FF4F46E5');
-  wsSummary.colWidths = [32, 14, 20, 20, 20, 16];
+  wsSummary.colWidths = [32, 14, 20, 20, 20, 20, 16];
 
   wsSummary.setRowHeight(1, 30);
   wsSummary.setCell(1, 1, 'ALPHA ELEVATORS — EXECUTIVE MIS SUMMARY DASHBOARD', S_TITLE);
-  wsSummary.merge(1, 1, 1, 6, S_TITLE);
+  wsSummary.merge(1, 1, 1, 7, S_TITLE);
 
   let curRow = 3;
 
   // Section 1: Overview
   wsSummary.setRowHeight(curRow, 24);
   wsSummary.setCell(curRow, 1, '1. REPORT OVERVIEW & APPLIED FILTERS', S_SECTION);
-  wsSummary.merge(curRow, 1, curRow, 6, S_SECTION);
+  wsSummary.merge(curRow, 1, curRow, 7, S_SECTION);
   curRow++;
 
   const sOvLbl = styles.register({
@@ -1141,6 +1184,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     ['Applied Filters', appliedFiltersText || 'All Projects', 0, 'FF1E3A8A'],
     ['Total Projects', misRecords.length, NUM_FMT.INT, 'FF0F172A'],
     ['Total Order Value (₹)', grandOrderValue, NUM_FMT.INR, 'FF0F172A'],
+    ['Total Discount Amount (₹)', grandDiscountAmount, NUM_FMT.INR, 'FF92400E'],
     ['Total Payment Collected (₹)', grandTotalPaid, NUM_FMT.INR, 'FF047857'],
     ['Total Pending Balance (₹)', grandBalance, NUM_FMT.INR, 'FFBE123C'],
     ['Overall Collection %', grandCollectionRatio, NUM_FMT.PCT, 'FF0F766E'],
@@ -1158,7 +1202,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
       numFmtId,
     });
     wsSummary.setCell(curRow, 2, val, valSt);
-    wsSummary.merge(curRow, 2, curRow, 6, valSt);
+    wsSummary.merge(curRow, 2, curRow, 7, valSt);
     curRow++;
   });
   curRow += 1;
@@ -1168,6 +1212,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     sortKey?: string;
     count: number;
     orderValue: number;
+    discount: number;
     paid: number;
     balance: number;
   }
@@ -1179,9 +1224,10 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     const map = new Map<string, BreakdownBucket>();
     for (const r of misRecords) {
       const { key, label, sortKey } = keyFn(r);
-      const existing = map.get(key) || { label, sortKey, count: 0, orderValue: 0, paid: 0, balance: 0 };
+      const existing = map.get(key) || { label, sortKey, count: 0, orderValue: 0, discount: 0, paid: 0, balance: 0 };
       existing.count += 1;
       existing.orderValue += r.orderValue;
+      existing.discount += r.discountAmount;
       existing.paid += r.totalPaid;
       existing.balance += r.balanceAmount;
       map.set(key, existing);
@@ -1199,7 +1245,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
   ) => {
     wsSummary.setRowHeight(curRow, 24);
     wsSummary.setCell(curRow, 1, sectionTitle, S_SECTION);
-    wsSummary.merge(curRow, 1, curRow, 6, S_SECTION);
+    wsSummary.merge(curRow, 1, curRow, 7, S_SECTION);
     curRow++;
 
     const hdrRow = curRow++;
@@ -1208,6 +1254,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
       firstColLabel,
       'Projects',
       'Order Value (₹)',
+      'Discount Amount (₹)',
       'Collected (₹)',
       'Pending Balance (₹)',
       lastColMode === 'collectionPct' ? 'Collection %' : 'Share of Projects',
@@ -1247,20 +1294,26 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
       wsSummary.setCell(
         curRow,
         4,
+        b.discount,
+        styles.register({ font: { color: b.discount > 0 ? 'FF92400E' : 'FF64748B' }, fill: bg, border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR })
+      );
+      wsSummary.setCell(
+        curRow,
+        5,
         b.paid,
         styles.register({ font: { color: 'FF047857' }, fill: bg, border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR })
       );
       wsSummary.setCell(
         curRow,
-        5,
+        6,
         b.balance,
         styles.register({ font: { color: b.balance > 0 ? 'FFBE123C' : 'FF64748B' }, fill: bg, border: 'thin', hAlign: 'right', numFmtId: NUM_FMT.INR })
       );
       wsSummary.setCell(
         curRow,
-        6,
+        7,
         lastColMode === 'collectionPct'
-          ? { formula: `IF(C${curRow}>0,D${curRow}/C${curRow},0)`, result: pctVal }
+          ? { formula: `IF(C${curRow}>0,E${curRow}/C${curRow},0)`, result: pctVal }
           : misRecords.length > 0
           ? { formula: `B${curRow}/${misRecords.length}`, result: pctVal }
           : 0,
@@ -1287,21 +1340,27 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     wsSummary.setCell(
       curRow,
       4,
-      buckets.length > 0 ? { formula: `SUM(D${startR}:D${endR})`, result: grandTotalPaid } : 0,
-      S_TOTAL_INR_GREEN
+      buckets.length > 0 ? { formula: `SUM(D${startR}:D${endR})`, result: grandDiscountAmount } : 0,
+      S_TOTAL_INR_AMBER
     );
     wsSummary.setCell(
       curRow,
       5,
-      buckets.length > 0 ? { formula: `SUM(E${startR}:E${endR})`, result: grandBalance } : 0,
-      S_TOTAL_INR_ROSE
+      buckets.length > 0 ? { formula: `SUM(E${startR}:E${endR})`, result: grandTotalPaid } : 0,
+      S_TOTAL_INR_GREEN
     );
     wsSummary.setCell(
       curRow,
       6,
+      buckets.length > 0 ? { formula: `SUM(F${startR}:F${endR})`, result: grandBalance } : 0,
+      S_TOTAL_INR_ROSE
+    );
+    wsSummary.setCell(
+      curRow,
+      7,
       lastColMode === 'collectionPct'
         ? buckets.length > 0
-          ? { formula: `IF(C${curRow}>0,D${curRow}/C${curRow},0)`, result: grandCollectionRatio }
+          ? { formula: `IF(C${curRow}>0,E${curRow}/C${curRow},0)`, result: grandCollectionRatio }
           : 0
         : misRecords.length > 0
         ? 1
@@ -1467,6 +1526,7 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
 
     const currencyCols = new Set([
       'Order Value',
+      'Discount Amount',
       'Lift Amount',
       'Lift Base Amount',
       'Lift Discount Amount',
