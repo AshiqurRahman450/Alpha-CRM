@@ -724,7 +724,17 @@ export async function buildProjectsMisWorkbookBuffer(options: MisExportOptions):
     const paymentLabel = formatPaymentStatusLabel(p.paymentStatus, orderValue, totalPaid);
     const stageLabel = formatStageLabel(p.projectStatus);
     const assignedTl = (p.assignedTl || customer.assignedTl || '').trim() || 'Unassigned';
-    const bdmOrStaff = (p.assignedEmployee || customer.assignedEmployee || '').trim() || 'Unassigned';
+    const bdmOrStaff =
+      (
+        p.resolvedBdmName ||
+        (customer.bdmId && typeof customer.bdmId === 'object' ? customer.bdmId.name : '') ||
+        customer.bdmName ||
+        (p.bdmId && typeof p.bdmId === 'object' ? p.bdmId.name : '') ||
+        p.bdmName ||
+        customer.assignedEmployee ||
+        p.assignedEmployee ||
+        ''
+      ).trim() || 'Unassigned';
     const projectExecutive = (p.projectExecutive || p.projectManager || '').trim() || '—';
     const cityOrSite = (customer.city || p.siteAddress || customer.address || '').trim() || '—';
     const waLinked = Boolean(p.whatsappGroupId || p.whatsapp?.groupId);

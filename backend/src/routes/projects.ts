@@ -1352,7 +1352,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       query.$and = andConditions;
     }
 
-    const [rawExportProjects, linkedExportQuotations] = await Promise.all([
+    const [rawExportProjects, linkedExportQuotations, allExportUsers] = await Promise.all([
       Project.find(query).select('-drawingData').populate('customerId').sort({ createdAt: -1 }),
       Quotation.find({
         $or: [
@@ -1361,10 +1361,25 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
           { createdProjectCode: { $exists: true, $nin: ['', null] } },
         ],
       })
-        .select('offerNo createdAt createdProjectId createdProjectCode data.offerDate data.clientSignDate data.alphaSignDate')
+        .select('offerNo createdAt createdProjectId createdProjectCode bdmId bdmName data.offerDate data.clientSignDate data.alphaSignDate')
         .sort({ stage: -1, updatedAt: -1 })
         .lean(),
+      User.find({}).select('_id name role').lean(),
     ]);
+
+    const userNameById = new Map<string, string>();
+    for (const u of allExportUsers) {
+      if (u?._id && u?.name) {
+        userNameById.set(String(u._id), String(u.name).trim());
+      }
+    }
+
+    const resolveUserName = (ref: any): string => {
+      if (!ref) return '';
+      if (typeof ref === 'object' && ref.name) return String(ref.name).trim();
+      const idKey = typeof ref === 'object' && ref._id ? String(ref._id) : String(ref);
+      return userNameById.get(idKey) || '';
+    };
 
     const exportQuoteByProjId = new Map<string, any>();
     const exportQuoteByProjCode = new Map<string, any>();
@@ -1377,7 +1392,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       }
     }
 
-    // Resolve effective Order Date (including linked quotation offerDate) consistently with GET /api/projects
+    // Resolve effective Order Date & Customer's actual BDM consistently
     let projects: any[] = rawExportProjects.map((projDoc: any) => {
       const projObj = projDoc.toObject ? projDoc.toObject() : { ...projDoc };
       const projIdStr = String(projObj._id || '');
@@ -1402,6 +1417,21 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
         isLinkedQuoteProject && isDefaultOrderDate && quotationOrderDate
           ? quotationOrderDate
           : projObj.orderDate || quotationOrderDate || projObj.createdAt;
+
+      // Always prioritize the customer's assigned BDM (customer.bdmId -> project.bdmId -> linked quotation BDM)
+      const custObj = (projObj.customerId && typeof projObj.customerId === 'object' ? projObj.customerId : {}) as any;
+      const resolvedBdmName =
+        resolveUserName(custObj.bdmId) ||
+        (custObj.bdmName ? String(custObj.bdmName).trim() : '') ||
+        resolveUserName(projObj.bdmId) ||
+        (projObj.bdmName ? String(projObj.bdmName).trim() : '') ||
+        resolveUserName(matchedQuote?.bdmId) ||
+        (matchedQuote?.bdmName ? String(matchedQuote.bdmName).trim() : '') ||
+        (custObj.assignedEmployee ? String(custObj.assignedEmployee).trim() : '') ||
+        (projObj.assignedEmployee ? String(projObj.assignedEmployee).trim() : '') ||
+        'Unassigned';
+      projObj.resolvedBdmName = resolvedBdmName;
+
       return projObj;
     });
 
@@ -1644,6 +1674,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       base['Installation Date'] = '';
       base['Project Created Date'] = '';
       base['Customer Created Date'] = '';
+      base['BDM / Sales Staff'] = '';
       base['Assigned Executive'] = '';
       base['Project Manager'] = '';
       base['Project Executive'] = '';
@@ -1746,6 +1777,13 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
       const installationDate = p.installationDate ? formatDate(p.installationDate) : '';
       const projectCreatedAt = p.createdAt ? formatDate(p.createdAt) : '';
 
+      const resolvedBdmName =
+        p.resolvedBdmName ||
+        resolveUserName(customer.bdmId) ||
+        resolveUserName(p.bdmId) ||
+        customer.assignedEmployee ||
+        p.assignedEmployee ||
+        '';
       const assignedExec = p.assignedEmployee || customer.assignedEmployee || p.projectExecutive || '';
       const projectManager = p.projectManager || '';
       const projectExecutive = p.projectExecutive || '';
@@ -1825,6 +1863,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
           'Installation Date': installationDate,
           'Project Created Date': projectCreatedAt,
           'Customer Created Date': customerCreatedAt,
+          'BDM / Sales Staff': resolvedBdmName,
           'Assigned Executive': assignedExec,
           'Project Manager': projectManager,
           'Project Executive': projectExecutive,
@@ -1922,6 +1961,7 @@ const handleExportProjectsExcel = async (req: AuthRequest, res: Response) => {
         'Installation Date': installationDate,
         'Project Created Date': projectCreatedAt,
         'Customer Created Date': customerCreatedAt,
+        'BDM / Sales Staff': resolvedBdmName,
         'Assigned Executive': assignedExec,
         'Project Manager': projectManager,
         'Project Executive': projectExecutive,
