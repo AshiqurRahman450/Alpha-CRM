@@ -31,6 +31,7 @@ import {
   collectScheduledWhatsAppActions,
   handleDrawingAndCabinApprovedWorkflow,
   handleSixStageProductionCompletedWorkflow,
+  ensureProductionPaymentReminderScheduled,
 } from '../services/scheduler/schedulerService';
 import { whatsAppWebBot, watiService, normalizeWhatsAppPhone } from '../services/whatsapp';
 import { dispatchWhatsAppGroupWelcomeMessage, resolveShouldSendWelcomeMessage } from './whatsapp';
@@ -2450,11 +2451,15 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       project.drawingApprovalReminderNextDueAt = undefined;
     }
 
-    // Production Payment reminders ONLY run while in ENGINEERING (after Drawing & Cabin Approval is Done)
+    autoFillExecutedDatesForCompletedStages(project);
+
+    // Production Payment reminders ONLY run while in ENGINEERING (auto-enroll even when moved directly without Approve Drawing button)
     if (project.projectStatus !== 'ENGINEERING') {
       project.productionPaymentReminderStopped = true;
       project.productionPaymentReminderNextDueAt = undefined;
       project.productionPaymentReminderScheduledAt = undefined;
+    } else {
+      ensureProductionPaymentReminderScheduled(project);
     }
 
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
@@ -2468,7 +2473,6 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
       project.productionPaymentReminderScheduledAt = undefined;
     }
 
-    autoFillExecutedDatesForCompletedStages(project);
     await project.save();
     invalidateApiCache('projects:');
     await ensureProjectCustomerPopulated(project);
@@ -2754,6 +2758,9 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
       project.productionPaymentReminderStopped = true;
       project.productionPaymentReminderNextDueAt = undefined;
       project.productionPaymentReminderScheduledAt = undefined;
+    } else if (!isDrawingApprovalCompletion) {
+      // Moved directly into Production Payment (ENGINEERING) without Approve Drawing & Cabin workflow — auto-enroll odd-day reminders
+      ensureProductionPaymentReminderScheduled(project);
     }
 
     if (isEligibleForProductionStageMessages) {
@@ -3168,11 +3175,15 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
       project.drawingApprovalReminderNextDueAt = undefined;
     }
 
-    // Production Payment reminders ONLY run while in ENGINEERING (after Drawing & Cabin Approval is Done)
+    autoFillExecutedDatesForCompletedStages(project);
+
+    // Production Payment reminders ONLY run while in ENGINEERING (auto-enroll even when moved directly without Approve Drawing button)
     if (project.projectStatus !== 'ENGINEERING') {
       project.productionPaymentReminderStopped = true;
       project.productionPaymentReminderNextDueAt = undefined;
       project.productionPaymentReminderScheduledAt = undefined;
+    } else {
+      ensureProductionPaymentReminderScheduled(project);
     }
 
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
@@ -3186,7 +3197,6 @@ projectRouter.patch('/:id/stage-dates', authorize('ADMIN', 'CRM', 'MANAGER', 'BD
       project.productionPaymentReminderScheduledAt = undefined;
     }
 
-    autoFillExecutedDatesForCompletedStages(project);
     await project.save();
     invalidateApiCache('projects:');
 
@@ -3332,11 +3342,15 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
       project.drawingApprovalReminderNextDueAt = undefined;
     }
 
-    // Production Payment reminders ONLY run while in ENGINEERING (after Drawing & Cabin Approval is Done)
+    autoFillExecutedDatesForCompletedStages(project);
+
+    // Production Payment reminders ONLY run while in ENGINEERING (auto-enroll even when moved directly without Approve Drawing button)
     if (project.projectStatus !== 'ENGINEERING') {
       project.productionPaymentReminderStopped = true;
       project.productionPaymentReminderNextDueAt = undefined;
       project.productionPaymentReminderScheduledAt = undefined;
+    } else {
+      ensureProductionPaymentReminderScheduled(project);
     }
 
     // Readiness Payment (QUALITY_CHECK) and all later stages must never send or keep Production stage interval updates scheduled
@@ -3350,7 +3364,6 @@ projectRouter.patch('/:id/stage-dates-bulk', authorize('ADMIN', 'CRM', 'MANAGER'
       project.productionPaymentReminderScheduledAt = undefined;
     }
 
-    autoFillExecutedDatesForCompletedStages(project);
     await project.save();
     invalidateApiCache('projects:');
 

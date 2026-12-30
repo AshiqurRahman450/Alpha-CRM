@@ -2197,7 +2197,7 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
 
     const sentTime = new Date();
     const customer = project.customerId as any;
-    const newCount = (project.productionPaymentReminderCount || 1) + 1;
+    const newCount = (project.productionPaymentReminderCount || 0) + 1;
     const oddDayNumber = newCount * 2 - 1; // 1->1, 2->3, 3->5, 4->7...
 
     if (claim.logDoc) {
@@ -2248,6 +2248,157 @@ export async function sendProductionPaymentOddDayReminder(projectId: any): Promi
   } catch (err: any) {
     console.error('[ProductionReminder] Error sending odd-day reminder:', err);
     return false;
+  }
+}
+
+/**
+ * Computes the next 09:00 AM IST UTC timestamp (today 09:00 AM IST if still ahead, otherwise tomorrow 09:00 AM IST).
+ */
+export function getNext9AmIST(now: Date = new Date()): Date {
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+  let next9AmIstUtc = new Date(
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate(), 9, 0, 0) - IST_OFFSET_MS
+  );
+  if (next9AmIstUtc <= now) {
+    next9AmIstUtc = new Date(next9AmIstUtc.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return next9AmIstUtc;
+}
+
+/**
+ * Ensures any project currently in Production Payment (ENGINEERING) — even if moved directly
+ * without clicking the "Approve Drawing & Cabin" workflow button — has its odd-day
+ * Production Payment reminder initialized and active (respecting any future postponedUntil date).
+ * Returns true if the project document was modified.
+ */
+export function ensureProductionPaymentReminderScheduled(project: any, now: Date = new Date()): boolean {
+  if (!project || project.projectStatus !== 'ENGINEERING') {
+    return false;
+  }
+  if (project.paymentStatus === 'FULLY_PAID') {
+    return false;
+  }
+
+  const sd: any = project.stageDates;
+  const engExec = sd?.get ? sd.get('ENGINEERING')?.executedDate : sd?.['ENGINEERING']?.executedDate;
+  if (engExec) {
+    return false;
+  }
+
+  let modified = false;
+
+  // Ensure CUSTOMER_APPROVAL executedDate is recorded since the project is already in ENGINEERING
+  const caStage = sd?.get ? sd.get('CUSTOMER_APPROVAL') : sd?.['CUSTOMER_APPROVAL'];
+  if (!caStage?.executedDate) {
+    if (!project.stageDates) {
+      project.stageDates = new Map();
+    }
+    if (typeof project.stageDates.set === 'function') {
+      project.stageDates.set('CUSTOMER_APPROVAL', {
+        ...(caStage || {}),
+        scheduleDate: caStage?.scheduleDate || now,
+        executedDate: now,
+      });
+    } else {
+      project.stageDates['CUSTOMER_APPROVAL'] = {
+        ...(caStage || {}),
+        scheduleDate: caStage?.scheduleDate || now,
+        executedDate: now,
+      };
+    }
+    modified = true;
+  }
+
+  // If no reminder due date is scheduled yet (and production payment isn't marked sent/paid), initialize it
+  const existingDue = project.productionPaymentReminderNextDueAt || project.productionPaymentReminderScheduledAt;
+  if (!existingDue && !project.productionPaymentReminderSent) {
+    const postponedDt = project.postponedUntil ? new Date(project.postponedUntil) : null;
+    const nextDue = postponedDt && postponedDt > now ? postponedDt : getNext9AmIST(now);
+    project.productionPaymentReminderStopped = false;
+    project.productionPaymentReminderCount = project.productionPaymentReminderCount || 0;
+    project.productionPaymentReminderNextDueAt = nextDue;
+    project.productionPaymentReminderScheduledAt = nextDue;
+    modified = true;
+  } else if (existingDue && project.productionPaymentReminderStopped && !project.productionPaymentReminderSent) {
+    project.productionPaymentReminderStopped = false;
+    modified = true;
+  }
+
+  return modified;
+}
+
+/**
+ * Enrolls all existing unpaid Production Payment (ENGINEERING) projects with valid WhatsApp groups
+ * into the automatic odd-day Production Payment reminder schedule — even if they were moved to
+ * ENGINEERING directly without triggering the "Approve Drawing & Cabin" workflow button.
+ */
+export async function enrollPendingProductionPaymentReminders(): Promise<number> {
+  try {
+    const now = new Date();
+    const { Payment } = await import('../../models');
+
+    const engProjects = await Project.find({
+      projectStatus: 'ENGINEERING',
+      paymentStatus: { $ne: 'FULLY_PAID' },
+      $or: [
+        { productionPaymentReminderNextDueAt: { $exists: false } },
+        { productionPaymentReminderNextDueAt: null },
+        { productionPaymentReminderStopped: true },
+      ],
+      $and: [
+        {
+          $or: [
+            { 'whatsapp.inviteLink': { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+            { whatsappGroupId: { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+            { 'whatsapp.groupId': { $regex: /chat\.whatsapp\.com|@g\.us/i } },
+          ],
+        },
+        {
+          $or: [
+            { 'whatsapp.paused': false },
+            { 'whatsapp.paused': { $exists: false } },
+          ],
+        },
+      ],
+    });
+
+    let enrolledCount = 0;
+    for (const proj of engProjects) {
+      const sd: any = proj.stageDates;
+      const engExec = sd?.get ? sd.get('ENGINEERING')?.executedDate : sd?.['ENGINEERING']?.executedDate;
+      if (engExec) continue;
+
+      const existingProdPayment = await Payment.findOne({
+        projectId: proj._id,
+        paymentStatus: 'SUCCESS',
+        paymentType: { $regex: /production/i },
+      }).lean();
+
+      if (existingProdPayment) {
+        if (!proj.productionPaymentReminderStopped) {
+          proj.productionPaymentReminderStopped = true;
+          proj.productionPaymentReminderSent = true;
+          proj.productionPaymentReminderNextDueAt = undefined;
+          proj.productionPaymentReminderScheduledAt = undefined;
+          await proj.save();
+        }
+        continue;
+      }
+
+      if (ensureProductionPaymentReminderScheduled(proj, now)) {
+        await proj.save();
+        enrolledCount++;
+      }
+    }
+
+    if (enrolledCount > 0) {
+      console.log(`[Scheduler] Enrolled ${enrolledCount} ENGINEERING project(s) into automatic Production Payment Reminders.`);
+    }
+    return enrolledCount;
+  } catch (enrollErr: any) {
+    console.error('[Scheduler] Production payment reminder enrollment notice:', enrollErr.message);
+    return 0;
   }
 }
 
@@ -3122,6 +3273,11 @@ export function initScheduler(): void {
       console.error('[Scheduler] Drawing approval reminder enrollment notice:', enrollErr.message);
     }
   })();
+
+  // Enroll existing Production Payment (ENGINEERING) projects (even those moved directly without the Approve Drawing & Cabin button)
+  enrollPendingProductionPaymentReminders().catch((err) =>
+    console.error('[Scheduler] Initial Production Payment enrollment error:', err)
+  );
 
   // Clear stale Production Payment reminder schedules on projects NOT in ENGINEERING
   // (e.g. projects still in DESIGN or CUSTOMER_APPROVAL where Drawing & Cabin Approval is not Done yet)

@@ -22,6 +22,7 @@ import {
   POST_PRODUCTION_PAYMENT_STAGES,
   READINESS_AND_LATER_STAGES,
   handleSixStageProductionCompletedWorkflow,
+  ensureProductionPaymentReminderScheduled,
 } from '../services/scheduler/schedulerService';
 import { config } from '../config';
 import { resolveProjectCustomerName, ensureProjectCustomerPopulated } from '../utils/idGenerators';
@@ -750,10 +751,12 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL
         project.whatsapp.nextUpdateAt = newNextDate;
       }
     }
-    if (project.projectStatus === 'CUSTOMER_APPROVAL' && project.drawingApprovalReminderNextDueAt && !project.drawingApprovalReminderStopped) {
+    if (project.projectStatus === 'CUSTOMER_APPROVAL' && !project.drawingApprovalReminderStopped) {
       project.drawingApprovalReminderNextDueAt = newNextDate;
     }
-    if (project.projectStatus === 'ENGINEERING' && project.productionPaymentReminderNextDueAt && !project.productionPaymentReminderStopped) {
+    if (project.projectStatus === 'ENGINEERING' && project.paymentStatus !== 'FULLY_PAID') {
+      ensureProductionPaymentReminderScheduled(project);
+      project.productionPaymentReminderStopped = false;
       project.productionPaymentReminderNextDueAt = newNextDate;
       project.productionPaymentReminderScheduledAt = newNextDate;
     }
@@ -1105,6 +1108,9 @@ whatsappRouter.post('/projects/:id/group', authorize('ADMIN', 'CRM', 'MANAGER'),
       project.automationEnabled = true;
       project.updateFrequencyDays = chosenInterval;
       project.nextUpdateAt = nextUpdate;
+      if (project.projectStatus === 'ENGINEERING') {
+        ensureProductionPaymentReminderScheduled(project);
+      }
       await project.save();
 
       await WhatsAppChannel.findOneAndUpdate(
