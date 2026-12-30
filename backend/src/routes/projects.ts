@@ -3441,8 +3441,10 @@ const MAX_MONGO_BACKUP_BYTES = 10 * 1024 * 1024; // Keep well under MongoDB 16MB
 async function finalizeProjectDrawingAndCabinUpload(
   project: any,
   uploadedFiles: UploadedDrawingSlotFile[],
-  req: AuthRequest
+  req: AuthRequest,
+  options?: { isRevised?: boolean }
 ) {
+  const isRevised = Boolean(options?.isRevised);
   const drawingFile = uploadedFiles.find((f) => f.slot === 'drawing');
   const cabinFile = uploadedFiles.find((f) => f.slot === 'cabin');
 
@@ -3499,23 +3501,25 @@ async function finalizeProjectDrawingAndCabinUpload(
     }
   }
 
-  // Automatically set DESIGN schedule & executed dates to today
-  if (!project.stageDates) project.stageDates = new Map();
-  const currentDates = project.stageDates.get('DESIGN') || {};
-  currentDates.scheduleDate = new Date();
-  currentDates.executedDate = new Date();
-  project.stageDates.set('DESIGN', currentDates);
-
   const prevStatus = project.projectStatus;
-  // Advance to next stage (CUSTOMER_APPROVAL) and schedule automatic Drawing & Cabin Approval odd-day reminders
-  project.projectStatus = 'CUSTOMER_APPROVAL';
-  const drawingNow = new Date();
-  project.drawingApprovalReminderCount = 1;
-  project.drawingApprovalReminderLastSentAt = drawingNow;
-  project.drawingApprovalReminderNextDueAt = new Date(drawingNow.getTime() + 2 * 24 * 60 * 60 * 1000);
-  project.drawingApprovalReminderStopped = false;
+  if (!isRevised) {
+    // Standard upload: Automatically set DESIGN schedule & executed dates to today
+    if (!project.stageDates) project.stageDates = new Map();
+    const currentDates = project.stageDates.get('DESIGN') || {};
+    currentDates.scheduleDate = new Date();
+    currentDates.executedDate = new Date();
+    project.stageDates.set('DESIGN', currentDates);
 
-  autoFillExecutedDatesForCompletedStages(project);
+    // Advance to next stage (CUSTOMER_APPROVAL) and schedule automatic Drawing & Cabin Approval odd-day reminders
+    project.projectStatus = 'CUSTOMER_APPROVAL';
+    const drawingNow = new Date();
+    project.drawingApprovalReminderCount = 1;
+    project.drawingApprovalReminderLastSentAt = drawingNow;
+    project.drawingApprovalReminderNextDueAt = new Date(drawingNow.getTime() + 2 * 24 * 60 * 60 * 1000);
+    project.drawingApprovalReminderStopped = false;
+
+    autoFillExecutedDatesForCompletedStages(project);
+  }
   await project.save();
 
   const uploadedLabels = [
@@ -3529,7 +3533,9 @@ async function finalizeProjectDrawingAndCabinUpload(
     projectId: project._id,
     projectCode: project.projectId,
     type: 'DOCUMENT_UPLOAD',
-    description: `${uploadedLabels} uploaded. DESIGN stage auto-completed. Status advanced from ${prevStatus} to CUSTOMER_APPROVAL.`,
+    description: isRevised
+      ? `Revised ${uploadedLabels} uploaded (Timeline stage unchanged: ${project.projectStatus}).`
+      : `${uploadedLabels} uploaded. DESIGN stage auto-completed. Status advanced from ${prevStatus} to CUSTOMER_APPROVAL.`,
     userId: req.user?._id,
     userName: req.user?.name,
   });
@@ -3546,14 +3552,24 @@ async function finalizeProjectDrawingAndCabinUpload(
     try {
       const customer = (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId);
       const customerName = resolveProjectCustomerName(project, customer);
+
+      const revisedDocPhrase =
+        drawingFile && cabinFile
+          ? 'revised elevator drawing and cabin design'
+          : drawingFile
+          ? 'revised elevator drawing'
+          : 'revised cabin design';
+
       const fullContentMessage = personalizeWhatsAppMessageForCustomer(
-        `Dear Sir/Madam,\n\nThe elevator drawing and cabin design are ready for your review and approval.\n\n*Project:* ${project.projectName} (${project.liftModel || 'Elevator'})\n*Customer:* ${customerName || project.projectName}\n*Stage:* Drawing and Cabin Design Approval\n\nKindly review and confirm your approval to proceed to the next stage.\n\nPlease note that once the cabin design is approved and the 40% production payment is received, we will proceed with production, and material delivery will take 120 days from that date.\n\nRegards,\nAlpha Elevators Team`,
+        isRevised
+          ? `Dear Sir/Madam,\n\nPlease find attached the ${revisedDocPhrase} for your review and confirmation.\n\n*Project:* ${project.projectName} (${project.liftModel || 'Elevator'})\n*Customer:* ${customerName || project.projectName}\n\nKindly review the updated ${drawingFile && cabinFile ? 'documents' : 'document'} and share your confirmation in this group.\n\nRegards,\nAlpha Elevators Team`
+          : `Dear Sir/Madam,\n\nThe elevator drawing and cabin design are ready for your review and approval.\n\n*Project:* ${project.projectName} (${project.liftModel || 'Elevator'})\n*Customer:* ${customerName || project.projectName}\n*Stage:* Drawing and Cabin Design Approval\n\nKindly review and confirm your approval to proceed to the next stage.\n\nPlease note that once the cabin design is approved and the 40% production payment is received, we will proceed with production, and material delivery will take 120 days from that date.\n\nRegards,\nAlpha Elevators Team`,
         customerName
       );
 
       const botStatus = whatsAppWebBot.getStatus();
       if (botStatus.isConnected) {
-        // Order: Drawing first, Cabin Design second; attach full approval message on the final document
+        // Order: Drawing first, Cabin Design second; attach full message on the final document
         // so both files appear neatly stacked right above the full message content in WhatsApp.
         const orderedDispatch: UploadedDrawingSlotFile[] = [
           ...(drawingFile ? [drawingFile] : []),
@@ -3564,9 +3580,17 @@ async function finalizeProjectDrawingAndCabinUpload(
         for (let i = 0; i < orderedDispatch.length; i++) {
           const item = orderedDispatch[i];
           const isLastDoc = i === orderedDispatch.length - 1;
+          const docLabel =
+            item.slot === 'drawing'
+              ? isRevised
+                ? 'Revised Elevator Drawing'
+                : 'Elevator Drawing'
+              : isRevised
+              ? 'Revised Cabin Design'
+              : 'Cabin Design';
           const docCaption = isLastDoc
             ? fullContentMessage
-            : `📄 *${item.slot === 'drawing' ? 'Elevator Drawing' : 'Cabin Design'}* — ${project.projectName} (${project.projectId})`;
+            : `📄 *${docLabel}* — ${project.projectName} (${project.projectId})`;
 
           if (i > 0) {
             await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -3588,7 +3612,7 @@ async function finalizeProjectDrawingAndCabinUpload(
             await WhatsAppMessageLog.create({
               projectId: project._id,
               groupId: project.whatsapp?.groupId || project.whatsappGroupId || 'GROUP',
-              messageText: `[DOCUMENT DISPATCHED (${item.slot === 'drawing' ? 'DRAWING' : 'CABIN DESIGN'})]: ${item.originalName || item.filename}\n${docCaption}`,
+              messageText: `[${isRevised ? 'REVISED ' : ''}DOCUMENT DISPATCHED (${item.slot === 'drawing' ? 'DRAWING' : 'CABIN DESIGN'})]: ${item.originalName || item.filename}\n${docCaption}`,
               messageType: 'document',
               scheduledAt: sentAt,
               attemptedAt: sentAt,
@@ -3606,7 +3630,7 @@ async function finalizeProjectDrawingAndCabinUpload(
                 customerId: customer?._id || project.customerId,
                 customerName: customerName || project.projectName || 'Customer',
                 groupId: project.whatsapp?.groupId || project.whatsappGroupId || inviteTarget,
-                templateName: 'DRAWING_CABIN_APPROVAL',
+                templateName: isRevised ? 'REVISED_DRAWING_CABIN_UPLOAD' : 'DRAWING_CABIN_APPROVAL',
                 messageType: 'document',
                 recipientType: 'group',
                 direction: 'OUTGOING',
@@ -3618,7 +3642,7 @@ async function finalizeProjectDrawingAndCabinUpload(
               }).catch(() => {});
             }
 
-            console.log(`[DrawingDispatch] ${item.slot} document "${item.originalName}" sent to WhatsApp group for ${project.projectId}`);
+            console.log(`[DrawingDispatch] ${isRevised ? 'Revised ' : ''}${item.slot} document "${item.originalName}" sent to WhatsApp group for ${project.projectId}`);
           } else {
             errors.push(`${item.slot === 'drawing' ? 'Drawing' : 'Cabin Design'}: ${docRes.error || 'Failed to dispatch'}`);
           }
@@ -3629,7 +3653,9 @@ async function finalizeProjectDrawingAndCabinUpload(
             projectId: project._id,
             projectCode: project.projectId,
             type: 'WHATSAPP_SENT',
-            description: `${documentsSentCount} document(s) (${sentFiles.join(', ')}) + approval message sent directly to WhatsApp group via Web Bot (+${botStatus.botPhoneNumber || 'Bot'})`,
+            description: isRevised
+              ? `${documentsSentCount} revised document(s) (${sentFiles.join(', ')}) sent directly to WhatsApp group via Web Bot (+${botStatus.botPhoneNumber || 'Bot'}) — timeline unchanged`
+              : `${documentsSentCount} document(s) (${sentFiles.join(', ')}) + approval message sent directly to WhatsApp group via Web Bot (+${botStatus.botPhoneNumber || 'Bot'})`,
             userId: req.user?._id,
             userName: req.user?.name,
           });
@@ -3646,13 +3672,15 @@ async function finalizeProjectDrawingAndCabinUpload(
     }
   }
 
-  // Automatically send 1-to-1 WhatsApp notification to assigned BDM
-  await sendBdmApprovalNotification(
-    project,
-    req.user?._id,
-    req.user?.name,
-    `${uploadedLabels} uploaded and ready for customer sign-off.`
-  );
+  // Standard upload only: automatically send 1-to-1 WhatsApp notification to assigned BDM
+  if (!isRevised) {
+    await sendBdmApprovalNotification(
+      project,
+      req.user?._id,
+      req.user?.name,
+      `${uploadedLabels} uploaded and ready for customer sign-off.`
+    );
+  }
 
   invalidateApiCache('projects:');
   invalidateApiCache('dashboard:');
@@ -3662,15 +3690,22 @@ async function finalizeProjectDrawingAndCabinUpload(
 
   return {
     success: true,
+    isRevised,
     data: responseObj,
     documentSentToGroup,
     documentsSentCount,
     sentFiles,
     documentSendError,
     message: documentSentToGroup
-      ? documentsSentCount === 2
+      ? isRevised
+        ? documentsSentCount === 2
+          ? 'Revised Drawing & Cabin Design (2 files) sent to WhatsApp group — timeline stages unchanged!'
+          : `Revised ${uploadedLabels} sent to WhatsApp group — timeline stages unchanged!`
+        : documentsSentCount === 2
         ? 'Drawing & Cabin Design (2 files) uploaded and automatically sent to WhatsApp group with message!'
         : `${uploadedLabels} uploaded and automatically sent to WhatsApp group!`
+      : isRevised
+      ? `Revised ${uploadedLabels} saved successfully (timeline stages unchanged).`
       : `${uploadedLabels} uploaded successfully.`,
   };
 }
@@ -3734,10 +3769,11 @@ projectRouter.post(
       const project = await Project.findById(req.params.id);
       if (!project) return res.status(404).json({ success: false, message: 'Project not found' });
 
-      const { uploadId, files } = req.body || {};
+      const { uploadId, files, isRevised } = req.body || {};
       if (!uploadId || !Array.isArray(files) || files.length === 0) {
         return res.status(400).json({ success: false, message: 'uploadId and files metadata are required' });
       }
+      const isRevisedUpload = isRevised === true || isRevised === 'true';
 
       const safeUploadId = String(uploadId).replace(/[^a-zA-Z0-9_-]/g, '');
       const safeProjectId = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -3793,7 +3829,9 @@ projectRouter.post(
         });
       }
 
-      const result = await finalizeProjectDrawingAndCabinUpload(project, assembledFiles, req);
+      const result = await finalizeProjectDrawingAndCabinUpload(project, assembledFiles, req, {
+        isRevised: isRevisedUpload,
+      });
       return res.json(result);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err.message });
@@ -3843,7 +3881,10 @@ projectRouter.post(
         });
       }
 
-      const result = await finalizeProjectDrawingAndCabinUpload(project, uploadedFiles, req);
+      const isRevisedUpload = req.body?.isRevised === true || req.body?.isRevised === 'true';
+      const result = await finalizeProjectDrawingAndCabinUpload(project, uploadedFiles, req, {
+        isRevised: isRevisedUpload,
+      });
       return res.json(result);
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err.message });

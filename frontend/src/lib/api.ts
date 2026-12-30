@@ -1457,8 +1457,10 @@ export const api = {
   uploadProjectDrawing: async (
     id: string,
     fileOrFiles: File | { drawing?: File | null; cabin?: File | null },
-    onProgress?: (pct: number) => void
+    onProgress?: (pct: number) => void,
+    options?: { isRevised?: boolean }
   ) => {
+    const isRevised = Boolean(options?.isRevised);
     const fileList: Array<{ slot: 'drawing' | 'cabin'; file: File }> = [];
     if (fileOrFiles instanceof File) {
       fileList.push({ slot: 'drawing', file: fileOrFiles });
@@ -1534,7 +1536,7 @@ export const api = {
 
       const res = await fetchWithAuth(`/api/projects/${id}/drawing-complete`, {
         method: 'POST',
-        body: JSON.stringify({ uploadId, files: filesMeta }),
+        body: JSON.stringify({ uploadId, files: filesMeta, isRevised }),
       });
       if (onProgress) onProgress(100);
       return res;
@@ -1547,6 +1549,9 @@ export const api = {
     const formData = new FormData();
     for (const { slot, file } of fileList) {
       formData.append(slot, file);
+    }
+    if (isRevised) {
+      formData.append('isRevised', 'true');
     }
     try {
       const res = await fetchWithAuth(`/api/projects/${id}/drawing`, {

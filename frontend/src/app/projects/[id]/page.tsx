@@ -110,11 +110,12 @@ export default function ProjectDetailPage() {
   const [newNote, setNewNote] = useState('');
   const [addingNote, setAddingNote] = useState(false);
 
-  // Drawing & Cabin Design Upload (supports 2 files + chunked upload)
+  // Drawing & Cabin Design Upload (supports 2 files + chunked upload + Revised mode)
   const [uploadingDrawing, setUploadingDrawing] = useState(false);
   const [uploadProgressPct, setUploadProgressPct] = useState(0);
   const [selectedDrawingFile, setSelectedDrawingFile] = useState<File | null>(null);
   const [selectedCabinFile, setSelectedCabinFile] = useState<File | null>(null);
+  const [drawingUploadMode, setDrawingUploadMode] = useState<'STANDARD' | 'REVISED'>('STANDARD');
 
   // Reminder Modal
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
@@ -142,9 +143,19 @@ export default function ProjectDetailPage() {
       if (isInitial || !projectData) setLoading(true);
       setError(null);
       const res = await api.getProjectById(projectId);
+      const isFirstLoad = !projectData;
       setProjectData(res.data);
       if (res.data?.project?.updateFrequencyDays) {
         setFrequencyDays(String(res.data.project.updateFrequencyDays));
+      }
+      if (isFirstLoad && res.data?.project) {
+        const pObj = res.data.project;
+        const stageIdx = STAGES_ORDER.findIndex((s) => s.key === pObj.projectStatus);
+        if (stageIdx >= 3 || Boolean(pObj.drawingUrl || pObj.cabinDesignUrl)) {
+          setDrawingUploadMode('REVISED');
+        } else {
+          setDrawingUploadMode('STANDARD');
+        }
       }
     } catch (err: any) {
       setError(err.message || 'Failed to fetch project details');
@@ -298,17 +309,23 @@ export default function ProjectDetailPage() {
     try {
       setUploadingDrawing(true);
       setUploadProgressPct(5);
+      const isRevised = drawingUploadMode === 'REVISED';
       const res = await api.uploadProjectDrawing(
         projectId,
         {
           drawing: selectedDrawingFile,
           cabin: selectedCabinFile,
         },
-        (pct) => setUploadProgressPct(pct)
+        (pct) => setUploadProgressPct(pct),
+        { isRevised }
       );
       if (res && res.documentSentToGroup) {
         toast.success(
-          res.documentsSentCount === 2
+          isRevised
+            ? res.documentsSentCount === 2
+              ? 'Revised Drawing & Cabin Design (2 files) sent to WhatsApp group — timeline stages unchanged!'
+              : res.message || 'Revised document sent to WhatsApp group — timeline stages unchanged!'
+            : res.documentsSentCount === 2
             ? 'Both Drawing & Cabin Design files uploaded and automatically dispatched to the WhatsApp group with message!'
             : res.message || 'Drawing & Cabin Design uploaded and automatically sent to the WhatsApp group!'
         );
@@ -920,6 +937,80 @@ export default function ProjectDetailPage() {
             </div>
           )}
 
+          {/* Upload Mode Selector: Standard vs Revised (No Timeline Change) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              disabled={uploadingDrawing}
+              onClick={() => setDrawingUploadMode('STANDARD')}
+              className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                drawingUploadMode === 'STANDARD'
+                  ? 'border-sky-500 bg-sky-50/70 shadow-xs'
+                  : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-extrabold ${drawingUploadMode === 'STANDARD' ? 'text-sky-900' : 'text-slate-800'}`}>
+                  Standard Drawing &amp; Cabin Upload
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  drawingUploadMode === 'STANDARD' ? 'bg-sky-600 text-white' : 'bg-slate-200 text-slate-600'
+                }`}>
+                  Advances Stage
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-1">
+                Completes Drawing &amp; Cabin stage, moves to Approval, and sends the standard approval message.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              disabled={uploadingDrawing}
+              onClick={() => setDrawingUploadMode('REVISED')}
+              className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                drawingUploadMode === 'REVISED'
+                  ? 'border-amber-500 bg-amber-50/80 shadow-xs'
+                  : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-extrabold ${drawingUploadMode === 'REVISED' ? 'text-amber-950' : 'text-slate-800'}`}>
+                  Revised Drawing &amp; Cabin Upload
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  drawingUploadMode === 'REVISED' ? 'bg-amber-600 text-white' : 'bg-slate-200 text-slate-600'
+                }`}>
+                  No Stage Change
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-1">
+                Sends revised document(s) with a revised-relevant message only — does NOT change timeline stages or mention production payment terms.
+              </p>
+            </button>
+          </div>
+
+          {drawingUploadMode === 'REVISED' && (
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-950 space-y-1">
+              <div className="font-extrabold flex items-center gap-1.5">
+                <span>Revised Upload Mode Active — Timeline Stages Protected</span>
+              </div>
+              <p className="text-[11px] text-amber-800 leading-relaxed">
+                Uploading in this mode will <strong>NOT modify your current stage or any timeline dates</strong>. WhatsApp group message will read:{' '}
+                <em>
+                  &ldquo;Please find attached the revised{' '}
+                  {selectedDrawingFile && selectedCabinFile
+                    ? 'elevator drawing and cabin design'
+                    : selectedCabinFile && !selectedDrawingFile
+                    ? 'cabin design'
+                    : 'elevator drawing'}{' '}
+                  for your review and confirmation. Kindly review the updated{' '}
+                  {selectedDrawingFile && selectedCabinFile ? 'documents' : 'document'} and share your confirmation in this group.&rdquo;
+                </em>
+              </p>
+            </div>
+          )}
+
           {/* Dual File Pickers: 1. Drawing File + 2. Cabin Design File */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Slot 1: Elevator Drawing */}
@@ -1075,7 +1166,13 @@ export default function ProjectDetailPage() {
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <p className="text-[11px] text-slate-500">
-              {selectedDrawingFile && selectedCabinFile
+              {drawingUploadMode === 'REVISED'
+                ? selectedDrawingFile && selectedCabinFile
+                  ? 'Ready to send both revised Drawing & Cabin Design files to the WhatsApp group (no timeline or stage changes).'
+                  : selectedDrawingFile || selectedCabinFile
+                  ? 'Ready to send the selected revised file to the WhatsApp group (or attach the second revised file too).'
+                  : 'Select Revised Drawing, Revised Cabin Design, or both files to send to the WhatsApp group without affecting timeline stages.'
+                : selectedDrawingFile && selectedCabinFile
                 ? 'Ready to upload both Drawing & Cabin Design and auto-send both documents with message to the WhatsApp group.'
                 : selectedDrawingFile || selectedCabinFile
                 ? 'You can also attach the second file, or upload the selected file now.'
@@ -1085,7 +1182,11 @@ export default function ProjectDetailPage() {
               type="button"
               disabled={uploadingDrawing || (!selectedDrawingFile && !selectedCabinFile)}
               onClick={handleSubmitDrawingAndCabinUpload}
-              className="px-5 py-2.5 bg-gradient-to-r from-sky-600 to-emerald-600 hover:from-sky-700 hover:to-emerald-700 disabled:from-slate-300 disabled:to-slate-300 text-white rounded-xl text-xs font-extrabold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shrink-0"
+              className={`px-5 py-2.5 disabled:from-slate-300 disabled:to-slate-300 text-white rounded-xl text-xs font-extrabold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shrink-0 ${
+                drawingUploadMode === 'REVISED'
+                  ? 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700'
+                  : 'bg-gradient-to-r from-sky-600 to-emerald-600 hover:from-sky-700 hover:to-emerald-700'
+              }`}
             >
               {uploadingDrawing ? (
                 <>
@@ -1096,7 +1197,11 @@ export default function ProjectDetailPage() {
                 <>
                   <Send className="w-3.5 h-3.5" />
                   <span>
-                    {selectedDrawingFile && selectedCabinFile
+                    {drawingUploadMode === 'REVISED'
+                      ? selectedDrawingFile && selectedCabinFile
+                        ? 'Upload Both Revised Files & Send to Group'
+                        : 'Upload Revised File & Send to Group'
+                      : selectedDrawingFile && selectedCabinFile
                       ? 'Upload Both Files & Send to WhatsApp Group'
                       : 'Upload & Send to WhatsApp Group'}
                   </span>
