@@ -1511,30 +1511,36 @@ export default function DashboardPage() {
           isOpen={isPostponeModalOpen}
           onClose={() => setIsPostponeModalOpen(false)}
           project={activeProject}
-          onSuccess={() => {
+          onSuccess={fetchDashboard}
+          onPostponed={(newNextDate?: string) => {
             const postponedId = String(activeProject._id);
-            setData((prev: any) => {
-              if (!prev) return prev;
-              const nextTodayActions = (prev.todayActions || []).filter(
-                (a: any) => String(a._id) !== postponedId
-              );
-              return {
-                ...prev,
-                todayActions: nextTodayActions,
-                cards: prev.cards
-                  ? {
-                      ...prev.cards,
-                      whatsappUpdatesDueToday: nextTodayActions.length,
-                    }
-                  : prev.cards,
-                upcomingSummary: prev.upcomingSummary
-                  ? {
-                      ...prev.upcomingSummary,
-                      todayCount: nextTodayActions.length,
-                    }
-                  : prev.upcomingSummary,
-              };
-            });
+            const now = new Date();
+            const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+            const movedPastToday = !newNextDate || new Date(newNextDate) > endOfToday;
+            if (movedPastToday) {
+              setData((prev: any) => {
+                if (!prev) return prev;
+                const nextTodayActions = (prev.todayActions || []).filter(
+                  (a: any) => String(a._id) !== postponedId
+                );
+                return {
+                  ...prev,
+                  todayActions: nextTodayActions,
+                  cards: prev.cards
+                    ? {
+                        ...prev.cards,
+                        whatsappUpdatesDueToday: nextTodayActions.length,
+                      }
+                    : prev.cards,
+                  upcomingSummary: prev.upcomingSummary
+                    ? {
+                        ...prev.upcomingSummary,
+                        todayCount: nextTodayActions.length,
+                      }
+                    : prev.upcomingSummary,
+                };
+              });
+            }
             fetchDashboard();
           }}
         />

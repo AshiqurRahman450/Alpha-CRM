@@ -696,11 +696,12 @@ whatsappRouter.post('/send', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEA
 
 /**
  * POST /api/whatsapp/postpone
- * Postpones next scheduled update for ONLY the specified project to a chosen future date or by N days from today.
+ * Postpones next scheduled update for ONLY the specified project to a chosen future date & time (IST),
+ * by +N hours from the current scheduled time, or by +N days.
  */
 whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    const { projectId, postponeDays = 7, postponeDate, reason } = req.body;
+    const { projectId, postponeDays = 7, postponeHours, postponeDate, postponeTime, reason } = req.body;
 
     const project = await Project.findById(projectId);
     if (!project) {
@@ -708,39 +709,107 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL
     }
 
     const now = new Date();
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+    const endOfTodayIST = new Date(
+      Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate(), 23, 59, 59, 999) - IST_OFFSET_MS
+    );
+
+    // Resolve project's currently active scheduled timestamp (used as base for +N hours time postpone)
+    const resolveCurrentScheduledAt = (): Date | null => {
+      const candidates: Array<Date | undefined | null> = [
+        project.projectStatus === 'CUSTOMER_APPROVAL' ? project.drawingApprovalReminderNextDueAt : null,
+        project.projectStatus === 'ENGINEERING'
+          ? project.productionPaymentReminderNextDueAt || project.productionPaymentReminderScheduledAt
+          : null,
+        project.projectStatus === 'QUALITY_CHECK' ? project.readinessPaymentReminderNextDueAt : null,
+        !project.escalationMatrixSent ? project.escalationMatrixScheduledAt : null,
+        project.nextUpdateAt || project.whatsapp?.nextUpdateAt,
+        project.postponedUntil,
+      ];
+      for (const c of candidates) {
+        if (c) {
+          const dt = new Date(c);
+          if (!isNaN(dt.getTime())) return dt;
+        }
+      }
+      return null;
+    };
+
+    const parseTimeHHMM = (raw?: string): { hours: number; minutes: number } | null => {
+      if (!raw || typeof raw !== 'string') return null;
+      const m = raw.trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return null;
+      const hours = Number(m[1]);
+      const minutes = Number(m[2]);
+      if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+      return { hours, minutes };
+    };
+
+    const parsedTime = parseTimeHHMM(postponeTime);
+    const hasExplicitHours =
+      postponeHours !== undefined && postponeHours !== null && postponeHours !== '' && Number(postponeHours) > 0;
+
     let newNextDate: Date;
 
     if (postponeDate) {
-      const parts = String(postponeDate).trim().split('-').map(Number);
+      const hours = parsedTime ? parsedTime.hours : 9;
+      const minutes = parsedTime ? parsedTime.minutes : 0;
+      const dateStr = String(postponeDate).trim();
+      const parts = dateStr.split('-').map(Number);
+
       if (parts.length === 3 && !parts.some(isNaN)) {
-        newNextDate = new Date(parts[0], parts[1] - 1, parts[2], 9, 0, 0, 0);
+        // Construct exact IST timestamp so local Windows and UTC VPS behave identically
+        newNextDate = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], hours, minutes, 0, 0) - IST_OFFSET_MS);
       } else {
-        newNextDate = new Date(postponeDate);
-        newNextDate.setHours(9, 0, 0, 0);
+        newNextDate = new Date(dateStr);
+        if (parsedTime && !isNaN(newNextDate.getTime())) {
+          const istParsed = new Date(newNextDate.getTime() + IST_OFFSET_MS);
+          newNextDate = new Date(
+            Date.UTC(istParsed.getUTCFullYear(), istParsed.getUTCMonth(), istParsed.getUTCDate(), hours, minutes, 0, 0) -
+              IST_OFFSET_MS
+          );
+        }
       }
+
       if (isNaN(newNextDate.getTime())) {
-        return res.status(400).json({ success: false, message: 'Invalid postpone date' });
+        return res.status(400).json({ success: false, message: 'Invalid postpone date or time' });
       }
-      if (newNextDate <= endOfToday) {
+      if (parsedTime) {
+        if (newNextDate.getTime() <= now.getTime() + 60 * 1000) {
+          return res.status(400).json({
+            success: false,
+            message: 'Please select a future date and time (at least 1 minute from now).',
+          });
+        }
+      } else if (newNextDate <= endOfTodayIST) {
         return res.status(400).json({
           success: false,
-          message: 'Please select a future date after today to postpone this update.',
+          message: 'Please select a future date after today (or choose a future time) to postpone this update.',
         });
       }
+    } else if (hasExplicitHours) {
+      const safeHours = Math.min(24 * 60, Math.max(0.25, Number(postponeHours)));
+      const currentSched = resolveCurrentScheduledAt();
+      const baseDt = currentSched && currentSched.getTime() > now.getTime() ? currentSched : now;
+      newNextDate = new Date(baseDt.getTime() + Math.round(safeHours * 60 * 60 * 1000));
     } else {
       const safeDays = Math.max(1, Number(postponeDays) || 7);
-      const existingNext = project.nextUpdateAt ? new Date(project.nextUpdateAt) : null;
-      // Always advance from today when the project is due today or overdue so it moves out of Today's Actions
-      const baseDate = existingNext && existingNext > endOfToday ? existingNext : now;
+      const currentSched = resolveCurrentScheduledAt();
+      const baseDt = currentSched && currentSched > endOfTodayIST ? currentSched : now;
+      const baseIst = new Date(baseDt.getTime() + IST_OFFSET_MS);
+      const hours = parsedTime ? parsedTime.hours : 9;
+      const minutes = parsedTime ? parsedTime.minutes : 0;
       newNextDate = new Date(
-        baseDate.getFullYear(),
-        baseDate.getMonth(),
-        baseDate.getDate() + safeDays,
-        9,
-        0,
-        0,
-        0
+        Date.UTC(
+          baseIst.getUTCFullYear(),
+          baseIst.getUTCMonth(),
+          baseIst.getUTCDate() + safeDays,
+          hours,
+          minutes,
+          0,
+          0
+        ) - IST_OFFSET_MS
       );
     }
 
@@ -760,7 +829,7 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL
       project.productionPaymentReminderNextDueAt = newNextDate;
       project.productionPaymentReminderScheduledAt = newNextDate;
     }
-    if (project.projectStatus === 'QUALITY_CHECK' && project.readinessPaymentReminderNextDueAt && !project.readinessPaymentReminderStopped) {
+    if (project.projectStatus === 'QUALITY_CHECK' && !project.readinessPaymentReminderStopped) {
       project.readinessPaymentReminderNextDueAt = newNextDate;
     }
     if (project.escalationMatrixScheduledAt && !project.escalationMatrixSent) {
@@ -777,18 +846,28 @@ whatsappRouter.post('/postpone', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL
     invalidateApiCache('dashboard:');
     invalidateApiCache('projects:');
 
+    const formattedIST = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(newNextDate);
+
     await logProjectActivity({
       projectId: project._id,
       projectCode: project.projectId,
       type: 'CUSTOMER_UPDATE',
-      description: `WhatsApp update postponed to ${newNextDate.toDateString()}.${reason ? ` Reason: ${reason}` : ''}`,
+      description: `WhatsApp update postponed to ${formattedIST} IST.${reason ? ` Reason: ${reason}` : ''}`,
       userId: req.user?._id,
       userName: req.user?.name,
     });
 
     return res.json({
       success: true,
-      message: `Update postponed to ${newNextDate.toDateString()}`,
+      message: `Update postponed to ${formattedIST} IST`,
       projectId: project._id,
       nextUpdateAt: newNextDate,
       postponedUntil: newNextDate,

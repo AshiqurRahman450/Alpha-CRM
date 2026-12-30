@@ -1677,7 +1677,14 @@ export const api = {
 
   sendWhatsAppUpdate: (data: { projectId: string; templateNameOverride?: string; customNote?: string; variables?: Record<string, string> }) =>
     fetchWithAuth('/api/whatsapp/send', { method: 'POST', body: JSON.stringify(data) }),
-  postponeWhatsAppUpdate: (data: { projectId: string; postponeDays?: number; postponeDate?: string; reason?: string }) =>
+  postponeWhatsAppUpdate: (data: {
+    projectId: string;
+    postponeDays?: number;
+    postponeHours?: number;
+    postponeDate?: string;
+    postponeTime?: string;
+    reason?: string;
+  }) =>
     fetchWithAuth('/api/whatsapp/postpone', { method: 'POST', body: JSON.stringify(data) }),
   pauseWhatsAppAutomation: (data: { projectId: string; reason?: string }) =>
     fetchWithAuth('/api/whatsapp/pause', { method: 'POST', body: JSON.stringify(data) }),

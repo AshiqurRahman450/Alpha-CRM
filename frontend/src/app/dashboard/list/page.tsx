@@ -830,13 +830,25 @@ function DashboardListContent() {
                       {/* Next Update */}
                       <td className="py-3 px-4">
                         {p.nextUpdateAt ? (
-                          <div className="font-mono text-xs">
-                            <span className="text-slate-800 block">
-                              {new Date(p.nextUpdateAt).toLocaleDateString('en-GB')}
+                          <div className="font-mono text-xs space-y-0.5">
+                            <span className="text-slate-800 font-semibold block">
+                              {new Date(p.nextUpdateAt).toLocaleDateString('en-GB', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-cyan-800 bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-200">
+                              <Clock className="w-2.5 h-2.5" />
+                              {new Date(p.nextUpdateAt).toLocaleTimeString('en-IN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: true,
+                              })}
                             </span>
                             {new Date(p.nextUpdateAt) <= new Date() && (
-                              <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-1 rounded border border-amber-200">
-                                Due Today
+                              <span className="block w-fit text-[10px] font-bold text-amber-600 bg-amber-50 px-1 rounded border border-amber-200">
+                                Due Now
                               </span>
                             )}
                           </div>
@@ -847,11 +859,23 @@ function DashboardListContent() {
 
                       {/* Quick Actions */}
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          {/* Time / Date Postpone Button */}
+                          {['ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'].includes(currentUser?.role || '') && (
+                            <button
+                              onClick={() => handleOpenPostpone(p)}
+                              className="px-2.5 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95 cursor-pointer"
+                              title="Postpone WhatsApp update (by time or date)"
+                            >
+                              <Clock className="w-3 h-3" />
+                              <span>Postpone</span>
+                            </button>
+                          )}
+
                           {/* Send Update Button */}
                           <button
                             onClick={() => handleOpenSend(p)}
-                            className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95"
+                            className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95 cursor-pointer"
                             title="Send WhatsApp update"
                           >
                             <Send className="w-3 h-3" />
@@ -861,7 +885,7 @@ function DashboardListContent() {
                           {/* Record Payment (if requested or for accountant/admin) */}
                           <button
                             onClick={() => handleOpenPayment(p)}
-                            className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95"
+                            className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95 cursor-pointer"
                             title="Record customer payment"
                           >
                             <IndianRupee className="w-3 h-3" />
