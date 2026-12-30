@@ -2310,17 +2310,18 @@ export function ensureProductionPaymentReminderScheduled(project: any, now: Date
     modified = true;
   }
 
-  // If no reminder due date is scheduled yet (and production payment isn't marked sent/paid), initialize it
+  // If no reminder due date is scheduled yet, initialize odd-day Production Payment reminders
   const existingDue = project.productionPaymentReminderNextDueAt || project.productionPaymentReminderScheduledAt;
-  if (!existingDue && !project.productionPaymentReminderSent) {
+  if (!existingDue) {
     const postponedDt = project.postponedUntil ? new Date(project.postponedUntil) : null;
     const nextDue = postponedDt && postponedDt > now ? postponedDt : getNext9AmIST(now);
     project.productionPaymentReminderStopped = false;
+    project.productionPaymentReminderSent = false;
     project.productionPaymentReminderCount = project.productionPaymentReminderCount || 0;
     project.productionPaymentReminderNextDueAt = nextDue;
     project.productionPaymentReminderScheduledAt = nextDue;
     modified = true;
-  } else if (existingDue && project.productionPaymentReminderStopped && !project.productionPaymentReminderSent) {
+  } else if (project.productionPaymentReminderStopped) {
     project.productionPaymentReminderStopped = false;
     modified = true;
   }
