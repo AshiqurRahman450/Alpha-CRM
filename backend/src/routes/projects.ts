@@ -63,6 +63,7 @@ import {
 } from '../utils/idGenerators';
 import { parseAndImportExcel, generateImportTemplateBuffer } from '../services/import/excelImportService';
 import { buildProjectsMisWorkbookBuffer } from '../services/export/misExcelService';
+import { buildFullCrmBackupWorkbookBuffer } from '../services/export/backupExcelService';
 import { getTlRegexForUser, isProjectAccessibleByTl, isTlUser } from '../utils/tlAuth';
 import { autoFillExecutedDatesForCompletedStages, ORDERED_STAGE_KEYS, normalizeStageKey } from '../utils/stageDates';
 import { getOrSetApiCache, invalidateApiCache } from '../utils/apiCache';
@@ -583,6 +584,27 @@ projectRouter.get('/import-template', async (_req: Request, res: Response) => {
 projectRouter.use(authenticate);
 
 /**
+ * GET /api/projects/backup-excel
+ * Downloads a complete date-wise full CRM disaster-recovery Excel backup workbook (.xlsx)
+ * that can be directly re-uploaded via POST /api/projects/import-excel to restore all CRM data.
+ */
+projectRouter.get(
+  '/backup-excel',
+  authorize('ADMIN', 'CRM', 'TECHNICAL_MANAGER'),
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      const backup = await buildFullCrmBackupWorkbookBuffer(new Date());
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${backup.fileName}"`);
+      return res.send(backup.buffer);
+    } catch (err: any) {
+      console.error('[backup-excel] Error generating full CRM backup:', err);
+      return res.status(500).json({ success: false, message: err.message || 'Failed to generate CRM backup' });
+    }
+  }
+);
+
+/**
  * POST /api/projects/import-excel
  * Imports customers and elevator projects from an uploaded Excel (.xlsx, .xls) spreadsheet
  */
@@ -593,6 +615,7 @@ projectRouter.post('/import-excel', excelUpload.single('file'), async (req: Auth
     }
 
     const result = await parseAndImportExcel(req.file.buffer, req.user);
+    invalidateApiCache();
     return res.status(200).json({
       success: true,
       message: result.message,

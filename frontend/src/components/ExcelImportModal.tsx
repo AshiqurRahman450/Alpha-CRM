@@ -234,6 +234,38 @@ export default function ExcelImportModal({
                 </div>
               </div>
 
+              {(result.summary.paymentsRestored > 0 ||
+                result.summary.quotationsRestored > 0 ||
+                result.summary.siteProblemsRestored > 0 ||
+                result.summary.qcReportsRestored > 0) && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {result.summary.paymentsRestored > 0 && (
+                    <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200 text-center">
+                      <div className="text-base font-black text-teal-700">+{result.summary.paymentsRestored}</div>
+                      <div className="text-[10px] text-teal-600 font-semibold">Payments Restored</div>
+                    </div>
+                  )}
+                  {result.summary.quotationsRestored > 0 && (
+                    <div className="p-2.5 rounded-xl bg-violet-50 border border-violet-200 text-center">
+                      <div className="text-base font-black text-violet-700">+{result.summary.quotationsRestored}</div>
+                      <div className="text-[10px] text-violet-600 font-semibold">Quotations Restored</div>
+                    </div>
+                  )}
+                  {result.summary.siteProblemsRestored > 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-center">
+                      <div className="text-base font-black text-amber-700">+{result.summary.siteProblemsRestored}</div>
+                      <div className="text-[10px] text-amber-600 font-semibold">Site Problems Restored</div>
+                    </div>
+                  )}
+                  {result.summary.qcReportsRestored > 0 && (
+                    <div className="p-2.5 rounded-xl bg-cyan-50 border border-cyan-200 text-center">
+                      <div className="text-base font-black text-cyan-700">+{result.summary.qcReportsRestored}</div>
+                      <div className="text-[10px] text-cyan-600 font-semibold">QC Reports Restored</div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Errors section if any */}
               {result.errors && result.errors.length > 0 && (
                 <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200">
