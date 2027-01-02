@@ -33,7 +33,15 @@ import {
   handleSixStageProductionCompletedWorkflow,
   ensureProductionPaymentReminderScheduled,
 } from '../services/scheduler/schedulerService';
-import { whatsAppWebBot, watiService, normalizeWhatsAppPhone } from '../services/whatsapp';
+import {
+  whatsAppWebBot,
+  getWhatsAppBotForUser,
+  watiService,
+  normalizeWhatsAppPhone,
+  notifyAssignedTlForCustomerOrProject,
+  notifyTlOfSiteVisitAssignment,
+  notifySundaramOfInstallationAssignment,
+} from '../services/whatsapp';
 import { dispatchWhatsAppGroupWelcomeMessage, resolveShouldSendWelcomeMessage } from './whatsapp';
 import {
   generateInitialSchedule,
@@ -145,7 +153,7 @@ const excelUpload = multer({
  * Primary: Dispatched directly via WhatsApp Web Bot (without WATI dependency).
  * Fallback: Graceful fallback to WATI if Web Bot is disconnected.
  */
-async function sendBdmApprovalNotification(project: any, currentUserId?: any, currentUserName?: string, note?: string) {
+async function sendBdmApprovalNotification(project: any, currentUserId?: any, currentUserName?: string, note?: string, actorUser?: any) {
   try {
     await ensureProjectCustomerPopulated(project);
     const customer = (project.customerId as any) || (await Customer.findById(project.customerId));
@@ -193,17 +201,18 @@ async function sendBdmApprovalNotification(project: any, currentUserId?: any, cu
     let usedProvider = 'WhatsApp Bot';
     let sendError: string | undefined;
 
-    const botStatus = whatsAppWebBot.getStatus();
+    const activeBot = getWhatsAppBotForUser(actorUser);
+    const botStatus = activeBot.getStatus();
 
-    // 1. Primary: Dispatch directly via WhatsApp Web Bot (Zero WATI dependency)
+    // 1. Primary: Dispatch directly via WhatsApp Web Bot (uses Kishore's connected number when Kishore triggers)
     if (botStatus.isConnected) {
-      console.log(`[BDMApproval] Dispatching 1-to-1 WhatsApp message to BDM ${bdmName} (+${bdmPhone}) via WhatsApp Web Bot`);
-      const botRes = await whatsAppWebBot.sendDirectMessage(bdmPhone, bdmMessage);
+      console.log(`[BDMApproval] Dispatching 1-to-1 WhatsApp message to BDM ${bdmName} (+${bdmPhone}) via ${activeBot.getLabel()}`);
+      const botRes = await activeBot.sendDirectMessage(bdmPhone, bdmMessage);
       if (botRes.success) {
         sentSuccess = true;
         providerMessageId = botRes.messageId;
-        usedProvider = 'WhatsApp Bot';
-        console.log(`[BDMApproval] 1-to-1 message sent directly to BDM (+${bdmPhone}) via WhatsApp Web Bot! ID: ${botRes.messageId}`);
+        usedProvider = activeBot.getLabel();
+        console.log(`[BDMApproval] 1-to-1 message sent directly to BDM (+${bdmPhone}) via ${activeBot.getLabel()}! ID: ${botRes.messageId}`);
 
         // If local drawing file exists (or can be restored from MongoDB drawingData), also send the actual drawing attachment directly to BDM!
         if (project.drawingUrl) {
@@ -214,13 +223,13 @@ async function sendBdmApprovalNotification(project: any, currentUserId?: any, cu
               fs.writeFileSync(candidatePath, Buffer.from(project.drawingData, 'base64'));
             }
             if (fs.existsSync(candidatePath)) {
-              await whatsAppWebBot.sendDirectDocument(
+              await activeBot.sendDirectDocument(
                 bdmPhone,
                 candidatePath,
                 filename,
                 `📄 Drawing & Cabin Design Document for ${project.projectName}`
               );
-              console.log(`[BDMApproval] Drawing attachment also sent directly to BDM (+${bdmPhone}) via WhatsApp Web Bot!`);
+              console.log(`[BDMApproval] Drawing attachment also sent directly to BDM (+${bdmPhone}) via ${activeBot.getLabel()}!`);
             }
           } catch (fileErr: any) {
             console.warn('[BDMApproval] Notice sending drawing file to BDM via Web Bot:', fileErr.message);
@@ -306,12 +315,6 @@ export async function dispatchSiteVisitScheduledMessage(
   user?: any
 ): Promise<{ success: boolean; sentViaBot: boolean; formattedDate: string; formattedTime: string; error?: string }> {
   try {
-    const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
-    if (!inviteTarget) {
-      console.log(`[SiteVisitScheduled] No WhatsApp group linked for project ${project.projectId}`);
-      return { success: false, sentViaBot: false, formattedDate: '', formattedTime: '', error: 'No WhatsApp group linked' };
-    }
-
     // Format Date: e.g. "16 Nov 2026"
     const d = new Date(scheduleDateVal);
     const formattedDate = !isNaN(d.getTime())
@@ -336,6 +339,29 @@ export async function dispatchSiteVisitScheduledMessage(
       formattedTime = '11:00 AM';
     }
 
+    await ensureProjectCustomerPopulated(project);
+    const customer = (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId);
+    const customerName = resolveProjectCustomerName(project, customer, 'Customer');
+
+    // Notify assigned TL (e.g. Srinivasan +91 93848 20242) with Site Visit schedule date & time
+    const assignedTlName = project.assignedTl || customer?.assignedTl;
+    if (assignedTlName) {
+      notifyTlOfSiteVisitAssignment({
+        tlName: assignedTlName,
+        customer,
+        project,
+        scheduleDate: scheduleDateVal,
+        scheduleTime: formattedTime,
+        actorUser: user,
+      }).catch((tlErr: any) => console.warn('[SiteVisitScheduled] TL notification notice:', tlErr.message));
+    }
+
+    const inviteTarget = project.whatsapp?.inviteLink || project.whatsapp?.groupId || project.whatsappGroupId;
+    if (!inviteTarget) {
+      console.log(`[SiteVisitScheduled] No WhatsApp group linked for project ${project.projectId}`);
+      return { success: false, sentViaBot: false, formattedDate, formattedTime, error: 'No WhatsApp group linked' };
+    }
+
     // Idempotency check: don't dispatch duplicate message within 15 seconds
     const recentLog = await WhatsAppMessage.findOne({
       projectId: project._id,
@@ -345,10 +371,6 @@ export async function dispatchSiteVisitScheduledMessage(
     if (recentLog) {
       return { success: true, sentViaBot: recentLog.status === 'SENT', formattedDate, formattedTime };
     }
-
-    await ensureProjectCustomerPopulated(project);
-    const customer = (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId);
-    const customerName = resolveProjectCustomerName(project, customer, 'Customer');
 
     const defaultTemplate = `Dear Sir/Madam,
 
@@ -371,12 +393,13 @@ Alpha Elevators Team`;
       customerName
     );
 
-    const botStatus = whatsAppWebBot.getStatus();
+    const activeBot = getWhatsAppBotForUser(user);
+    const botStatus = activeBot.getStatus();
     let sentViaBot = false;
     let providerMsgId = `SV_SCHED_${Date.now()}`;
 
     if (botStatus.isConnected) {
-      const botResult = await whatsAppWebBot.sendMessageToGroup(inviteTarget, messageText);
+      const botResult = await activeBot.sendMessageToGroup(inviteTarget, messageText);
       if (botResult.success) {
         sentViaBot = true;
         providerMsgId = botResult.messageId || providerMsgId;
@@ -465,12 +488,13 @@ Alpha Elevators Team`;
     const template = await WhatsAppTemplate.findOne({ templateName: 'SITE_VISIT_COMPLETED', templateStatus: 'APPROVED' });
     let messageText = personalizeWhatsAppMessageForCustomer(template?.bodyText || defaultMessage, customerName);
 
-    const botStatus = whatsAppWebBot.getStatus();
+    const activeBot = getWhatsAppBotForUser(user);
+    const botStatus = activeBot.getStatus();
     let sentViaBot = false;
     let providerMsgId = `SV_${Date.now()}`;
 
     if (botStatus.isConnected) {
-      const botResult = await whatsAppWebBot.sendMessageToGroup(inviteTarget, messageText);
+      const botResult = await activeBot.sendMessageToGroup(inviteTarget, messageText);
       if (botResult.success) {
         sentViaBot = true;
         providerMsgId = botResult.messageId || providerMsgId;
@@ -479,7 +503,7 @@ Alpha Elevators Team`;
       // If a PDF report file is provided, send the document directly to the group
       if (pdfFilePath && fs.existsSync(pdfFilePath)) {
         const fileName = path.basename(pdfFilePath);
-        const docRes = await whatsAppWebBot.sendDocumentToGroup(
+        const docRes = await activeBot.sendDocumentToGroup(
           inviteTarget,
           pdfFilePath,
           fileName,
@@ -2304,7 +2328,7 @@ projectRouter.get('/:id', async (req: AuthRequest, res: Response) => {
 /**
  * PUT /api/projects/:id
  */
-projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BDM', 'TECHNICAL_LEAD', 'LOGISTICS', 'LOGISTICS_TL', 'SITE_INSPECTOR'), async (req: AuthRequest, res: Response) => {
+projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BDM', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER', 'LOGISTICS', 'LOGISTICS_TL', 'SITE_INSPECTOR'), async (req: AuthRequest, res: Response) => {
   try {
     let project: any = null;
     if (Types.ObjectId.isValid(req.params.id)) {
@@ -2345,6 +2369,8 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     }
 
     const prevWaInviteTarget = (project.whatsapp?.inviteLink || project.whatsappGroupId || '').trim();
+    const prevProjectStatusBeforePut = project.projectStatus;
+    const prevAssignedTlBeforePut = String(project.assignedTl || '').trim();
     const {
       customerId: incomingCustomerId,
       sendWelcomeMessage,
@@ -2520,6 +2546,29 @@ projectRouter.put('/:id', authorize('ADMIN', 'CRM', 'MANAGER', 'ACCOUNTANT', 'BD
     await project.save();
     invalidateApiCache('projects:');
     await ensureProjectCustomerPopulated(project);
+
+    // Notify TL via WhatsApp if TL was newly assigned OR project moved into Installation in Progress (Sundaram)
+    const updatedCustomerObj: any =
+      (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId).lean();
+    const currentAssignedTl = String(project.assignedTl || updatedCustomerObj?.assignedTl || '').trim();
+    if (currentAssignedTl && currentAssignedTl.toLowerCase() !== prevAssignedTlBeforePut.toLowerCase()) {
+      notifyAssignedTlForCustomerOrProject({
+        tlName: currentAssignedTl,
+        customer: updatedCustomerObj,
+        project,
+        actorUser: req.user,
+      }).catch((tlErr: any) => console.warn('[ProjectPut] TL notification notice:', tlErr.message));
+    } else if (
+      project.projectStatus === 'INSTALLATION' &&
+      prevProjectStatusBeforePut !== 'INSTALLATION' &&
+      /sundaram|sundar/i.test(currentAssignedTl)
+    ) {
+      notifySundaramOfInstallationAssignment({
+        customer: updatedCustomerObj,
+        project,
+        actorUser: req.user,
+      }).catch((tlErr: any) => console.warn('[ProjectPut] Sundaram installation notice:', tlErr.message));
+    }
 
     const nextWaInviteTarget = (project.whatsapp?.inviteLink || project.whatsappGroupId || '').trim();
     if (
@@ -2885,14 +2934,14 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
           // Drawing and Cabin Approved special workflow:
           // Dispatches 2 sequential WhatsApp messages immediately + schedules 2-day payment follow-up
           const days = Number(productionTimelineDays) > 0 ? Number(productionTimelineDays) : (project.productionTimelineDays || 60);
-          const drawWorkflowRes = await handleDrawingAndCabinApprovedWorkflow(project, days, req.user?._id, req.user?.name);
+          const drawWorkflowRes = await handleDrawingAndCabinApprovedWorkflow(project, days, req.user?._id, req.user?.name, req.user);
           groupMessageDispatched = drawWorkflowRes.success;
           if (!drawWorkflowRes.success) {
             groupMessageError = drawWorkflowRes.error || 'Failed to dispatch drawing approval messages';
           }
         } else if (completedStage === 'MANUFACTURING' || completedStage === 'PRODUCTION_IN_PROGRESS') {
           // Completing Production in progress advances to Readiness Payment (QUALITY_CHECK) and sends Day 1 Readiness Payment reminder
-          const sixStageRes = await handleSixStageProductionCompletedWorkflow(project, req.user?._id, req.user?.name);
+          const sixStageRes = await handleSixStageProductionCompletedWorkflow(project, req.user?._id, req.user?.name, req.user);
           groupMessageDispatched = sixStageRes.success;
           if (!sixStageRes.success && sixStageRes.error) {
             groupMessageError = sixStageRes.error;
@@ -2913,7 +2962,8 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
             notes ? `Stage updated: ${notes}` : undefined,
             completedTemplateKey
           );
-          const botStatus = whatsAppWebBot.getStatus();
+          const activeBot = getWhatsAppBotForUser(req.user);
+          const botStatus = activeBot.getStatus();
 
           if (config.wati.dryRun) {
             groupMessageDispatched = true;
@@ -2957,7 +3007,7 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
               userName: req.user?.name,
             });
           } else if (botStatus.isConnected) {
-            const botResult = await whatsAppWebBot.sendMessageToGroup(inviteTarget, messageText);
+            const botResult = await activeBot.sendMessageToGroup(inviteTarget, messageText);
             if (botResult.success) {
               groupMessageDispatched = true;
               await WhatsAppMessageLog.create({
@@ -2995,11 +3045,11 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
                 projectId: project._id,
                 projectCode: project.projectId,
                 type: 'WHATSAPP_SENT',
-                description: `Automated milestone update for stage ${status} dispatched directly inside WhatsApp group via Web Bot (+${botStatus.botPhoneNumber || 'Bot'})`,
+                description: `Automated milestone update for stage ${status} dispatched directly inside WhatsApp group via ${activeBot.getLabel()} (+${botStatus.botPhoneNumber || 'Bot'})`,
                 userId: req.user?._id,
                 userName: req.user?.name,
               });
-              console.log(`[AutoStageUpdate] Milestone update for stage ${status} posted directly inside WhatsApp group for ${project.projectId}`);
+              console.log(`[AutoStageUpdate] Milestone update for stage ${status} posted directly inside WhatsApp group for ${project.projectId} via ${activeBot.getLabel()}`);
             } else {
               groupMessageError = botResult.error || 'Failed to dispatch to group';
             }
@@ -3030,9 +3080,24 @@ projectRouter.patch('/:id/status', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM', '
     let bdmNotified = false;
     let bdmNotificationResult: any = null;
     if (status === 'CUSTOMER_APPROVAL') {
-      const bdmNotifyRes = await sendBdmApprovalNotification(project, req.user?._id, req.user?.name, notes);
+      const bdmNotifyRes = await sendBdmApprovalNotification(project, req.user?._id, req.user?.name, notes, req.user);
       bdmNotified = !!bdmNotifyRes.success;
       bdmNotificationResult = bdmNotifyRes;
+    }
+
+    // If stage moved into Installation in Progress (INSTALLATION) and customer/project is assigned to Sundaram,
+    // alert Sundaram (+91 93848 20228) to update the 11-stage tracker with photos
+    if (effectiveStatus === 'INSTALLATION') {
+      const custForInstall: any =
+        (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId).lean();
+      const tlAssigned = String(project.assignedTl || custForInstall?.assignedTl || '').trim();
+      if (/sundaram|sundar/i.test(tlAssigned)) {
+        notifySundaramOfInstallationAssignment({
+          customer: custForInstall,
+          project,
+          actorUser: req.user,
+        }).catch((tlErr: any) => console.warn('[AutoStageUpdate] Sundaram installation alert notice:', tlErr.message));
+      }
     }
 
     let resultMsg = `Stage updated to ${effectiveStatus}.`;
@@ -3116,8 +3181,8 @@ projectRouter.post('/:id/drawing-approved', authorize('ADMIN', 'CRM', 'MANAGER',
       metadata: { previousStatus: prevStatus, newStatus: 'ENGINEERING', productionTimelineDays: days },
     });
 
-    const workflowRes = await handleDrawingAndCabinApprovedWorkflow(project, days, req.user?._id, req.user?.name);
-    const bdmNotifyRes = await sendBdmApprovalNotification(project, req.user?._id, req.user?.name, notes);
+    const workflowRes = await handleDrawingAndCabinApprovedWorkflow(project, days, req.user?._id, req.user?.name, req.user);
+    const bdmNotifyRes = await sendBdmApprovalNotification(project, req.user?._id, req.user?.name, notes, req.user);
     await ensureProjectCustomerPopulated(project);
 
     return res.json({
@@ -3611,7 +3676,8 @@ async function finalizeProjectDrawingAndCabinUpload(
         customerName
       );
 
-      const botStatus = whatsAppWebBot.getStatus();
+      const activeBot = getWhatsAppBotForUser(req.user);
+      const botStatus = activeBot.getStatus();
       if (botStatus.isConnected) {
         // Order: Drawing first, Cabin Design second; attach full message on the final document
         // so both files appear neatly stacked right above the full message content in WhatsApp.
@@ -3640,7 +3706,7 @@ async function finalizeProjectDrawingAndCabinUpload(
             await new Promise((resolve) => setTimeout(resolve, 1500));
           }
 
-          const docRes = await whatsAppWebBot.sendDocumentToGroup(
+          const docRes = await activeBot.sendDocumentToGroup(
             inviteTarget,
             item.filePath,
             item.originalName || item.filename,
@@ -3722,7 +3788,8 @@ async function finalizeProjectDrawingAndCabinUpload(
       project,
       req.user?._id,
       req.user?.name,
-      `${uploadedLabels} uploaded and ready for customer sign-off.`
+      `${uploadedLabels} uploaded and ready for customer sign-off.`,
+      req.user
     );
   }
 
@@ -3946,7 +4013,7 @@ projectRouter.post('/:id/notify-bdm', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM'
     if (!project) return res.status(404).json({ success: false, message: 'Project not found' });
 
     const { note } = req.body;
-    const result = await sendBdmApprovalNotification(project, req.user?._id, req.user?.name, note);
+    const result = await sendBdmApprovalNotification(project, req.user?._id, req.user?.name, note, req.user);
 
     if (!result.success) {
       return res.status(400).json({
@@ -4043,8 +4110,9 @@ projectRouter.post('/:id/request-payment', authorize('ADMIN', 'CRM', 'MANAGER'),
 
       const accountantMsg = `🔔 *Payment Collection Request* 🔔\n\nDear ${targetAccountantName},\nA payment collection request has been submitted by CRM (*${project.paymentRequest.requestedBy}*).\n\n*Project Details:*\n• *Project:* ${project.projectName} (${project.projectId})\n• *Customer Name:* ${customerName}\n• *Customer Phone:* ${customerPhone}\n• *Total Order Value:* ₹${orderVal}\n• *Total Collected:* ₹${totPaid}\n• *Current Balance:* ₹${balAmt}\n\n*Collection Details:*\n• *Amount to Collect:* ₹${reqAmt}\n• *Payment Stage:* ${project.paymentRequest.paymentType}\n• *Requested By:* ${project.paymentRequest.requestedBy}${crmPhone ? ` (+${crmPhone.replace(/\D/g, '')})` : ''}\n${notes ? `• *CRM Notes:* ${notes}\n` : ''}\nPlease follow up with the customer, collect/verify the payment, and record the payment receipt on the Alpha Elevators CRM dashboard.\n\nThank you,\nAlpha Elevators CRM`;
 
-      console.log(`[PaymentRequest] Sending 1-to-1 WhatsApp alert to Accountant ${targetAccountantName} (+${cleanTargetPhone || targetAccountantPhone}) strictly via WhatsApp Web Bot`);
-      const botRes = await whatsAppWebBot.sendDirectMessage(targetAccountantPhone, accountantMsg);
+      const activePayBot = getWhatsAppBotForUser(req.user);
+      console.log(`[PaymentRequest] Sending 1-to-1 WhatsApp alert to Accountant ${targetAccountantName} (+${cleanTargetPhone || targetAccountantPhone}) strictly via ${activePayBot.getLabel()}`);
+      const botRes = await activePayBot.sendDirectMessage(targetAccountantPhone, accountantMsg);
       const nowTs = new Date();
       const logGroupId = `DIRECT_${cleanTargetPhone || targetAccountantPhone}`;
 
@@ -4900,7 +4968,8 @@ Alpha Elevators Team`,
 
       if (targetGroup) {
         try {
-          const botStatus = whatsAppWebBot.getStatus();
+          const activeBot = getWhatsAppBotForUser(req.user);
+          const botStatus = activeBot.getStatus();
           let sentViaBot = false;
           let imageSentViaBot = false;
           let providerMsgId = `STAGE_APPR_${Date.now()}`;
@@ -4934,7 +5003,7 @@ Alpha Elevators Team`,
                     ? whatsappMessage
                     : `📸 *${project.projectName} (${project.projectId})* — Stage ${targetStage.slNo}/11: ${targetStage.stageName} (Photo ${i + 1})`;
 
-                const docRes = await whatsAppWebBot.sendDocumentToGroup(targetGroup, imgPath, fName, caption);
+                const docRes = await activeBot.sendDocumentToGroup(targetGroup, imgPath, fName, caption);
                 if (docRes.success) {
                   sentViaBot = true;
                   imageSentViaBot = true;
@@ -4944,7 +5013,7 @@ Alpha Elevators Team`,
 
               // Fallback if image dispatch failed for any reason
               if (!sentViaBot) {
-                const textRes = await whatsAppWebBot.sendMessageToGroup(targetGroup, whatsappMessage);
+                const textRes = await activeBot.sendMessageToGroup(targetGroup, whatsappMessage);
                 if (textRes.success) {
                   sentViaBot = true;
                   providerMsgId = textRes.messageId || providerMsgId;
@@ -4952,7 +5021,7 @@ Alpha Elevators Team`,
               }
             } else {
               // No disk image found, send text message
-              const textRes = await whatsAppWebBot.sendMessageToGroup(targetGroup, whatsappMessage);
+              const textRes = await activeBot.sendMessageToGroup(targetGroup, whatsappMessage);
               if (textRes.success) {
                 sentViaBot = true;
                 providerMsgId = textRes.messageId || providerMsgId;
@@ -5167,6 +5236,18 @@ projectRouter.post(
       });
 
       await project.save();
+
+      // If project/customer is assigned to Sundaram, notify him (+91 93848 20228) to update the 11-stage tracker with photos
+      const custForInit: any =
+        (project.customerId as any)?._id ? project.customerId : await Customer.findById(project.customerId).lean();
+      const initAssignedTl = String(project.assignedTl || custForInit?.assignedTl || '').trim();
+      if (/sundaram|sundar/i.test(initAssignedTl)) {
+        notifySundaramOfInstallationAssignment({
+          customer: custForInit,
+          project,
+          actorUser: req.user,
+        }).catch((tlErr: any) => console.warn('[InstallInit] Sundaram alert notice:', tlErr.message));
+      }
 
       await logProjectActivity({
         projectId: project._id,

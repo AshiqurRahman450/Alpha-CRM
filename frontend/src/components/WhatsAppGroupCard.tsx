@@ -959,7 +959,9 @@ export default function WhatsAppGroupCard({
                   title="Click to view connected bot status or change number"
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>Web Bot Linked (+{botStatus.botPhoneNumber || 'Device'})</span>
+                  <span>
+                    {botStatus.sessionKey === 'kishore' ? 'Kishore WA Linked' : 'Web Bot Linked'} (+{botStatus.botPhoneNumber || 'Device'})
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1665,7 +1667,11 @@ export default function WhatsAppGroupCard({
                 <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold">
                   <QrCode className="w-4 h-4" />
                 </div>
-                <h3 className="font-extrabold text-slate-900 text-sm">Link WhatsApp Group Bot</h3>
+                <h3 className="font-extrabold text-slate-900 text-sm">
+                  {botStatus.sessionKey === 'kishore'
+                    ? 'Link Kishore Personal WhatsApp'
+                    : 'Link WhatsApp Group Bot'}
+                </h3>
               </div>
               <button
                 type="button"
@@ -1687,7 +1693,11 @@ export default function WhatsAppGroupCard({
                     <Check className="w-7 h-7" />
                   </div>
                   <div>
-                    <h4 className="font-extrabold text-slate-900 text-base">WhatsApp Web Bot Connected</h4>
+                    <h4 className="font-extrabold text-slate-900 text-base">
+                      {botStatus.sessionKey === 'kishore'
+                        ? 'Kishore Personal WhatsApp Connected'
+                        : 'WhatsApp Web Bot Connected'}
+                    </h4>
                     <p className="text-sm font-black text-emerald-700 font-mono mt-1">
                       +{botStatus.botPhoneNumber || 'Linked Device'}
                     </p>

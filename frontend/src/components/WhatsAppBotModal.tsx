@@ -13,20 +13,31 @@ import {
   ShieldCheck,
   ExternalLink,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, getStoredUser } from '../lib/api';
 import toast from 'react-hot-toast';
 
 interface WhatsAppBotModalProps {
   isOpen: boolean;
   onClose: () => void;
+  defaultSession?: 'primary' | 'kishore';
   onStatusChange?: (status: any) => void;
 }
 
 export default function WhatsAppBotModal({
   isOpen,
   onClose,
+  defaultSession,
   onStatusChange,
 }: WhatsAppBotModalProps) {
+  const storedUser = typeof window !== 'undefined' ? getStoredUser() : null;
+  const isKishoreUser =
+    storedUser?.role === 'TECHNICAL_MANAGER' ||
+    /\bkishore\b/i.test(String(storedUser?.name || '')) ||
+    String(storedUser?.email || '').toLowerCase().startsWith('kishore@');
+
+  const [activeSession, setActiveSession] = useState<'primary' | 'kishore'>(
+    isKishoreUser ? 'kishore' : defaultSession || 'primary'
+  );
   const [botStatus, setBotStatus] = useState<any>({
     status: 'DISCONNECTED',
     isConnected: false,
@@ -39,9 +50,12 @@ export default function WhatsAppBotModal({
   const [autoWelcomeEnabled, setAutoWelcomeEnabled] = useState<boolean>(true);
   const [togglingWelcome, setTogglingWelcome] = useState<boolean>(false);
 
-  const fetchStatus = async (autoInit = false) => {
+  const effectiveSession: 'primary' | 'kishore' = isKishoreUser ? 'kishore' : activeSession;
+
+  const fetchStatus = async (autoInit = false, sessionTarget?: 'primary' | 'kishore') => {
+    const sess = sessionTarget || effectiveSession;
     try {
-      const res = await api.getWhatsAppBotStatus(autoInit);
+      const res = await api.getWhatsAppBotStatus(autoInit, sess);
       if (res && res.success) {
         setBotStatus(res);
         if (typeof res.autoWelcomeMessageEnabled === 'boolean') {
@@ -78,21 +92,35 @@ export default function WhatsAppBotModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    if (isKishoreUser) {
+      setActiveSession('kishore');
+    } else if (defaultSession) {
+      setActiveSession(defaultSession);
+    }
+  }, [isOpen, isKishoreUser, defaultSession]);
 
-    fetchStatus(true);
-    // Poll every 3 seconds while modal is open and not connected
+  useEffect(() => {
+    if (!isOpen) return;
+
+    fetchStatus(true, effectiveSession);
+    // Poll every 3 seconds while modal is open
     const timer = setInterval(() => {
-      fetchStatus(false);
+      fetchStatus(false, effectiveSession);
     }, 3000);
 
     return () => clearInterval(timer);
-  }, [isOpen]);
+  }, [isOpen, effectiveSession]);
 
   const handleRestart = async () => {
     try {
       setRestarting(true);
-      toast.loading('Restarting WhatsApp Bot session...', { id: 'bot-action' });
-      const res = await api.initWhatsAppBot();
+      toast.loading(
+        effectiveSession === 'kishore'
+          ? 'Starting Kishore personal WhatsApp QR session...'
+          : 'Restarting WhatsApp Bot session...',
+        { id: 'bot-action' }
+      );
+      const res = await api.initWhatsAppBot(effectiveSession);
       if (res && res.success) {
         toast.success(
           res.qrCode ? 'Fresh WhatsApp QR Code ready to scan!' : 'WhatsApp Bot initialized! Awaiting QR scan.',
@@ -101,7 +129,7 @@ export default function WhatsAppBotModal({
         setBotStatus(res);
         if (onStatusChange) onStatusChange(res);
         if (!res.qrCode && !res.isConnected) {
-          setTimeout(() => fetchStatus(false), 1500);
+          setTimeout(() => fetchStatus(false, effectiveSession), 1500);
         }
       } else {
         toast.error(res?.message || 'Failed to initialize bot', { id: 'bot-action' });
@@ -114,11 +142,15 @@ export default function WhatsAppBotModal({
   };
 
   const handleLogout = async () => {
-    if (!confirm('Are you sure you want to unlink and log out the WhatsApp bot session?')) return;
+    const confirmMsg =
+      effectiveSession === 'kishore'
+        ? 'Are you sure you want to unlink Kishore personal WhatsApp number?'
+        : 'Are you sure you want to unlink and log out the main CRM WhatsApp bot session?';
+    if (!confirm(confirmMsg)) return;
     try {
       setLoading(true);
       toast.loading('Logging out WhatsApp Bot session...', { id: 'bot-action' });
-      const res = await api.logoutWhatsAppBot();
+      const res = await api.logoutWhatsAppBot(effectiveSession);
       if (res && res.success) {
         toast.success('WhatsApp session unlinked. You can now link a new number.', { id: 'bot-action' });
         setBotStatus(res);
@@ -136,19 +168,28 @@ export default function WhatsAppBotModal({
   if (!isOpen) return null;
 
   const isConnected = botStatus.isConnected || botStatus.status === 'CONNECTED';
+  const isKishoreTab = effectiveSession === 'kishore';
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
       <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 flex flex-col max-h-[90vh]">
         {/* Modal Header */}
-        <div className="p-5 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white flex items-center justify-between">
+        <div
+          className={`p-5 text-white flex items-center justify-between ${
+            isKishoreTab
+              ? 'bg-gradient-to-r from-indigo-600 via-blue-600 to-teal-600'
+              : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700'
+          }`}
+        >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-white/10 backdrop-blur flex items-center justify-center border border-white/20">
               <QrCode className="w-5 h-5 text-emerald-200" />
             </div>
             <div>
-              <h3 className="text-base font-black tracking-tight flex items-center gap-2">
-                <span>WhatsApp Web Bot Manager</span>
+              <h3 className="text-base font-black tracking-tight flex items-center gap-2 flex-wrap">
+                <span>
+                  {isKishoreTab ? 'Kishore — Individual WhatsApp Bot' : 'WhatsApp Web Bot Manager'}
+                </span>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
                     isConnected ? 'bg-emerald-400 text-emerald-950' : 'bg-amber-400 text-amber-950'
@@ -157,18 +198,54 @@ export default function WhatsAppBotModal({
                   {isConnected ? 'Active & Live' : botStatus.status || 'Offline'}
                 </span>
               </h3>
-              <p className="text-[11px] text-emerald-100 mt-0.5">
-                Powers real-time WhatsApp group notifications, reminders & milestone updates
+              <p className="text-[11px] text-white/85 mt-0.5">
+                {isKishoreTab
+                  ? 'Every action taken by Kishore (Drawing & Cabin upload, QC Approval, Stage updates, Problem assignments) sends from this number'
+                  : 'Powers real-time WhatsApp group notifications, reminders & milestone updates'}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors text-white"
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors text-white cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Session Switcher for Admin / CRM / Manager (Kishore is locked strictly to his own session) */}
+        {!isKishoreUser && (
+          <div className="px-6 pt-4 pb-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSession('primary');
+                setBotStatus({ status: 'CONNECTING', isConnected: false, qrCode: null, botPhoneNumber: null });
+              }}
+              className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                !isKishoreTab
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              Main CRM WhatsApp Bot
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSession('kishore');
+                setBotStatus({ status: 'CONNECTING', isConnected: false, qrCode: null, botPhoneNumber: null });
+              }}
+              className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                isKishoreTab
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              Kishore Personal WhatsApp
+            </button>
+          </div>
+        )}
 
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto space-y-5">
@@ -177,12 +254,16 @@ export default function WhatsAppBotModal({
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-start gap-3">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <h4 className="text-sm font-bold text-emerald-900">Bot is Connected & Listening!</h4>
+                <h4 className="text-sm font-bold text-emerald-900">
+                  {isKishoreTab ? 'Kishore WhatsApp Number Connected!' : 'Bot is Connected & Listening!'}
+                </h4>
                 <p className="text-xs text-emerald-700 mt-0.5">
-                  Logged in phone: <strong className="font-mono">{botStatus.botPhoneNumber || 'Active Device'}</strong>
+                  Logged in phone: <strong className="font-mono">{botStatus.botPhoneNumber ? `+${botStatus.botPhoneNumber}` : 'Active Device'}</strong>
                 </p>
                 <p className="text-[11px] text-emerald-600 mt-1">
-                  Incoming group messages are automatically monitored and real-time reminders will trigger instantly for CRM.
+                  {isKishoreTab
+                    ? 'All actions performed by Kishore (Drawing & Cabin upload, QC report approval, stage updates, TL alerts) will automatically send from this connected WhatsApp number.'
+                    : 'Incoming group messages are automatically monitored and real-time reminders will trigger instantly for CRM.'}
                 </p>
               </div>
             </div>
@@ -190,15 +271,20 @@ export default function WhatsAppBotModal({
             <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <div className="flex-1">
-                <h4 className="text-sm font-bold text-amber-900">WhatsApp Web Bot Not Connected</h4>
+                <h4 className="text-sm font-bold text-amber-900">
+                  {isKishoreTab ? 'Kishore Personal WhatsApp Not Connected' : 'WhatsApp Web Bot Not Connected'}
+                </h4>
                 <p className="text-xs text-amber-700 mt-0.5">
-                  Please link a WhatsApp device below so the server can listen to customer group messages and trigger reminders.
+                  {isKishoreTab
+                    ? 'Scan the QR code below using Kishore\'s WhatsApp phone to send Drawing & Cabin uploads and other Technical Manager actions directly from his personal number.'
+                    : 'Please link a WhatsApp device below so the server can listen to customer group messages and trigger reminders.'}
                 </p>
               </div>
             </div>
           )}
 
-          {/* Auto Welcome Message ON / OFF Switch */}
+          {/* Auto Welcome Message ON / OFF Switch (Main CRM Bot only) */}
+          {!isKishoreTab && (
           <div
             className={`rounded-2xl p-4 border flex items-center justify-between gap-4 transition-colors ${
               autoWelcomeEnabled
@@ -245,6 +331,7 @@ export default function WhatsAppBotModal({
               />
             </button>
           </div>
+          )}
 
           {/* QR Code Section (if not connected) */}
           {!isConnected && (

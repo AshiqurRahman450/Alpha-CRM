@@ -2,14 +2,15 @@
 
 import React, { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { RefreshCw, Menu, QrCode, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { api } from '../lib/api';
+import { RefreshCw, Menu, QrCode } from 'lucide-react';
+import { api, getStoredUser } from '../lib/api';
 import WhatsAppBotModal from './WhatsAppBotModal';
 
 export default function Navbar() {
   const pathname = usePathname();
   const [triggering, setTriggering] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<any>(null);
 
   // WhatsApp Web Bot Status
   const [botStatus, setBotStatus] = useState<any>({
@@ -19,9 +20,17 @@ export default function Navbar() {
   });
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
 
-  const checkBotStatus = async () => {
+  const isKishore =
+    currentUser?.role === 'TECHNICAL_MANAGER' ||
+    /\bkishore\b/i.test(String(currentUser?.name || '')) ||
+    String(currentUser?.email || '').toLowerCase().startsWith('kishore@');
+
+  const activeSession: 'primary' | 'kishore' = isKishore ? 'kishore' : 'primary';
+
+  const checkBotStatus = async (sessionOverride?: 'primary' | 'kishore') => {
     try {
-      const res = await api.getWhatsAppBotStatus();
+      const targetSession = sessionOverride || activeSession;
+      const res = await api.getWhatsAppBotStatus(false, targetSession);
       if (res && res.success) {
         setBotStatus(res);
       }
@@ -32,8 +41,16 @@ export default function Navbar() {
 
   useEffect(() => {
     if (pathname === '/login') return;
-    checkBotStatus();
-    const interval = setInterval(checkBotStatus, 15000); // Check bot status every 15s
+    const stored = getStoredUser();
+    setCurrentUser(stored);
+    const kishoreFlag =
+      stored?.role === 'TECHNICAL_MANAGER' ||
+      /\bkishore\b/i.test(String(stored?.name || '')) ||
+      String(stored?.email || '').toLowerCase().startsWith('kishore@');
+    const sess: 'primary' | 'kishore' = kishoreFlag ? 'kishore' : 'primary';
+
+    checkBotStatus(sess);
+    const interval = setInterval(() => checkBotStatus(sess), 15000);
     return () => clearInterval(interval);
   }, [pathname]);
 
@@ -87,27 +104,37 @@ export default function Navbar() {
         </div>
 
         <div className="flex items-center space-x-2 sm:space-x-3">
-          {/* WhatsApp Web Bot Status Pill (Clickable) */}
+          {/* WhatsApp Web Bot Status Pill (Clickable — Individual Kishore WA for Kishore role) */}
           <button
             onClick={() => setIsBotModalOpen(true)}
-            className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all active:scale-95 ${
+            className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all active:scale-95 cursor-pointer ${
               isBotConnected
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                ? isKishore
+                  ? 'bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
                 : 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100 animate-pulse'
             }`}
-            title="Click to manage WhatsApp Web Bot & QR Code connection"
+            title={
+              isKishore
+                ? 'Click to connect or manage Kishore personal WhatsApp number'
+                : 'Click to manage WhatsApp Web Bot & QR Code connection'
+            }
           >
             {isBotConnected ? (
               <>
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                <span className="hidden sm:inline">Bot: {botStatus.botPhoneNumber || 'Connected'}</span>
-                <span className="sm:hidden">Bot: On</span>
+                <span className={`w-2 h-2 rounded-full ${isKishore ? 'bg-indigo-500' : 'bg-emerald-500'}`}></span>
+                <span className="hidden sm:inline">
+                  {isKishore ? 'My WA' : 'Bot'}: {botStatus.botPhoneNumber ? `+${botStatus.botPhoneNumber}` : 'Connected'}
+                </span>
+                <span className="sm:hidden">{isKishore ? 'My WA: On' : 'Bot: On'}</span>
               </>
             ) : (
               <>
                 <QrCode className="w-3.5 h-3.5 text-rose-600" />
-                <span className="hidden sm:inline">WhatsApp Bot: Disconnected (Link)</span>
-                <span className="sm:hidden">Link Bot</span>
+                <span className="hidden sm:inline">
+                  {isKishore ? 'Link My WhatsApp (Kishore)' : 'WhatsApp Bot: Disconnected (Link)'}
+                </span>
+                <span className="sm:hidden">{isKishore ? 'Link My WA' : 'Link Bot'}</span>
               </>
             )}
           </button>
@@ -141,7 +168,12 @@ export default function Navbar() {
       <WhatsAppBotModal
         isOpen={isBotModalOpen}
         onClose={() => setIsBotModalOpen(false)}
-        onStatusChange={(newStatus) => setBotStatus(newStatus)}
+        defaultSession={activeSession}
+        onStatusChange={(newStatus) => {
+          if (!newStatus?.sessionKey || newStatus.sessionKey === activeSession) {
+            setBotStatus(newStatus);
+          }
+        }}
       />
     </>
   );

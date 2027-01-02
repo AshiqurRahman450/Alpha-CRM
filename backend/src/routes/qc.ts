@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { QCReport, Customer, Project, WhatsAppMessage, WhatsAppMessageLog } from '../models';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { generateQCReportPdf } from '../services/qc/qcReportGenerator';
-import { whatsAppWebBot } from '../services/whatsapp/whatsappWebBot';
+import { whatsAppWebBot, getWhatsAppBotForUser } from '../services/whatsapp/whatsappWebBot';
 import { logProjectActivity } from '../services/activity/activityService';
 import { autoFillExecutedDatesForCompletedStages } from '../utils/stageDates';
 import { invalidateApiCache } from '../utils/apiCache';
@@ -455,12 +455,13 @@ Alpha Elevators Team`;
       }
 
       if (inviteTarget) {
-        const botStatus = whatsAppWebBot.getStatus();
+        const activeBot = getWhatsAppBotForUser(req.user);
+        const botStatus = activeBot.getStatus();
         let providerMsgId = `SV_${Date.now()}`;
 
         if (botStatus.isConnected) {
-          // Send WhatsApp text message to group
-          const msgRes = await whatsAppWebBot.sendMessageToGroup(inviteTarget, messageText);
+          // Send WhatsApp text message to group (uses Kishore's personal WhatsApp when Kishore approves)
+          const msgRes = await activeBot.sendMessageToGroup(inviteTarget, messageText);
           if (msgRes.success) {
             messageSent = true;
             providerMsgId = msgRes.messageId || providerMsgId;
@@ -469,7 +470,7 @@ Alpha Elevators Team`;
           // Send PDF document to group
           if (pdfPath && fs.existsSync(pdfPath)) {
             const fileName = path.basename(pdfPath);
-            const docRes = await whatsAppWebBot.sendDocumentToGroup(
+            const docRes = await activeBot.sendDocumentToGroup(
               inviteTarget,
               pdfPath,
               fileName,

@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { Types } from 'mongoose';
 import { SiteProblem, Customer, Project } from '../models';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { notifyTlOfProblemAssignment } from '../services/whatsapp';
 
 export const siteProblemRouter = Router();
 
@@ -284,10 +285,19 @@ siteProblemRouter.post('/', async (req: AuthRequest, res: Response) => {
       reportedByRole: req.user?.role || 'CRM',
     });
 
+    // Automatically notify assigned TL (Srinivasan +91 93848 20242, Sundaram +91 93848 20228, etc.) via WhatsApp
+    const tlNotification = await notifyTlOfProblemAssignment(created, req.user).catch((nErr: any) => ({
+      sent: false,
+      error: nErr.message,
+    }));
+
     return res.status(201).json({
       success: true,
-      message: `Lift problem ${problemId} for ${finalCustomerName} assigned to ${canonicalAssignee}!`,
+      message: tlNotification?.sent
+        ? `Lift problem ${problemId} for ${finalCustomerName} assigned to ${canonicalAssignee} & WhatsApp alert sent!`
+        : `Lift problem ${problemId} for ${finalCustomerName} assigned to ${canonicalAssignee}!`,
       data: created,
+      tlNotification,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
@@ -311,10 +321,19 @@ siteProblemRouter.patch('/:id/assign', async (req: AuthRequest, res: Response) =
     problem.assignedTo = canonicalAssignee;
     await problem.save();
 
+    // Automatically notify newly assigned TL via WhatsApp
+    const tlNotification = await notifyTlOfProblemAssignment(problem, req.user).catch((nErr: any) => ({
+      sent: false,
+      error: nErr.message,
+    }));
+
     return res.json({
       success: true,
-      message: `Problem ${problem.problemId} assigned to ${canonicalAssignee}!`,
+      message: tlNotification?.sent
+        ? `Problem ${problem.problemId} assigned to ${canonicalAssignee} & WhatsApp alert sent!`
+        : `Problem ${problem.problemId} assigned to ${canonicalAssignee}!`,
       data: problem,
+      tlNotification,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });

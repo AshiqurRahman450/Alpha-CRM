@@ -9,7 +9,15 @@ import {
   WhatsAppTemplate,
 } from '../models';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
-import { whatsappService, watiService, whatsAppWebBot } from '../services/whatsapp';
+import {
+  whatsappService,
+  watiService,
+  whatsAppWebBot,
+  kishoreWhatsAppBot,
+  getWhatsAppBotBySession,
+  getWhatsAppBotForUser,
+  isKishoreRoleUser,
+} from '../services/whatsapp';
 import { invalidateApiCache } from '../utils/apiCache';
 import { logProjectActivity } from '../services/activity/activityService';
 import {
@@ -148,9 +156,10 @@ export async function dispatchWhatsAppGroupWelcomeMessage(
       return { success: true, sentViaBot: true, isDryRun: true, messageId: dryId, welcomeText };
     }
 
-    const botStatus = whatsAppWebBot.getStatus();
+    const activeBot = getWhatsAppBotForUser(user);
+    const botStatus = activeBot.getStatus();
     if (!botStatus.isConnected) {
-      const errMsg = 'WhatsApp Web Bot is not connected. Please scan the QR code to automatically send the welcome message.';
+      const errMsg = `${activeBot.getLabel()} is not connected. Please scan the QR code to automatically send the welcome message.`;
       await WhatsAppMessageLog.create({
         projectId: project._id,
         groupId: groupIdForLog,
@@ -173,7 +182,7 @@ export async function dispatchWhatsAppGroupWelcomeMessage(
       };
     }
 
-    const botResult = await whatsAppWebBot.sendMessageToGroup(inviteTarget, welcomeText);
+    const botResult = await activeBot.sendMessageToGroup(inviteTarget, welcomeText);
 
     if (botResult.success) {
       await WhatsAppMessageLog.create({
@@ -442,7 +451,7 @@ whatsappRouter.post('/link', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: A
  * POST /api/whatsapp/send
  * Manual Override: Send stage update message immediately
  */
-whatsappRouter.post('/send', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/send', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const { projectId, templateNameOverride, customNote, variables } = req.body;
 
@@ -583,13 +592,14 @@ whatsappRouter.post('/send', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEA
       components,
     });
 
-    // If WhatsApp Web Bot is active, also dispatch actual readable text to group
-    const botStatus = whatsAppWebBot.getStatus();
+    // If WhatsApp Web Bot is active, also dispatch actual readable text to group (uses Kishore's connected bot when Kishore sends)
+    const activeBot = getWhatsAppBotForUser(req.user);
+    const botStatus = activeBot.getStatus();
     if (botStatus.isConnected && project.whatsappGroupId) {
       try {
-        await whatsAppWebBot.sendMessageToGroup(project.whatsappGroupId, readableContent);
+        await activeBot.sendMessageToGroup(project.whatsappGroupId, readableContent);
       } catch (botErr: any) {
-        console.warn('[WhatsApp] Web bot dispatch notice:', botErr.message);
+        console.warn(`[WhatsApp] ${activeBot.getLabel()} dispatch notice:`, botErr.message);
       }
     }
 
@@ -1004,7 +1014,7 @@ whatsappRouter.patch('/frequency', authorize('ADMIN', 'CRM', 'MANAGER'), async (
  * POST /api/whatsapp/reply
  * Send direct text message response to customer / group
  */
-whatsappRouter.post('/reply', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/reply', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_LEAD', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const { projectId, messageText } = req.body;
 
@@ -1659,7 +1669,7 @@ whatsappRouter.post('/projects/:id/send-welcome', authorize('ADMIN', 'CRM', 'MAN
     }
 
     if (welcomeResult.requiresScan) {
-      const botStatus = whatsAppWebBot.getStatus();
+      const botStatus = getWhatsAppBotForUser(req.user).getStatus();
       return res.status(400).json({
         success: false,
         requiresScan: true,
@@ -1896,7 +1906,7 @@ whatsappRouter.delete('/projects/:id/participants/:phone', authorize('ADMIN', 'C
  * POST /api/whatsapp/projects/:id/send-test
  * Dispatch automated message to all project recipients via WATI API
  */
-whatsappRouter.post('/projects/:id/send-test', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/projects/:id/send-test', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const { customNote, dryRun } = req.body;
     const project = await Project.findById(req.params.id).populate('customerId');
@@ -1942,7 +1952,8 @@ whatsappRouter.post('/projects/:id/send-test', authorize('ADMIN', 'CRM', 'MANAGE
     // If targetType is GROUP or explicit group post requested (or default when group is linked)
     if (req.body.targetType === 'GROUP' || (!req.body.targetType && (project.whatsapp?.inviteLink || groupId))) {
       const inviteTarget = project.whatsapp?.inviteLink || groupId;
-      const botStatus = whatsAppWebBot.getStatus();
+      const activeBot = getWhatsAppBotForUser(req.user);
+      const botStatus = activeBot.getStatus();
 
       if (isDry) {
         const log = await WhatsAppMessageLog.create({
@@ -1968,7 +1979,7 @@ whatsappRouter.post('/projects/:id/send-test', authorize('ADMIN', 'CRM', 'MANAGE
       }
 
       if (botStatus.isConnected) {
-        const botResult = await whatsAppWebBot.sendMessageToGroup(inviteTarget, messageText);
+        const botResult = await activeBot.sendMessageToGroup(inviteTarget, messageText);
         if (botResult.success) {
           const log = await WhatsAppMessageLog.create({
             projectId: project._id,
@@ -2166,7 +2177,7 @@ whatsappRouter.get('/projects/:id/messages', async (req: AuthRequest, res: Respo
  * POST /api/whatsapp/messages/:id/retry
  * Retry eligible failed message log
  */
-whatsappRouter.post('/messages/:id/retry', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/messages/:id/retry', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const log = await WhatsAppMessageLog.findById(req.params.id);
     if (!log) return res.status(404).json({ success: false, message: 'Message log not found' });
@@ -2182,7 +2193,8 @@ whatsappRouter.post('/messages/:id/retry', authorize('ADMIN', 'CRM', 'MANAGER'),
     const customer = project?.customerId as any;
     const customerPhone = customer?.whatsappNumber || customer?.phoneNumber;
     const inviteTarget = project?.whatsapp?.inviteLink || log.groupId;
-    const botStatus = whatsAppWebBot.getStatus();
+    const activeBot = getWhatsAppBotForUser(req.user);
+    const botStatus = activeBot.getStatus();
 
     let sendResult: any;
 
@@ -2195,15 +2207,15 @@ whatsappRouter.post('/messages/:id/retry', authorize('ADMIN', 'CRM', 'MANAGER'),
 
     if (isSelfLog) {
       if (botStatus.isConnected) {
-        console.log(`[Retry] Retrying self WhatsApp message via WhatsApp Web Bot`);
-        sendResult = await whatsAppWebBot.sendSelfMessage(log.messageText);
+        console.log(`[Retry] Retrying self WhatsApp message via ${activeBot.getLabel()}`);
+        sendResult = await activeBot.sendSelfMessage(log.messageText);
       } else {
         return res.status(400).json({
           success: false,
           requiresScan: true,
           botStatus: botStatus.status,
           qrCode: botStatus.qrCode,
-          message: 'WhatsApp Web Bot is not connected. Please scan the QR code in WhatsApp settings.',
+          message: `${activeBot.getLabel()} is not connected. Please scan the QR code in WhatsApp settings.`,
         });
       }
     } else if (isDirectLog) {
@@ -2212,22 +2224,22 @@ whatsappRouter.post('/messages/:id/retry', authorize('ADMIN', 'CRM', 'MANAGER'),
         (log.groupId?.startsWith('DIRECT_') ? log.groupId.replace(/^DIRECT_/, '') : '') ||
         customerPhone;
       if (botStatus.isConnected && targetPhone) {
-        console.log(`[Retry] Retrying 1-to-1 direct WhatsApp message via WhatsApp Web Bot to ${targetPhone}`);
-        sendResult = await whatsAppWebBot.sendDirectMessage(targetPhone, log.messageText);
+        console.log(`[Retry] Retrying 1-to-1 direct WhatsApp message via ${activeBot.getLabel()} to ${targetPhone}`);
+        sendResult = await activeBot.sendDirectMessage(targetPhone, log.messageText);
       } else {
         return res.status(400).json({
           success: false,
           requiresScan: true,
           botStatus: botStatus.status,
           qrCode: botStatus.qrCode,
-          message: 'WhatsApp Web Bot is not connected. Please scan the QR code in WhatsApp settings.',
+          message: `${activeBot.getLabel()} is not connected. Please scan the QR code in WhatsApp settings.`,
         });
       }
     } else if (log.groupId) {
       // Group message: Use WhatsApp Web Bot, do not use WATI
       if (botStatus.isConnected && inviteTarget) {
-        console.log(`[Retry] Retrying group message via WhatsApp Web Bot for target: ${inviteTarget}`);
-        sendResult = await whatsAppWebBot.sendMessageToGroup(inviteTarget, log.messageText);
+        console.log(`[Retry] Retrying group message via ${activeBot.getLabel()} for target: ${inviteTarget}`);
+        sendResult = await activeBot.sendMessageToGroup(inviteTarget, log.messageText);
       } else {
         return res.status(400).json({
           success: false,
@@ -2311,18 +2323,37 @@ whatsappRouter.patch('/welcome-setting', authorize('ADMIN', 'CRM', 'MANAGER'), a
 
 /**
  * GET /api/whatsapp/bot/status
- * Check connection status and retrieve QR code
+ * Check connection status and retrieve QR code.
+ * Supports ?session=kishore for Technical Manager (Kishore)'s individual WhatsApp number.
+ * When called by Kishore (TECHNICAL_MANAGER), automatically scopes to Kishore's personal bot.
  */
 whatsappRouter.get('/bot/status', async (req: AuthRequest, res: Response) => {
   try {
     const autoInit = req.query.autoInit === 'true';
-    let status = whatsAppWebBot.getStatus();
+    const requestedSession = isKishoreRoleUser(req.user)
+      ? 'kishore'
+      : typeof req.query.session === 'string'
+      ? req.query.session
+      : 'primary';
+    const targetBot = getWhatsAppBotBySession(requestedSession, req.user);
+
+    let status = targetBot.getStatus();
     if (autoInit && status.status === 'DISCONNECTED') {
-      whatsAppWebBot.initialize().catch((e: any) => console.warn('[BotStatus] Auto-init notice:', e.message));
-      status = whatsAppWebBot.getStatus();
+      targetBot.initialize().catch((e: any) => console.warn(`[BotStatus:${targetBot.getSessionKey()}] Auto-init notice:`, e.message));
+      status = targetBot.getStatus();
     }
     const autoWelcomeMessageEnabled = await getGlobalAutoWelcomeEnabled();
-    return res.json({ success: true, ...status, autoWelcomeMessageEnabled });
+    const kishoreBotSummary = kishoreWhatsAppBot.getStatus();
+    return res.json({
+      success: true,
+      ...status,
+      autoWelcomeMessageEnabled,
+      kishoreBot: {
+        status: kishoreBotSummary.status,
+        isConnected: kishoreBotSummary.isConnected,
+        botPhoneNumber: kishoreBotSummary.botPhoneNumber,
+      },
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -2330,23 +2361,49 @@ whatsappRouter.get('/bot/status', async (req: AuthRequest, res: Response) => {
 
 /**
  * POST /api/whatsapp/bot/initialize
- * Start or force-regenerate QR code and wait briefly until QR is ready
+ * Start or force-regenerate QR code and wait briefly until QR is ready.
+ * Technical Manager (Kishore) can initialize ONLY his own personal 'kishore' WhatsApp session.
  */
-whatsappRouter.post('/bot/initialize', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/bot/initialize', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    await whatsAppWebBot.initialize(true);
+    const requestedSession = isKishoreRoleUser(req.user)
+      ? 'kishore'
+      : typeof req.body?.session === 'string'
+      ? req.body.session
+      : typeof req.query.session === 'string'
+      ? req.query.session
+      : 'primary';
+    const targetBot = getWhatsAppBotBySession(requestedSession, req.user);
+
+    await targetBot.initialize(true);
     const autoWelcomeMessageEnabled = await getGlobalAutoWelcomeEnabled();
     // Wait up to 4 seconds for WhatsApp socket to emit fresh QR code or open connection
     const startMs = Date.now();
     while (Date.now() - startMs < 4000) {
-      const st = whatsAppWebBot.getStatus();
+      const st = targetBot.getStatus();
       if (st.qrCode || st.isConnected) {
-        return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...st, autoWelcomeMessageEnabled });
+        return res.json({
+          success: true,
+          message:
+            targetBot.getSessionKey() === 'kishore'
+              ? 'Kishore WhatsApp Bot initialized'
+              : 'WhatsApp Web Bot initialized',
+          ...st,
+          autoWelcomeMessageEnabled,
+        });
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    const status = whatsAppWebBot.getStatus();
-    return res.json({ success: true, message: 'WhatsApp Web Bot initialized', ...status, autoWelcomeMessageEnabled });
+    const status = targetBot.getStatus();
+    return res.json({
+      success: true,
+      message:
+        targetBot.getSessionKey() === 'kishore'
+          ? 'Kishore WhatsApp Bot initialized'
+          : 'WhatsApp Web Bot initialized',
+      ...status,
+      autoWelcomeMessageEnabled,
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -2354,14 +2411,31 @@ whatsappRouter.post('/bot/initialize', authorize('ADMIN', 'CRM', 'MANAGER'), asy
 
 /**
  * POST /api/whatsapp/bot/logout
- * Log out and clear bot session
+ * Log out and clear bot session (Kishore can only log out his own personal session).
  */
-whatsappRouter.post('/bot/logout', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/bot/logout', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    await whatsAppWebBot.logout();
-    const status = whatsAppWebBot.getStatus();
+    const requestedSession = isKishoreRoleUser(req.user)
+      ? 'kishore'
+      : typeof req.body?.session === 'string'
+      ? req.body.session
+      : typeof req.query.session === 'string'
+      ? req.query.session
+      : 'primary';
+    const targetBot = getWhatsAppBotBySession(requestedSession, req.user);
+
+    await targetBot.logout();
+    const status = targetBot.getStatus();
     const autoWelcomeMessageEnabled = await getGlobalAutoWelcomeEnabled();
-    return res.json({ success: true, message: 'WhatsApp Web Bot logged out', ...status, autoWelcomeMessageEnabled });
+    return res.json({
+      success: true,
+      message:
+        targetBot.getSessionKey() === 'kishore'
+          ? 'Kishore WhatsApp session unlinked'
+          : 'WhatsApp Web Bot logged out',
+      ...status,
+      autoWelcomeMessageEnabled,
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -2369,13 +2443,18 @@ whatsappRouter.post('/bot/logout', authorize('ADMIN', 'CRM', 'MANAGER'), async (
 
 /**
  * POST /api/whatsapp/bot/test-self
- * Send a test reminder to yourself using the WhatsApp bot number
+ * Send a test reminder to yourself using the active WhatsApp bot number.
  */
-whatsappRouter.post('/bot/test-self', authorize('ADMIN', 'CRM', 'MANAGER'), async (req: AuthRequest, res: Response) => {
+whatsappRouter.post('/bot/test-self', authorize('ADMIN', 'CRM', 'MANAGER', 'TECHNICAL_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
-    const { message } = req.body;
-    const textToSend = message || '🔔 *Test Reminder (Self Message)* 🔔\n\nThis is a test notification sent directly to yourself using the Alpha Elevators WhatsApp Bot number.';
-    const result = await whatsAppWebBot.sendSelfMessage(textToSend);
+    const { message, session } = req.body;
+    const targetBot = isKishoreRoleUser(req.user)
+      ? kishoreWhatsAppBot
+      : getWhatsAppBotBySession(session, req.user);
+    const textToSend =
+      message ||
+      `🔔 *Test Reminder (${targetBot.getSessionKey() === 'kishore' ? 'Kishore WhatsApp' : 'Self Message'})* 🔔\n\nThis is a test notification sent directly from the Alpha Elevators CRM WhatsApp Bot number.`;
+    const result = await targetBot.sendSelfMessage(textToSend);
     return res.json({ success: result.success, result });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });

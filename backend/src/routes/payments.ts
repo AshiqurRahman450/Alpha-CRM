@@ -4,7 +4,7 @@ import path from 'path';
 import { Payment, Project, Customer, WhatsAppMessage, WhatsAppMessageLog, User, Reminder } from '../models';
 import { authenticate, authorize, AuthRequest } from '../middleware/auth';
 import { logProjectActivity } from '../services/activity/activityService';
-import { whatsappService, whatsAppWebBot, watiService } from '../services/whatsapp';
+import { whatsappService, whatsAppWebBot, getWhatsAppBotForUser, watiService } from '../services/whatsapp';
 import { generatePaymentReceiptPdf } from '../services/receipt/receiptGenerator';
 import {
   scheduleEscalationMatrixDispatch,
@@ -544,9 +544,10 @@ paymentRouter.post('/:id/send-receipt', authorize('ADMIN', 'CRM', 'MANAGER', 'AC
       return res.status(400).json({ success: false, message: 'Project has no WhatsApp group invite link or group ID configured' });
     }
 
-    const botStatus = whatsAppWebBot.getStatus();
+    const activeBot = getWhatsAppBotForUser(req.user);
+    const botStatus = activeBot.getStatus();
     if (!botStatus.isConnected) {
-      return res.status(400).json({ success: false, message: 'WhatsApp Web Bot is not connected. Please pair bot via WhatsApp tab.' });
+      return res.status(400).json({ success: false, message: `${activeBot.getLabel()} is not connected. Please pair bot via WhatsApp tab.` });
     }
 
     // Locate or re-generate PDF receipt
@@ -571,7 +572,7 @@ paymentRouter.post('/:id/send-receipt', authorize('ADMIN', 'CRM', 'MANAGER', 'AC
     const customerName = customer?.fullName || 'Valued Client';
     const waCaption = `*Official Payment Receipt* 🧾\n\nDear Sir/Madam,\n\nPlease find your official payment receipt attached below.\n\n*Customer:* ${customerName}\n*Project:* ${project.projectName} (${project.projectId})\n*Receipt No:* ${payment.receiptNumber || 'N/A'}\n*Amount:* ₹${(payment.amountPaid || 0).toLocaleString('en-IN')}\n*Method:* ${payment.paymentMethod || 'Bank Transfer'}\n*Ref:* ${payment.transactionReference || 'N/A'}\n*Remaining Balance:* ₹${(payment.balanceAmount || 0).toLocaleString('en-IN')}\n\nRegards,\nAlpha Elevators Team`;
 
-    const sendRes = await whatsAppWebBot.sendDocumentToGroup(
+    const sendRes = await activeBot.sendDocumentToGroup(
       inviteTarget,
       receiptPdfPath,
       receiptFileName,

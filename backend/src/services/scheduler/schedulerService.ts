@@ -12,7 +12,7 @@ import {
   User,
   Reminder,
 } from '../../models';
-import { whatsappService, watiService, whatsAppWebBot, normalizeWhatsAppPhone } from '../whatsapp';
+import { whatsappService, watiService, whatsAppWebBot, getWhatsAppBotForUser, normalizeWhatsAppPhone } from '../whatsapp';
 import { logProjectActivity } from '../activity/activityService';
 import { config } from '../../config';
 
@@ -1773,7 +1773,8 @@ export async function handleDrawingAndCabinApprovedWorkflow(
   projectOrId: any,
   productionTimelineDays: number = 60,
   userId?: any,
-  userName?: string
+  userName?: string,
+  actorUser?: any
 ): Promise<{ success: boolean; message1Id?: string; message2Id?: string; error?: string }> {
   try {
     const project = typeof projectOrId === 'string' || projectOrId._bsontype
@@ -1800,13 +1801,14 @@ export async function handleDrawingAndCabinApprovedWorkflow(
     let message1Id: string | undefined;
     let message2Id: string | undefined;
 
-    // Send immediately to WhatsApp Group via Web Bot
+    // Send immediately to WhatsApp Group via Web Bot (uses Kishore's personal bot when Kishore triggers)
     if (inviteTarget) {
-      const botStatus = whatsAppWebBot.getStatus();
+      const activeBot = getWhatsAppBotForUser(actorUser);
+      const botStatus = activeBot.getStatus();
       if (botStatus.isConnected) {
         // Message 1
-        console.log(`[DrawingApproval] Sending Message 1 to group for ${project.projectId}`);
-        const res1 = await whatsAppWebBot.sendMessageToGroup(inviteTarget, msg1Text);
+        console.log(`[DrawingApproval] Sending Message 1 to group for ${project.projectId} via ${activeBot.getLabel()}`);
+        const res1 = await activeBot.sendMessageToGroup(inviteTarget, msg1Text);
         if (res1.success) {
           message1Id = res1.messageId;
           await WhatsAppMessageLog.create({
@@ -1827,7 +1829,7 @@ export async function handleDrawingAndCabinApprovedWorkflow(
             projectId: project._id,
             projectCode: project.projectId,
             type: 'WHATSAPP_SENT',
-            description: `Drawing & cabin review reminder dispatched to WhatsApp group`,
+            description: `Drawing & cabin review reminder dispatched to WhatsApp group via ${activeBot.getLabel()}`,
             userId,
             userName,
           });
@@ -1837,8 +1839,8 @@ export async function handleDrawingAndCabinApprovedWorkflow(
         await new Promise((resolve) => setTimeout(resolve, 1500));
 
         // Message 2
-        console.log(`[DrawingApproval] Sending Message 2 to group for ${project.projectId} (${days} days timeline)`);
-        const res2 = await whatsAppWebBot.sendMessageToGroup(inviteTarget, msg2Text);
+        console.log(`[DrawingApproval] Sending Message 2 to group for ${project.projectId} (${days} days timeline) via ${activeBot.getLabel()}`);
+        const res2 = await activeBot.sendMessageToGroup(inviteTarget, msg2Text);
         if (res2.success) {
           message2Id = res2.messageId;
           await WhatsAppMessageLog.create({
@@ -2448,7 +2450,8 @@ export async function processDueProductionPaymentReminders(): Promise<void> {
 export async function handleSixStageProductionCompletedWorkflow(
   projectOrId: any,
   userId?: any,
-  userName?: string
+  userName?: string,
+  actorUser?: any
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   try {
     const project = typeof projectOrId === 'string' || projectOrId._bsontype
@@ -2487,10 +2490,11 @@ export async function handleSixStageProductionCompletedWorkflow(
     let messageId: string | undefined;
 
     if (inviteTarget) {
-      const botStatus = whatsAppWebBot.getStatus();
+      const activeBot = getWhatsAppBotForUser(actorUser);
+      const botStatus = activeBot.getStatus();
       if (botStatus.isConnected) {
-        console.log(`[ReadinessReminder] Sending Day 1 Readiness Payment reminder to group for ${project.projectId}`);
-        const res = await whatsAppWebBot.sendMessageToGroup(inviteTarget, reminderText);
+        console.log(`[ReadinessReminder] Sending Day 1 Readiness Payment reminder to group for ${project.projectId} via ${activeBot.getLabel()}`);
+        const res = await activeBot.sendMessageToGroup(inviteTarget, reminderText);
         if (res.success) {
           messageId = res.messageId;
           await WhatsAppMessageLog.create({

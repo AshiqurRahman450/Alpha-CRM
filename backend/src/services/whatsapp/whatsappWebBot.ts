@@ -6,9 +6,23 @@ import { normalizeWhatsAppPhone } from './WatiService';
 import { notifyCrmOfCustomerWhatsAppMessage } from './whatsappReminderService';
 
 export type BotConnectionStatus = 'DISCONNECTED' | 'SCAN_QR' | 'CONNECTING' | 'CONNECTED';
+export type BotSessionKey = 'primary' | 'kishore';
 
-class WhatsAppWebBotService {
+export interface WhatsAppBotOptions {
+  sessionKey?: BotSessionKey;
+  label?: string;
+  authDirName?: string;
+  envAuthDirVar?: string;
+  browserName?: string;
+  enableIncomingSync?: boolean;
+}
+
+export class WhatsAppWebBotService {
   private sock: any = null;
+  private sessionKey: BotSessionKey;
+  private label: string;
+  private browserName?: string;
+  private enableIncomingSync: boolean;
   private authDir: string;
   private status: BotConnectionStatus = 'DISCONNECTED';
   private qrCodeDataUrl: string | null = null;
@@ -23,21 +37,30 @@ class WhatsAppWebBotService {
   private lastDisconnectInfo: any = null;
   private recentEvents: Array<{ time: string; type: string; details: any }> = [];
 
-  constructor() {
+  constructor(options: WhatsAppBotOptions = {}) {
+    this.sessionKey = options.sessionKey || 'primary';
+    this.label = options.label || (this.sessionKey === 'kishore' ? 'WhatsAppWebBot:Kishore' : 'WhatsAppWebBot');
+    this.browserName = options.browserName;
+    this.enableIncomingSync = options.enableIncomingSync !== false;
+
+    const authDirName = options.authDirName || (this.sessionKey === 'kishore' ? 'baileys_auth_kishore' : 'baileys_auth');
+    const envVarName = options.envAuthDirVar || (this.sessionKey === 'kishore' ? 'WHATSAPP_KISHORE_AUTH_DIR' : 'WHATSAPP_AUTH_DIR');
+    const explicitEnvDir = process.env[envVarName];
+
     const candidates = [
-      process.env.WHATSAPP_AUTH_DIR,
-      path.resolve(__dirname, '../../../data/baileys_auth'),
-      path.resolve(process.cwd(), 'data/baileys_auth'),
-      path.resolve(process.cwd(), 'backend/data/baileys_auth'),
+      explicitEnvDir,
+      path.resolve(__dirname, `../../../data/${authDirName}`),
+      path.resolve(process.cwd(), `data/${authDirName}`),
+      path.resolve(process.cwd(), `backend/data/${authDirName}`),
     ].filter(Boolean) as string[];
 
-    let chosenDir = process.env.WHATSAPP_AUTH_DIR || candidates[0];
-    if (!process.env.WHATSAPP_AUTH_DIR) {
+    let chosenDir = explicitEnvDir || candidates[0];
+    if (!explicitEnvDir) {
       chosenDir = candidates[0];
       for (const cand of candidates) {
         if (fs.existsSync(path.join(cand, 'creds.json'))) {
           chosenDir = cand;
-          console.log(`[WhatsAppWebBot] Found existing creds.json in: ${chosenDir}`);
+          console.log(`[${this.label}] Found existing creds.json in: ${chosenDir}`);
           break;
         }
       }
@@ -47,11 +70,19 @@ class WhatsAppWebBotService {
       try {
         fs.mkdirSync(this.authDir, { recursive: true });
       } catch (err: any) {
-        console.warn('[WhatsAppWebBot] Notice creating auth directory:', err.message);
+        console.warn(`[${this.label}] Notice creating auth directory:`, err.message);
       }
     }
     this.cacheFilePath = path.resolve(this.authDir, 'message_cache.json');
     this.loadMessageCache();
+  }
+
+  public getSessionKey(): BotSessionKey {
+    return this.sessionKey;
+  }
+
+  public getLabel(): string {
+    return this.label;
   }
 
   private loadMessageCache(): void {
@@ -140,6 +171,8 @@ class WhatsAppWebBotService {
 
   public getStatus() {
     return {
+      sessionKey: this.sessionKey,
+      label: this.label,
       status: this.status,
       isConnected: this.status === 'CONNECTED',
       qrCode: this.qrCodeDataUrl,
@@ -264,7 +297,11 @@ class WhatsAppWebBotService {
           creds: state.creds,
           keys: makeCacheableSignalKeyStore(state.keys, logger),
         },
-        browser: (baileys as any).Browsers?.ubuntu ? (baileys as any).Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],
+        browser: this.browserName
+          ? [this.browserName, 'Chrome', '22.04.4']
+          : (baileys as any).Browsers?.ubuntu
+          ? (baileys as any).Browsers.ubuntu('Chrome')
+          : ['Ubuntu', 'Chrome', '22.04.4'],
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 120000,
         keepAliveIntervalMs: 25000, // Send keep-alive pings to keep VPS WebSocket connection active
@@ -290,6 +327,10 @@ class WhatsAppWebBotService {
         for (const msg of m.messages || []) {
           if (msg?.key?.id && msg?.message) {
             this.cacheMessage(msg.key.id, msg.message);
+
+            if (!this.enableIncomingSync) {
+              continue;
+            }
 
             // Skip automated outgoing bot broadcasts
             if (this.outgoingBotMessageIds.has(msg.key.id)) {
@@ -1157,4 +1198,63 @@ class WhatsAppWebBotService {
   }
 }
 
-export const whatsAppWebBot = new WhatsAppWebBotService();
+export const whatsAppWebBot = new WhatsAppWebBotService({
+  sessionKey: 'primary',
+  label: 'WhatsAppWebBot',
+  authDirName: 'baileys_auth',
+  envAuthDirVar: 'WHATSAPP_AUTH_DIR',
+  enableIncomingSync: true,
+});
+
+export const kishoreWhatsAppBot = new WhatsAppWebBotService({
+  sessionKey: 'kishore',
+  label: 'WhatsAppWebBot:Kishore',
+  authDirName: 'baileys_auth_kishore',
+  envAuthDirVar: 'WHATSAPP_KISHORE_AUTH_DIR',
+  browserName: 'Alpha CRM (Kishore)',
+  enableIncomingSync: false,
+});
+
+/**
+ * Checks if the acting CRM user is Kishore (Technical Manager role).
+ */
+export function isKishoreRoleUser(user?: any): boolean {
+  if (!user) return false;
+  const role = String(user.role || '').toUpperCase();
+  const name = String(user.name || '');
+  const email = String(user.email || '').toLowerCase();
+  return role === 'TECHNICAL_MANAGER' || /\bkishore\b/i.test(name) || email.startsWith('kishore@');
+}
+
+/**
+ * Resolves a specific bot session ('primary' or 'kishore') for QR/status/logout management.
+ */
+export function getWhatsAppBotBySession(session?: string | null, user?: any): WhatsAppWebBotService {
+  const normalized = String(session || '').trim().toLowerCase();
+  if (normalized === 'kishore' || normalized === 'technical_manager') {
+    return kishoreWhatsAppBot;
+  }
+  if (normalized === 'primary' || normalized === 'main' || normalized === 'crm') {
+    return whatsAppWebBot;
+  }
+  return isKishoreRoleUser(user) ? kishoreWhatsAppBot : whatsAppWebBot;
+}
+
+/**
+ * Returns the WhatsApp Web Bot instance that should send messages for a given acting user.
+ * - For Kishore (TECHNICAL_MANAGER): uses Kishore's individual connected WhatsApp number.
+ *   (Falls back to main CRM bot ONLY if Kishore has never linked his personal session yet.)
+ * - For all other roles / background crons: uses the primary CRM WhatsApp Web Bot.
+ */
+export function getWhatsAppBotForUser(user?: any): WhatsAppWebBotService {
+  if (isKishoreRoleUser(user)) {
+    const kishoreStatus = kishoreWhatsAppBot.getStatus();
+    if (kishoreStatus.isConnected) {
+      return kishoreWhatsAppBot;
+    }
+    if (kishoreWhatsAppBot.getDiagnostic().credsExists) {
+      return kishoreWhatsAppBot;
+    }
+  }
+  return whatsAppWebBot;
+}

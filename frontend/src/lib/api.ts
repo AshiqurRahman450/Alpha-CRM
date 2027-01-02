@@ -1702,10 +1702,24 @@ export const api = {
     return fetchWithAuth(`/api/whatsapp/messages?${q.toString()}`);
   },
 
-  // WhatsApp Web Bot
-  getWhatsAppBotStatus: (autoInit = false) => fetchWithAuth(`/api/whatsapp/bot/status${autoInit ? '?autoInit=true' : ''}`),
-  initWhatsAppBot: () => fetchWithAuth('/api/whatsapp/bot/initialize', { method: 'POST' }),
-  logoutWhatsAppBot: () => fetchWithAuth('/api/whatsapp/bot/logout', { method: 'POST' }),
+  // WhatsApp Web Bot (supports 'primary' CRM bot and 'kishore' individual Technical Manager bot)
+  getWhatsAppBotStatus: (autoInit = false, session?: 'primary' | 'kishore') => {
+    const q = new URLSearchParams();
+    if (autoInit) q.append('autoInit', 'true');
+    if (session) q.append('session', session);
+    const qs = q.toString();
+    return fetchWithAuth(`/api/whatsapp/bot/status${qs ? `?${qs}` : ''}`);
+  },
+  initWhatsAppBot: (session?: 'primary' | 'kishore') =>
+    fetchWithAuth('/api/whatsapp/bot/initialize', {
+      method: 'POST',
+      body: JSON.stringify(session ? { session } : {}),
+    }),
+  logoutWhatsAppBot: (session?: 'primary' | 'kishore') =>
+    fetchWithAuth('/api/whatsapp/bot/logout', {
+      method: 'POST',
+      body: JSON.stringify(session ? { session } : {}),
+    }),
 
   // Templates
   getTemplates: () => fetchWithAuth('/api/templates'),

@@ -7,7 +7,7 @@ import { connectDB } from './config/db';
 import path from 'path';
 import fs from 'fs';
 import { initScheduler } from './services/scheduler/schedulerService';
-import { whatsAppWebBot } from './services/whatsapp';
+import { whatsAppWebBot, kishoreWhatsAppBot } from './services/whatsapp';
 
 import { authRouter } from './routes/auth';
 import { customerRouter } from './routes/customers';
@@ -688,6 +688,12 @@ export async function startServer() {
       console.log('[Server] 🤖 Starting WhatsApp Web Bot initialization...');
       await whatsAppWebBot.initialize();
       console.log('[Server] 🤖 WhatsApp Web Bot initialization routine completed.');
+      if (kishoreWhatsAppBot.getDiagnostic().credsExists) {
+        console.log('[Server] 🤖 Existing Kishore WhatsApp session found — auto-reconnecting...');
+        kishoreWhatsAppBot.initialize().catch((kErr: any) => {
+          console.warn('[Server] Kishore WhatsApp Bot auto-reconnect notice:', kErr.message);
+        });
+      }
     } catch (botErr: any) {
       console.error('[Server] Fatal error initializing WhatsApp Web Bot:', botErr.message);
     }

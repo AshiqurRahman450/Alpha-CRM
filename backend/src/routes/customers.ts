@@ -7,6 +7,7 @@ import { getNextCustomerId, getNextOldCustomerId, splitSharedCustomerProjects, r
 import { parseAndImportExcel, generateImportTemplateBuffer } from '../services/import/excelImportService';
 import { getCustomerTlFilter, isCustomerAccessibleByTl, isTlUser, getTlRegexForUser, normalizeCanonicalTlName, getSearchRegexForTlName } from '../utils/tlAuth';
 import { getOrSetApiCache } from '../utils/apiCache';
+import { notifyAssignedTlForCustomerOrProject } from '../services/whatsapp';
 
 async function resolveTlAssignment(rawTl: any): Promise<{ tlName: string | null; tlUserId: any }> {
   const canonicalName = normalizeCanonicalTlName(rawTl);
@@ -493,7 +494,16 @@ customerRouter.post('/', authorize('ADMIN', 'CRM', 'MANAGER', 'BDM'), async (req
       notes,
     });
 
-    return res.status(201).json({ success: true, data: newCustomer });
+    let tlNotification: any = null;
+    if (finalAssignedTl) {
+      tlNotification = await notifyAssignedTlForCustomerOrProject({
+        tlName: finalAssignedTl,
+        customer: newCustomer,
+        actorUser: req.user,
+      }).catch((nErr: any) => ({ sent: false, error: nErr.message }));
+    }
+
+    return res.status(201).json({ success: true, data: newCustomer, tlNotification });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -688,11 +698,15 @@ customerRouter.put(
       }
     }
 
+    const prevCustomerDoc = hasTlUpdate ? await Customer.findById(req.params.id).select('assignedTl').lean() : null;
+    const prevTlCanonical = prevCustomerDoc?.assignedTl ? normalizeCanonicalTlName(prevCustomerDoc.assignedTl) : null;
+
     const updated = await Customer.findByIdAndUpdate(req.params.id, updateData, { new: true }).populate('bdmId', 'name email phone');
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Customer not found' });
     }
 
+    let tlNotification: any = null;
     if (hasTlUpdate) {
       await Project.updateMany(
         { customerId: updated._id },
@@ -703,9 +717,20 @@ customerRouter.put(
           },
         }
       );
+
+      const nextTlCanonical = updated.assignedTl ? normalizeCanonicalTlName(updated.assignedTl) : null;
+      if (nextTlCanonical && nextTlCanonical !== prevTlCanonical) {
+        const latestProject = await Project.findOne({ customerId: updated._id }).sort({ createdAt: -1 });
+        tlNotification = await notifyAssignedTlForCustomerOrProject({
+          tlName: nextTlCanonical,
+          customer: updated,
+          project: latestProject || undefined,
+          actorUser: req.user,
+        }).catch((nErr: any) => ({ sent: false, error: nErr.message }));
+      }
     }
 
-    return res.json({ success: true, data: updated });
+    return res.json({ success: true, data: updated, tlNotification });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -748,10 +773,26 @@ const handleAssignCustomerTl = async (req: AuthRequest, res: Response) => {
 
     const populated = await Customer.findById(customer._id).populate('bdmId', 'name email phone');
 
+    let tlNotification: any = null;
+    if (tlName) {
+      const latestProject = await Project.findOne({ customerId: customer._id }).sort({ createdAt: -1 });
+      tlNotification = await notifyAssignedTlForCustomerOrProject({
+        tlName,
+        customer: populated || customer,
+        project: latestProject || undefined,
+        actorUser: req.user,
+      }).catch((nErr: any) => ({ sent: false, error: nErr.message }));
+    }
+
     return res.json({
       success: true,
-      message: tlName ? `Customer assigned to TL ${tlName} successfully` : 'Customer unassigned from TL',
+      message: tlName
+        ? tlNotification?.sent
+          ? `Customer assigned to TL ${tlName} & WhatsApp alert sent!`
+          : `Customer assigned to TL ${tlName} successfully`
+        : 'Customer unassigned from TL',
       data: populated || customer,
+      tlNotification,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
