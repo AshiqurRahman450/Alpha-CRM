@@ -19,17 +19,30 @@ for (const envPath of envCandidates) {
 
 import { config } from '../config';
 import { buildFullCrmBackupWorkbookBuffer } from '../services/export/backupExcelService';
+import { runAndUploadDailyCrmBackup } from '../services/export/driveBackupService';
 
 async function main() {
-  const outDirArg = process.argv[2];
-  const backupDir = outDirArg
-    ? path.resolve(outDirArg)
-    : path.resolve(__dirname, '../../data/backups');
-
-  fs.mkdirSync(backupDir, { recursive: true });
+  const args = process.argv.slice(2);
+  const shouldUploadViaWebhook = args.includes('--upload');
+  const outDirArg = args.find((a) => !a.startsWith('--'));
 
   await mongoose.connect(config.mongoUri);
   try {
+    if (shouldUploadViaWebhook) {
+      const result = await runAndUploadDailyCrmBackup('CLI');
+      console.log(JSON.stringify(result, null, 2));
+      if (!result.success) {
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    const backupDir = outDirArg
+      ? path.resolve(outDirArg)
+      : path.resolve(__dirname, '../../data/backups');
+
+    fs.mkdirSync(backupDir, { recursive: true });
+
     const result = await buildFullCrmBackupWorkbookBuffer(new Date());
     const filePath = path.join(backupDir, result.fileName);
     fs.writeFileSync(filePath, result.buffer);

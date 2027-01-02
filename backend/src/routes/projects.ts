@@ -64,6 +64,7 @@ import {
 import { parseAndImportExcel, generateImportTemplateBuffer } from '../services/import/excelImportService';
 import { buildProjectsMisWorkbookBuffer } from '../services/export/misExcelService';
 import { buildFullCrmBackupWorkbookBuffer } from '../services/export/backupExcelService';
+import { runAndUploadDailyCrmBackup, getDailyBackupStatus } from '../services/export/driveBackupService';
 import { getTlRegexForUser, isProjectAccessibleByTl, isTlUser } from '../utils/tlAuth';
 import { autoFillExecutedDatesForCompletedStages, ORDERED_STAGE_KEYS, normalizeStageKey } from '../utils/stageDates';
 import { getOrSetApiCache, invalidateApiCache } from '../utils/apiCache';
@@ -600,6 +601,47 @@ projectRouter.get(
     } catch (err: any) {
       console.error('[backup-excel] Error generating full CRM backup:', err);
       return res.status(500).json({ success: false, message: err.message || 'Failed to generate CRM backup' });
+    }
+  }
+);
+
+/**
+ * GET /api/projects/backup-status
+ * Returns the daily EOD Google Drive backup configuration & latest run status.
+ */
+projectRouter.get(
+  '/backup-status',
+  authorize('ADMIN', 'CRM', 'TECHNICAL_MANAGER'),
+  (_req: AuthRequest, res: Response) => {
+    return res.status(200).json({
+      success: true,
+      data: getDailyBackupStatus(),
+    });
+  }
+);
+
+/**
+ * POST /api/projects/backup-to-drive
+ * Immediately generates today's full restore-ready Excel backup and uploads it to Google Drive.
+ */
+projectRouter.post(
+  '/backup-to-drive',
+  authorize('ADMIN', 'CRM', 'TECHNICAL_MANAGER'),
+  async (_req: AuthRequest, res: Response) => {
+    try {
+      const result = await runAndUploadDailyCrmBackup('MANUAL');
+      return res.status(result.success ? 200 : 500).json({
+        success: result.success,
+        message: result.driveUploaded
+          ? `Backup ${result.fileName} uploaded to Google Drive (${result.driveAction || 'uploaded'})`
+          : result.driveConfigured
+          ? `Local backup saved, but Google Drive upload failed: ${result.error}`
+          : `Local server backup saved (${result.fileName}). Set GOOGLE_DRIVE_BACKUP_WEBHOOK_URL to auto-upload to Google Drive.`,
+        data: result,
+      });
+    } catch (err: any) {
+      console.error('[backup-to-drive] Error running manual Drive backup:', err);
+      return res.status(500).json({ success: false, message: err.message || 'Failed to run CRM backup' });
     }
   }
 );

@@ -15,6 +15,7 @@ import {
 import { whatsappService, watiService, whatsAppWebBot, getWhatsAppBotForUser, normalizeWhatsAppPhone } from '../whatsapp';
 import { logProjectActivity } from '../activity/activityService';
 import { config } from '../../config';
+import { runAndUploadDailyCrmBackup } from '../export/driveBackupService';
 
 let isJobRunning = false;
 let isDrawingApprovalJobRunning = false;
@@ -3215,6 +3216,24 @@ export function initScheduler(): void {
   cron.schedule('*/15 * * * *', async () => {
     await runHeartbeatMaintenanceCycle();
   });
+
+  // Daily End-of-Business-Day full CRM backup (8:00 PM IST by default) — runs 24/7 on VPS even when laptops are off
+  if (config.backup.enabled) {
+    const backupCron = config.backup.cronSchedule || '0 20 * * *';
+    const tz = config.timezone || 'Asia/Kolkata';
+    cron.schedule(
+      backupCron,
+      async () => {
+        await runAndUploadDailyCrmBackup('SCHEDULER');
+      },
+      { timezone: tz }
+    );
+    console.log(
+      `[Scheduler] Daily EOD CRM Backup scheduled (${backupCron} ${tz}) — Drive webhook: ${
+        config.backup.driveWebhookUrl ? 'CONFIGURED' : 'LOCAL-ONLY (set GOOGLE_DRIVE_BACKUP_WEBHOOK_URL to auto-upload)'
+      }`
+    );
+  }
 
   // Enroll existing CUSTOMER_APPROVAL projects (with valid WhatsApp group links) into automatic Drawing Approval Reminders
   (async () => {

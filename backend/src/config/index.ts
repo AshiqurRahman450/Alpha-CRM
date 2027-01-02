@@ -37,4 +37,14 @@ export const config = {
   defaultUpdateTime: process.env.DEFAULT_UPDATE_TIME || '09:00',
   timezone: process.env.TIMEZONE || 'Asia/Kolkata',
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
+
+  // Daily EOD Google Drive Backup (runs 24/7 on VPS backend)
+  backup: {
+    enabled: process.env.DAILY_BACKUP_ENABLED !== 'false',
+    cronSchedule: (process.env.DAILY_BACKUP_CRON || '0 20 * * *').trim(), // 8:00 PM IST daily
+    driveWebhookUrl: (process.env.GOOGLE_DRIVE_BACKUP_WEBHOOK_URL || '').trim(),
+    driveWebhookSecret: (process.env.GOOGLE_DRIVE_BACKUP_SECRET || '').trim(),
+    driveFolderId: (process.env.GOOGLE_DRIVE_BACKUP_FOLDER_ID || '1pQkSxb2tWb5-HrJqtZmK0ufze98d-v7Q').trim(),
+    localRetentionDays: parseInt(process.env.DAILY_BACKUP_RETENTION_DAYS || '30', 10),
+  },
 };
